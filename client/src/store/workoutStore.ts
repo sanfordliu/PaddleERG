@@ -64,6 +64,10 @@ interface WorkoutState {
   gattServices: GattServiceInfo[];
   notificationLog: NotificationLogEntry[];
   lastSavedSummary: WorkoutSummary | null;
+  /** True after Save; Resume is unavailable until Discard or a new workout. */
+  sessionSaved: boolean;
+  /** Device-local workouts stored by Save for a later history feature. */
+  savedWorkouts: WorkoutSummary[];
 
   chooseFtmsDevice: () => Promise<void>;
   chooseHrDevice: () => Promise<void>;
@@ -72,11 +76,18 @@ interface WorkoutState {
   disconnect: () => Promise<void>;
   disconnectHr: () => Promise<void>;
   startWorkout: () => void;
-  /** Freeze elapsed time and keep recorded session data until resume or stop. */
+  /** Freeze elapsed time and keep recorded session data. Does not save or share. */
   pauseWorkout: () => void;
-  /** Continue a workout paused by an unexpected ERG drop (or after manual pause). */
+  /** Continue a paused or unsaved finished workout. */
   resumeWorkout: () => void;
-  stopWorkout: () => void;
+  /** End the live session and open the summary without saving or sharing. */
+  finishWorkout: () => void;
+  /** Persist the finished summary on this device. */
+  saveWorkout: () => void;
+  /** Discard the live session after the user confirms. Keeps previously saved workouts. */
+  discardWorkout: () => void;
+  /** Leave a saved summary and return to idle without deleting saved workouts. */
+  closeSavedSummary: () => void;
   /** Discard in-progress / finished session without sharing. */
   clearWorkout: () => void;
   clearSaved: () => void;
@@ -214,7 +225,7 @@ function onConnectionLost(set: Set, get: Get) {
     connection: 'reconnecting',
     device: remembered,
     error: wasInProgress
-      ? 'ERG disconnected. Reconnect to resume your workout — use Share to save, or Clear to discard.'
+      ? 'ERG disconnected. Reconnect to resume, Finish for the summary, or Discard to reset.'
       : null,
     gattServices: [],
     ...pausePatch,
@@ -311,7 +322,7 @@ async function afterConnected(set: Set, get: Get, device: BleDeviceInfo) {
     device,
     error:
       phase === 'paused'
-        ? 'ERG reconnected. Tap play to resume, Share to save, or Clear to discard.'
+        ? 'ERG reconnected. Resume, Finish for the summary, or Discard to reset.'
         : null,
   });
 }
@@ -388,6 +399,8 @@ export const useWorkoutStore = create<WorkoutState>()(
       gattServices: [],
       notificationLog: [],
       lastSavedSummary: null,
+      sessionSaved: false,
+      savedWorkouts: [],
 
       async chooseFtmsDevice() {
         const adapter = getBleAdapter();
@@ -533,6 +546,7 @@ export const useWorkoutStore = create<WorkoutState>()(
             ...(hrConnection === 'connected' && hrBpm != null ? { heartRateBpm: hrBpm } : {}),
           },
           lastSavedSummary: null,
+          sessionSaved: false,
           error: null,
         });
         startWorkoutTimer(set, get);
@@ -545,26 +559,48 @@ export const useWorkoutStore = create<WorkoutState>()(
       },
 
       resumeWorkout() {
+        if (get().sessionSaved) return;
         const resumed = resumeSession(get());
         if (!resumed) return;
-        set({ ...resumed, error: null });
+        set({ ...resumed, lastSavedSummary: null, error: null });
         startWorkoutTimer(set, get);
       },
 
-      stopWorkout() {
-        set(finishActiveWorkout(get));
+      finishWorkout() {
+        const finished = finishActiveWorkout(get);
+        if (finished.phase !== 'finished') return;
+        set({ ...finished, sessionSaved: false, error: null });
+      },
+
+      saveWorkout() {
+        const { phase, lastSavedSummary, sessionSaved, savedWorkouts } = get();
+        if (phase !== 'finished' || !lastSavedSummary || sessionSaved) return;
+        set({
+          sessionSaved: true,
+          savedWorkouts: [...savedWorkouts, lastSavedSummary],
+        });
+      },
+
+      discardWorkout() {
+        clearWorkoutTimer();
+        const { hrConnection, hrBpm } = get();
+        set(idleSessionReset(hrConnection === 'connected' ? hrBpm : null));
+      },
+
+      closeSavedSummary() {
+        if (!get().sessionSaved) return;
+        clearWorkoutTimer();
+        const { hrConnection, hrBpm } = get();
+        set(idleSessionReset(hrConnection === 'connected' ? hrBpm : null));
       },
 
       clearWorkout() {
-        clearWorkoutTimer();
-        const { hrConnection, hrBpm } = get();
-        set(idleSessionReset(hrConnection === 'connected' ? hrBpm : null));
+        get().discardWorkout();
       },
 
       clearSaved() {
-        clearWorkoutTimer();
-        const { hrConnection, hrBpm } = get();
-        set(idleSessionReset(hrConnection === 'connected' ? hrBpm : null));
+        get().closeSavedSummary();
+        if (get().phase !== 'idle') get().discardWorkout();
       },
 
       clearError() {
@@ -586,6 +622,8 @@ export const useWorkoutStore = create<WorkoutState>()(
         cumulativeOffsets: s.cumulativeOffsets,
         lastDeviceTotals: s.lastDeviceTotals,
         lastSavedSummary: s.lastSavedSummary,
+        sessionSaved: s.sessionSaved,
+        savedWorkouts: s.savedWorkouts,
       }),
       merge: (persisted, current) => {
         const p = persisted as Partial<WorkoutState> | undefined;
@@ -599,6 +637,8 @@ export const useWorkoutStore = create<WorkoutState>()(
           cumulativeOffsets: p.cumulativeOffsets ?? current.cumulativeOffsets,
           lastDeviceTotals: p.lastDeviceTotals ?? current.lastDeviceTotals,
           lastSavedSummary: p.lastSavedSummary !== undefined ? p.lastSavedSummary : current.lastSavedSummary,
+          sessionSaved: p.sessionSaved ?? current.sessionSaved,
+          savedWorkouts: Array.isArray(p.savedWorkouts) ? p.savedWorkouts : current.savedWorkouts,
         };
       },
       onRehydrateStorage: () => (_state, error) => {

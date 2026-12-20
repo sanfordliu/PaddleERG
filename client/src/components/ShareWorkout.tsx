@@ -102,7 +102,7 @@ export function ShareWorkout({ visible, workout, onDismiss }: Props) {
       scroll>
       <View style={styles.content}>
         <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
-          Workout saved. Upload it to Strava or close this screen.
+          Upload this workout to Strava or close this screen.
         </Text>
 
         <View

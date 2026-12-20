@@ -57,7 +57,7 @@ jest.mock('@/src/ble/adapter', () => ({
 }));
 
 function resetStore() {
-  useWorkoutStore.getState().clearWorkout();
+  useWorkoutStore.getState().discardWorkout();
   useWorkoutStore.setState({
     connection: 'disconnected',
     device: null,
@@ -67,10 +67,11 @@ function resetStore() {
     error: null,
     gattServices: [],
     notificationLog: [],
+    savedWorkouts: [],
   });
 }
 
-describe('workoutStore pause / resume / stop', () => {
+describe('workoutStore pause / finish / save / discard', () => {
   beforeEach(() => {
     jest.useFakeTimers();
     jest.setSystemTime(Date.parse('2026-01-01T12:00:00.000Z'));
@@ -132,31 +133,104 @@ describe('workoutStore pause / resume / stop', () => {
     expect(useWorkoutStore.getState().metrics.distanceMeters).toBe(180);
   });
 
-  test('stopWorkout ends the session and clearSaved resets it', () => {
+  test('finishWorkout opens a summary without saving, sharing, or resetting', () => {
     useWorkoutStore.getState().startWorkout();
     jest.advanceTimersByTime(2000);
     useWorkoutStore.setState((state) => ({
       metrics: { ...state.metrics, distanceMeters: 90, strokeCount: 12 },
       samples: [{ t: Date.now(), metrics: { distanceMeters: 90 } }],
     }));
+    useWorkoutStore.getState().pauseWorkout();
 
-    useWorkoutStore.getState().stopWorkout();
-    const stopped = useWorkoutStore.getState();
-    expect(stopped.phase).toBe('finished');
-    expect(stopped.lastSavedSummary).not.toBeNull();
-    expect(stopped.lastSavedSummary?.metrics.elapsedSeconds).toBe(2);
-    expect(stopped.lastSavedSummary?.metrics.distanceMeters).toBe(90);
-    expect(stopped.samples).toHaveLength(1);
+    useWorkoutStore.getState().finishWorkout();
+    const finished = useWorkoutStore.getState();
+    expect(finished.phase).toBe('finished');
+    expect(finished.sessionSaved).toBe(false);
+    expect(finished.savedWorkouts).toEqual([]);
+    expect(finished.lastSavedSummary).not.toBeNull();
+    expect(finished.lastSavedSummary?.metrics.elapsedSeconds).toBe(2);
+    expect(finished.lastSavedSummary?.metrics.distanceMeters).toBe(90);
+    expect(finished.metrics.distanceMeters).toBe(90);
+    expect(finished.samples).toHaveLength(1);
+  });
 
-    useWorkoutStore.getState().clearSaved();
+  test('resumeWorkout continues an unsaved finished session', () => {
+    useWorkoutStore.getState().startWorkout();
+    jest.advanceTimersByTime(2000);
+    useWorkoutStore.setState((state) => ({
+      metrics: { ...state.metrics, distanceMeters: 90 },
+    }));
+    useWorkoutStore.getState().pauseWorkout();
+    useWorkoutStore.getState().finishWorkout();
+    jest.advanceTimersByTime(5000);
+
+    useWorkoutStore.getState().resumeWorkout();
+    expect(useWorkoutStore.getState().phase).toBe('active');
+    expect(useWorkoutStore.getState().metrics.elapsedSeconds).toBe(2);
+    expect(useWorkoutStore.getState().metrics.distanceMeters).toBe(90);
+    expect(useWorkoutStore.getState().lastSavedSummary).toBeNull();
+
+    jest.advanceTimersByTime(1000);
+    expect(useWorkoutStore.getState().metrics.elapsedSeconds).toBe(3);
+  });
+
+  test('saveWorkout stores the session on device and keeps the summary', () => {
+    useWorkoutStore.getState().startWorkout();
+    jest.advanceTimersByTime(2000);
+    useWorkoutStore.setState((state) => ({
+      metrics: { ...state.metrics, distanceMeters: 90, strokeCount: 12 },
+      samples: [{ t: Date.now(), metrics: { distanceMeters: 90 } }],
+    }));
+    useWorkoutStore.getState().pauseWorkout();
+    useWorkoutStore.getState().finishWorkout();
+    useWorkoutStore.getState().saveWorkout();
+
+    const saved = useWorkoutStore.getState();
+    expect(saved.phase).toBe('finished');
+    expect(saved.sessionSaved).toBe(true);
+    expect(saved.savedWorkouts).toHaveLength(1);
+    expect(saved.savedWorkouts[0].metrics.distanceMeters).toBe(90);
+    expect(saved.metrics.distanceMeters).toBe(90);
+    expect(saved.lastSavedSummary).not.toBeNull();
+
+    useWorkoutStore.getState().resumeWorkout();
+    expect(useWorkoutStore.getState().phase).toBe('finished');
+
+    useWorkoutStore.getState().closeSavedSummary();
+    const closed = useWorkoutStore.getState();
+    expect(closed.phase).toBe('idle');
+    expect(closed.metrics.distanceMeters).toBeUndefined();
+    expect(closed.savedWorkouts).toHaveLength(1);
+  });
+
+  test('discardWorkout resets the live session and keeps saved workouts', () => {
+    useWorkoutStore.getState().startWorkout();
+    jest.advanceTimersByTime(2000);
+    useWorkoutStore.setState((state) => ({
+      metrics: { ...state.metrics, distanceMeters: 90 },
+    }));
+    useWorkoutStore.getState().pauseWorkout();
+    useWorkoutStore.getState().finishWorkout();
+    useWorkoutStore.getState().saveWorkout();
+    useWorkoutStore.getState().closeSavedSummary();
+
+    useWorkoutStore.getState().startWorkout();
+    jest.advanceTimersByTime(1000);
+    useWorkoutStore.setState((state) => ({
+      metrics: { ...state.metrics, distanceMeters: 40 },
+    }));
+    useWorkoutStore.getState().pauseWorkout();
+    useWorkoutStore.getState().finishWorkout();
+    useWorkoutStore.getState().discardWorkout();
+
     const reset = useWorkoutStore.getState();
     expect(reset.phase).toBe('idle');
     expect(reset.startedAt).toBeNull();
     expect(reset.samples).toEqual([]);
     expect(reset.lastSavedSummary).toBeNull();
+    expect(reset.sessionSaved).toBe(false);
     expect(reset.metrics.distanceMeters).toBeUndefined();
-    expect(reset.metrics.strokeCount).toBeUndefined();
-    expect(reset.metrics.elapsedSeconds).toBeUndefined();
+    expect(reset.savedWorkouts).toHaveLength(1);
   });
 
   test('pauseWorkout is a no-op unless a workout is active', () => {
@@ -169,7 +243,7 @@ describe('workoutStore pause / resume / stop', () => {
     expect(useWorkoutStore.getState().phase).toBe('paused');
   });
 
-  test('stopWorkout from paused keeps frozen elapsed and recorded data', () => {
+  test('finishWorkout from paused keeps frozen elapsed and recorded data', () => {
     useWorkoutStore.getState().startWorkout();
     jest.advanceTimersByTime(5000);
     useWorkoutStore.setState((state) => ({
@@ -179,11 +253,12 @@ describe('workoutStore pause / resume / stop', () => {
     useWorkoutStore.getState().pauseWorkout();
     jest.advanceTimersByTime(10_000);
 
-    useWorkoutStore.getState().stopWorkout();
-    const stopped = useWorkoutStore.getState();
-    expect(stopped.phase).toBe('finished');
-    expect(stopped.lastSavedSummary?.metrics.elapsedSeconds).toBe(5);
-    expect(stopped.lastSavedSummary?.metrics.distanceMeters).toBe(400);
-    expect(stopped.lastSavedSummary?.samples).toHaveLength(1);
+    useWorkoutStore.getState().finishWorkout();
+    const finished = useWorkoutStore.getState();
+    expect(finished.phase).toBe('finished');
+    expect(finished.lastSavedSummary?.metrics.elapsedSeconds).toBe(5);
+    expect(finished.lastSavedSummary?.metrics.distanceMeters).toBe(400);
+    expect(finished.lastSavedSummary?.samples).toHaveLength(1);
+    expect(finished.metrics.elapsedSeconds).toBe(5);
   });
 });
