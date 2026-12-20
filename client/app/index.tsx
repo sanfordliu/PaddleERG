@@ -11,6 +11,7 @@ import { ShareWorkout } from '@/src/components/ShareWorkout';
 import { WorkoutSummary } from '@/src/components/WorkoutSummary';
 import { WorkoutTypeSelect } from '@/src/components/WorkoutTypeSelect';
 import { useStravaStore } from '@/src/store/stravaStore';
+import { shouldOpenShareAfterSave } from '@/src/store/saveShare';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
 
@@ -157,8 +158,12 @@ export default function WorkoutScreen() {
             workout={lastSavedSummary}
             saved={sessionSaved}
             canResume={canResume}
-            onSave={saveWorkout}
-            onShare={() => setShareOpen(true)}
+            onSave={(shareAfterSave) => {
+              saveWorkout();
+              if (shouldOpenShareAfterSave(useWorkoutStore.getState().sessionSaved, shareAfterSave)) {
+                setShareOpen(true);
+              }
+            }}
             onDiscard={() => setDiscardOpen(true)}
             onResume={resumeWorkout}
             onDone={closeSavedSummary}
