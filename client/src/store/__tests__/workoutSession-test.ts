@@ -26,6 +26,18 @@ describe('workoutSession', () => {
     ).toEqual({ elapsedSeconds: 42, instantaneousPowerWatts: 100 });
   });
 
+  test('withWorkoutElapsed keeps frozen elapsed while paused', () => {
+    expect(
+      withWorkoutElapsed(
+        { elapsedSeconds: 999, instantaneousPowerWatts: 100 },
+        'paused',
+        startedAt,
+        now,
+        42
+      )
+    ).toEqual({ elapsedSeconds: 42, instantaneousPowerWatts: 100 });
+  });
+
   test('pauseSession freezes elapsed from startedAt', () => {
     const paused = pauseSession(
       {
@@ -92,6 +104,24 @@ describe('workoutSession', () => {
     expect(finished!.metrics.elapsedSeconds).toBe(600);
     expect(finished!.lastSavedSummary.startedAt).toBe(startedAt);
     expect(finished!.lastSavedSummary.endedAt).toBe(startedAt + 600_000);
+    expect(finished!.startedAt).toBe(startedAt);
+  });
+
+  test('resumeSession can continue an unsaved finished workout', () => {
+    const resumed = resumeSession(
+      {
+        phase: 'finished',
+        startedAt,
+        metrics: { elapsedSeconds: 300, distanceMeters: 1000 },
+        samples: [],
+      },
+      now
+    );
+    expect(resumed).toEqual({
+      phase: 'active',
+      startedAt: now - 300_000,
+      metrics: { elapsedSeconds: 300, distanceMeters: 1000 },
+    });
   });
 
   test('idleSessionReset clears progress and optionally keeps HR', () => {
@@ -100,6 +130,7 @@ describe('workoutSession', () => {
       startedAt: null,
       samples: [],
       lastSavedSummary: null,
+      sessionSaved: false,
       metrics: {},
       error: null,
       cumulativeOffsets: {},

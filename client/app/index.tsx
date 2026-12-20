@@ -1,12 +1,14 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconButton, Text, useTheme } from 'react-native-paper';
 import { ConnectButton } from '@/src/components/ConnectButton';
+import { DiscardWorkoutModal } from '@/src/components/DiscardWorkoutModal';
 import { MetricGrid } from '@/src/components/MetricGrid';
 import { Notice } from '@/src/components/Notice';
 import { ShareWorkout } from '@/src/components/ShareWorkout';
+import { WorkoutSummary } from '@/src/components/WorkoutSummary';
 import { WorkoutTypeSelect } from '@/src/components/WorkoutTypeSelect';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
@@ -26,14 +28,20 @@ export default function WorkoutScreen() {
   const metrics = useWorkoutStore((s) => s.metrics);
   const phase = useWorkoutStore((s) => s.phase);
   const lastSavedSummary = useWorkoutStore((s) => s.lastSavedSummary);
+  const sessionSaved = useWorkoutStore((s) => s.sessionSaved);
   const startWorkout = useWorkoutStore((s) => s.startWorkout);
+  const pauseWorkout = useWorkoutStore((s) => s.pauseWorkout);
   const resumeWorkout = useWorkoutStore((s) => s.resumeWorkout);
-  const stopWorkout = useWorkoutStore((s) => s.stopWorkout);
-  const clearWorkout = useWorkoutStore((s) => s.clearWorkout);
-  const clearSaved = useWorkoutStore((s) => s.clearSaved);
+  const finishWorkout = useWorkoutStore((s) => s.finishWorkout);
+  const saveWorkout = useWorkoutStore((s) => s.saveWorkout);
+  const discardWorkout = useWorkoutStore((s) => s.discardWorkout);
+  const closeSavedSummary = useWorkoutStore((s) => s.closeSavedSummary);
   const workoutActive = phase === 'active';
   const workoutPaused = phase === 'paused';
+  const workoutFinished = phase === 'finished';
   const workoutInProgress = workoutActive || workoutPaused;
+  const [shareOpen, setShareOpen] = useState(false);
+  const [discardOpen, setDiscardOpen] = useState(false);
 
   const hydrate = useStravaStore((s) => s.hydrate);
   const beginAutoReconnect = useWorkoutStore((s) => s.beginAutoReconnect);
@@ -42,6 +50,7 @@ export default function WorkoutScreen() {
   const reconnecting = connection === 'reconnecting';
   const hrConnected = hrConnection === 'connected';
   const hrReconnecting = hrConnection === 'reconnecting';
+  const canResume = connected && !sessionSaved && (workoutPaused || workoutFinished);
 
   useEffect(() => {
     void hydrate();
@@ -75,7 +84,7 @@ export default function WorkoutScreen() {
 
           <View style={[styles.headerActions, stackHeader && styles.headerActionsStacked]}>
             {connected ? <WorkoutTypeSelect /> : null}
-            {connected && workoutPaused ? (
+            {canResume ? (
               <IconButton
                 icon="play"
                 mode="contained"
@@ -85,7 +94,7 @@ export default function WorkoutScreen() {
                 onPress={resumeWorkout}
               />
             ) : null}
-            {connected && !workoutInProgress ? (
+            {connected && !workoutInProgress && !workoutFinished ? (
               <IconButton
                 icon="play"
                 mode="contained"
@@ -97,31 +106,22 @@ export default function WorkoutScreen() {
             ) : null}
             {workoutActive ? (
               <IconButton
-                icon="stop"
+                icon="pause"
                 mode="contained"
-                containerColor={theme.colors.error}
-                iconColor={theme.colors.onError}
-                accessibilityLabel="Stop and save"
-                onPress={stopWorkout}
+                containerColor={theme.colors.secondary}
+                iconColor={theme.colors.onSecondary}
+                accessibilityLabel="Pause workout"
+                onPress={pauseWorkout}
               />
             ) : null}
             {workoutPaused ? (
               <IconButton
-                icon="share-variant"
+                icon="flag-checkered"
                 mode="contained"
-                containerColor={theme.colors.tertiary}
-                iconColor={theme.colors.onTertiary}
-                accessibilityLabel="Share workout"
-                onPress={stopWorkout}
-              />
-            ) : null}
-            {workoutPaused ? (
-              <IconButton
-                icon="delete-outline"
-                mode="contained-tonal"
-                iconColor={theme.colors.onSurface}
-                accessibilityLabel="Clear workout"
-                onPress={clearWorkout}
+                containerColor={theme.colors.primary}
+                iconColor={theme.colors.onPrimary}
+                accessibilityLabel="Finish workout"
+                onPress={finishWorkout}
               />
             ) : null}
             {!connected ? (
@@ -152,13 +152,36 @@ export default function WorkoutScreen() {
           <MetricGrid metrics={metrics} />
         </View>
 
-        {lastSavedSummary ? (
+        {workoutFinished && lastSavedSummary ? (
+          <WorkoutSummary
+            workout={lastSavedSummary}
+            saved={sessionSaved}
+            canResume={canResume}
+            onSave={saveWorkout}
+            onShare={() => setShareOpen(true)}
+            onDiscard={() => setDiscardOpen(true)}
+            onResume={resumeWorkout}
+            onDone={closeSavedSummary}
+          />
+        ) : null}
+
+        {shareOpen && lastSavedSummary ? (
           <ShareWorkout
             visible
             workout={lastSavedSummary}
-            onDismiss={clearSaved}
+            onDismiss={() => setShareOpen(false)}
           />
         ) : null}
+
+        <DiscardWorkoutModal
+          visible={discardOpen}
+          onCancel={() => setDiscardOpen(false)}
+          onConfirm={() => {
+            setDiscardOpen(false);
+            setShareOpen(false);
+            discardWorkout();
+          }}
+        />
       </View>
     </SafeAreaView>
   );

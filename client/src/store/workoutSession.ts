@@ -71,15 +71,21 @@ export function elapsedFromStart(startedAt: number | null, now = Date.now()): nu
   return Math.max(0, Math.floor((now - startedAt) / 1000));
 }
 
-/** Prefer app workout clock over FTMS machine elapsed while a session is active. */
+/** Prefer app workout clock over FTMS machine elapsed while a session is in progress. */
 export function withWorkoutElapsed(
   metrics: LiveMetrics,
   phase: WorkoutPhase,
   startedAt: number | null,
-  now = Date.now()
+  now = Date.now(),
+  pausedElapsedSeconds?: number
 ): LiveMetrics {
-  if (phase !== 'active' || startedAt == null) return metrics;
-  return { ...metrics, elapsedSeconds: elapsedFromStart(startedAt, now) };
+  if (phase === 'active' && startedAt != null) {
+    return { ...metrics, elapsedSeconds: elapsedFromStart(startedAt, now) };
+  }
+  if (phase === 'paused' && pausedElapsedSeconds != null) {
+    return { ...metrics, elapsedSeconds: pausedElapsedSeconds };
+  }
+  return metrics;
 }
 
 export function finishSession(
@@ -87,29 +93,37 @@ export function finishSession(
   now = Date.now()
 ): {
   phase: 'finished';
-  startedAt: null;
+  startedAt: number;
   metrics: LiveMetrics;
   lastSavedSummary: WorkoutSummary;
 } | null {
-  if (!isInProgress(state.phase)) return null;
+  const lastSavedSummary = snapshotSession(state, now);
+  if (!lastSavedSummary || !isInProgress(state.phase)) return null;
+  return {
+    phase: 'finished',
+    startedAt: lastSavedSummary.startedAt,
+    metrics: { ...lastSavedSummary.metrics },
+    lastSavedSummary,
+  };
+}
+
+export function snapshotSession(
+  state: SessionSnapshot,
+  now = Date.now()
+): WorkoutSummary | null {
+  if (!isInProgress(state.phase) && state.phase !== 'finished') return null;
   const elapsedSeconds =
-    state.phase === 'paused'
-      ? (state.metrics.elapsedSeconds ?? 0)
-      : elapsedFromStart(state.startedAt, now);
+    state.phase === 'active'
+      ? elapsedFromStart(state.startedAt, now)
+      : (state.metrics.elapsedSeconds ?? 0);
   const startedAt = state.startedAt ?? now - elapsedSeconds * 1000;
-  // Prefer elapsed over wall clock so a disconnect pause does not inflate Strava duration.
   const endedAt = startedAt + elapsedSeconds * 1000;
   const metrics = { ...state.metrics, elapsedSeconds };
   return {
-    phase: 'finished',
-    startedAt: null,
-    metrics,
-    lastSavedSummary: {
-      startedAt,
-      endedAt,
-      metrics: { ...metrics },
-      samples: [...state.samples],
-    },
+    startedAt,
+    endedAt,
+    metrics: { ...metrics },
+    samples: [...state.samples],
   };
 }
 
@@ -137,7 +151,7 @@ export function resumeSession(
   startedAt: number;
   metrics: LiveMetrics;
 } | null {
-  if (state.phase !== 'paused') return null;
+  if (state.phase !== 'paused' && state.phase !== 'finished') return null;
   const elapsed = state.metrics.elapsedSeconds ?? 0;
   const startedAt = now - elapsed * 1000;
   return {
@@ -152,6 +166,7 @@ export function idleSessionReset(keepHrBpm: number | null): {
   startedAt: null;
   samples: [];
   lastSavedSummary: null;
+  sessionSaved: false;
   metrics: LiveMetrics;
   error: null;
   cumulativeOffsets: DeviceTotals;
@@ -162,6 +177,7 @@ export function idleSessionReset(keepHrBpm: number | null): {
     startedAt: null,
     samples: [],
     lastSavedSummary: null,
+    sessionSaved: false,
     metrics: keepHrBpm != null ? { heartRateBpm: keepHrBpm } : {},
     error: null,
     cumulativeOffsets: {},
