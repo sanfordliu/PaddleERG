@@ -26,6 +26,18 @@ describe('workoutSession', () => {
     ).toEqual({ elapsedSeconds: 42, instantaneousPowerWatts: 100 });
   });
 
+  test('withWorkoutElapsed keeps frozen elapsed while paused', () => {
+    expect(
+      withWorkoutElapsed(
+        { elapsedSeconds: 999, instantaneousPowerWatts: 100 },
+        'paused',
+        startedAt,
+        now,
+        42
+      )
+    ).toEqual({ elapsedSeconds: 42, instantaneousPowerWatts: 100 });
+  });
+
   test('pauseSession freezes elapsed from startedAt', () => {
     const paused = pauseSession(
       {

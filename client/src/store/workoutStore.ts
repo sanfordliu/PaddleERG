@@ -72,6 +72,8 @@ interface WorkoutState {
   disconnect: () => Promise<void>;
   disconnectHr: () => Promise<void>;
   startWorkout: () => void;
+  /** Freeze elapsed time and keep recorded session data until resume or stop. */
+  pauseWorkout: () => void;
   /** Continue a workout paused by an unexpected ERG drop (or after manual pause). */
   resumeWorkout: () => void;
   stopWorkout: () => void;
@@ -276,7 +278,13 @@ async function afterConnected(set: Set, get: Get, device: BleDeviceInfo) {
         state.hrBpm,
         state.hrConnection === 'connected'
       );
-      const metrics = withWorkoutElapsed(withHr, state.phase, state.startedAt);
+      const metrics = withWorkoutElapsed(
+        withHr,
+        state.phase,
+        state.startedAt,
+        Date.now(),
+        state.metrics.elapsedSeconds
+      );
       let samples = state.samples;
       if (state.phase === 'active' && parsed) {
         const last = samples[samples.length - 1];
@@ -318,7 +326,9 @@ async function afterHrConnected(set: Set, get: Get, device: BleDeviceInfo) {
       const metrics = withWorkoutElapsed(
         { ...state.metrics, heartRateBpm: bpm },
         state.phase,
-        state.startedAt
+        state.startedAt,
+        Date.now(),
+        state.metrics.elapsedSeconds
       );
       let samples = state.samples;
       if (state.phase === 'active') {
@@ -526,6 +536,12 @@ export const useWorkoutStore = create<WorkoutState>()(
           error: null,
         });
         startWorkoutTimer(set, get);
+      },
+
+      pauseWorkout() {
+        const patch = pauseActiveWorkout(get);
+        if (patch.phase !== 'paused') return;
+        set({ ...patch, error: null });
       },
 
       resumeWorkout() {

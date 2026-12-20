@@ -27,6 +27,7 @@ export default function WorkoutScreen() {
   const phase = useWorkoutStore((s) => s.phase);
   const lastSavedSummary = useWorkoutStore((s) => s.lastSavedSummary);
   const startWorkout = useWorkoutStore((s) => s.startWorkout);
+  const pauseWorkout = useWorkoutStore((s) => s.pauseWorkout);
   const resumeWorkout = useWorkoutStore((s) => s.resumeWorkout);
   const stopWorkout = useWorkoutStore((s) => s.stopWorkout);
   const clearWorkout = useWorkoutStore((s) => s.clearWorkout);
@@ -93,6 +94,16 @@ export default function WorkoutScreen() {
                 iconColor={theme.colors.onTertiary}
                 accessibilityLabel="Start workout"
                 onPress={startWorkout}
+              />
+            ) : null}
+            {workoutActive ? (
+              <IconButton
+                icon="pause"
+                mode="contained"
+                containerColor={theme.colors.secondary}
+                iconColor={theme.colors.onSecondary}
+                accessibilityLabel="Pause workout"
+                onPress={pauseWorkout}
               />
             ) : null}
             {workoutActive ? (

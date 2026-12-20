@@ -71,15 +71,21 @@ export function elapsedFromStart(startedAt: number | null, now = Date.now()): nu
   return Math.max(0, Math.floor((now - startedAt) / 1000));
 }
 
-/** Prefer app workout clock over FTMS machine elapsed while a session is active. */
+/** Prefer app workout clock over FTMS machine elapsed while a session is in progress. */
 export function withWorkoutElapsed(
   metrics: LiveMetrics,
   phase: WorkoutPhase,
   startedAt: number | null,
-  now = Date.now()
+  now = Date.now(),
+  pausedElapsedSeconds?: number
 ): LiveMetrics {
-  if (phase !== 'active' || startedAt == null) return metrics;
-  return { ...metrics, elapsedSeconds: elapsedFromStart(startedAt, now) };
+  if (phase === 'active' && startedAt != null) {
+    return { ...metrics, elapsedSeconds: elapsedFromStart(startedAt, now) };
+  }
+  if (phase === 'paused' && pausedElapsedSeconds != null) {
+    return { ...metrics, elapsedSeconds: pausedElapsedSeconds };
+  }
+  return metrics;
 }
 
 export function finishSession(

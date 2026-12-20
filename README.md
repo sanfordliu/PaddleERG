@@ -17,7 +17,7 @@ Monorepo:
 - Scan / connect to an FTMS machine; auto-reconnect when the device comes back online
 - Live metric tiles (reorder, add, remove) via Settings → Display
 - Heart-rate zones and directional targets on Settings → Athlete
-- Start / stop session recording and share-to-Strava (TCX built on the client)
+- Start / pause / resume / stop session recording and share-to-Strava (TCX built on the client)
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Production deploy on AWS Lightsail (auto on push to `main`)
 
