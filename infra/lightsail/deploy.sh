@@ -54,12 +54,19 @@ echo "==> Building Docker image (${IMAGE_TAG}, linux/amd64)…"
 docker build --platform linux/amd64 -t "${IMAGE_TAG}" "${ROOT}"
 
 echo "==> Pushing image to Lightsail…"
+# Command substitution + set -e exits before echo; capture status so the
+# Lightsail/lightsailctl error is visible in CI logs.
+PUSH_STATUS=0
 PUSH_OUT="$(aws lightsail push-container-image \
   --region "${REGION}" \
   --service-name "${SERVICE_NAME}" \
   --label "${LABEL}" \
-  --image "${IMAGE_TAG}" 2>&1)"
+  --image "${IMAGE_TAG}" 2>&1)" || PUSH_STATUS=$?
 echo "${PUSH_OUT}"
+if [[ "${PUSH_STATUS}" -ne 0 ]]; then
+  echo "Lightsail image push failed (exit ${PUSH_STATUS})." >&2
+  exit "${PUSH_STATUS}"
+fi
 
 # Prefer the Refer to this image as line; fall back to :service.label.N patterns.
 CONTAINER_IMAGE="$(printf '%s\n' "${PUSH_OUT}" | sed -n 's/.*Refer to this image as "\([^"]*\)".*/\1/p' | tail -1)"
