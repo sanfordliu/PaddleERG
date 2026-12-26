@@ -3,6 +3,7 @@ import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconButton, Text, useTheme } from 'react-native-paper';
+import { BandNotice } from '@/src/components/BandNotice';
 import { ConnectButton } from '@/src/components/ConnectButton';
 import { DiscardWorkoutModal } from '@/src/components/DiscardWorkoutModal';
 import { MetricGrid } from '@/src/components/MetricGrid';
@@ -223,6 +224,8 @@ export default function WorkoutScreen() {
         </View>
 
         {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
+
+        {phase === 'idle' || (workoutFinished && sessionSaved) ? <BandNotice /> : null}
 
         {summaryOnly ? null : (
           <View style={styles.board}>

@@ -20,6 +20,11 @@ describe('bandDefaults', () => {
     const cfg = defaultHrZonesConfig();
     expect(resolveMaxHr({ ...cfg, maxHr: 190 }, 1990)).toBe(190);
     expect(resolveMaxHr(cfg, 1990)).toBe(estimatedMaxHr(ageFromBirthYear(1990)));
+    const estimate = estimatedMaxHr(ageFromBirthYear(1990));
+    expect(resolveMaxHr({ ...cfg, maxHr: 170 }, 1990, { value: 190 })).toBe(170);
+    expect(resolveMaxHr(cfg, 1990, { value: estimate - 5 })).toBe(estimate - 5);
+    expect(resolveMaxHr(cfg, 1990, { value: estimate - 5, atLeast: true })).toBe(estimate);
+    expect(resolveMaxHr(cfg, null, { value: 186, atLeast: true })).toBe(186);
   });
 
   test('buildDefaultTargets scales by fitness, sport, and gender', () => {

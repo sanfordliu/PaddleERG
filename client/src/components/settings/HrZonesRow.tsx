@@ -3,7 +3,7 @@ import { StyleSheet, View, type HostInstance } from 'react-native';
 import { Button, HelperText, Text, TextInput, useTheme } from 'react-native-paper';
 import { ExpandableRow } from '@/src/components/settings/ExpandableRow';
 import { numStr, parseNum } from '@/src/components/settings/numberInput';
-import { ageFromBirthYear, estimatedMaxHr } from '@/src/metrics/bandDefaults';
+import { ageFromBirthYear, resolveMaxHr } from '@/src/metrics/bandDefaults';
 import {
   HR_ZONE_NAMES,
   hrZoneRanges,
@@ -12,6 +12,7 @@ import {
   type HrZonesConfig,
 } from '@/src/metrics/bands';
 import { useAthleteStore } from '@/src/store/athleteStore';
+import { useTrainingStore } from '@/src/store/trainingStore';
 import { space, zoneSwatches } from '@/src/theme';
 
 interface Props {
@@ -41,15 +42,19 @@ function SwatchStrip() {
 function HrZoneFields({
   cfg,
   age,
+  automatic,
+  measured,
   onSave,
 }: {
   cfg: HrZonesConfig;
   age: number | null;
+  /** Max HR used when the user has not set one. */
+  automatic: number;
+  measured: boolean;
   onSave: (next: Pick<HrZonesConfig, 'maxHr' | 'zoneLowerPct'>) => void;
 }) {
   const theme = useTheme();
-  const estimate = estimatedMaxHr(age);
-  const maxHr = cfg.maxHr ?? estimate;
+  const maxHr = cfg.maxHr ?? automatic;
   const [maxText, setMaxText] = useState(numStr(cfg.maxHr));
   const [pctText, setPctText] = useState(cfg.zoneLowerPct.map(String));
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +83,7 @@ function HrZoneFields({
         mode="outlined"
         dense
         label="Max HR"
-        placeholder={String(estimate)}
+        placeholder={String(automatic)}
         value={maxText}
         onChangeText={setMaxText}
         onBlur={commit}
@@ -91,8 +96,10 @@ function HrZoneFields({
       <HelperText type={error ? 'error' : 'info'} visible padding="none">
         {error ??
           (cfg.maxHr == null
-            ? `Estimated ${estimate} from ${age != null ? `age ${age}` : 'a default age of 35'}. Enter a value to override.`
-            : `Custom. Clear the field to use the estimate (${estimate}).`)}
+            ? measured
+              ? `${automatic} from your workouts. Enter a value to override.`
+              : `Estimated ${automatic} from ${age != null ? `age ${age}` : 'a default age of 35'}. Enter a value to override.`
+            : `Custom. Clear the field to use ${automatic}, ${measured ? 'from your workouts' : 'estimated from age'}.`)}
       </HelperText>
 
       <View style={styles.zones}>
@@ -147,8 +154,11 @@ export const HrZonesRow = forwardRef<HostInstance, Props>(function HrZonesRow(
   const resetHrZones = useAthleteStore((s) => s.resetHrZones);
 
   const age = ageFromBirthYear(birthYear);
-  const maxHr = cfg.maxHr ?? estimatedMaxHr(age);
-  const description = `Max HR ${maxHr} · ${cfg.maxHr == null ? 'estimated from age' : 'custom'}`;
+  const band = useTrainingStore((s) => s.bands.maxHr);
+  const automatic = resolveMaxHr({ maxHr: null }, birthYear, band);
+  const measured = band != null && automatic === band.value;
+  const source = cfg.maxHr != null ? 'custom' : measured ? 'from your workouts' : 'estimated from age';
+  const description = `Max HR ${cfg.maxHr ?? automatic} · ${source}`;
 
   return (
     <ExpandableRow
@@ -162,14 +172,16 @@ export const HrZonesRow = forwardRef<HostInstance, Props>(function HrZonesRow(
       expanded={expanded}
       onToggleExpanded={onToggleExpanded}>
       <HrZoneFields
-        key={`${cfg.maxHr}|${cfg.zoneLowerPct.join(',')}`}
+        key={`${cfg.maxHr}|${automatic}|${cfg.zoneLowerPct.join(',')}`}
         cfg={cfg}
         age={age}
+        automatic={automatic}
+        measured={measured}
         onSave={(next) => setHrZones({ ...cfg, ...next })}
       />
       <View style={styles.actions}>
         <Button mode="text" compact onPress={resetHrZones}>
-          Use estimate
+          Use automatic zones
         </Button>
       </View>
     </ExpandableRow>

@@ -11,7 +11,10 @@ import {
   type HrZone,
   type TargetResult,
 } from '@/src/metrics/bands';
+import { resolveTarget } from '@/src/metrics/trainingBands';
 import { useAthleteStore } from '@/src/store/athleteStore';
+import { useStravaStore } from '@/src/store/stravaStore';
+import { useTrainingStore } from '@/src/store/trainingStore';
 import { accents } from '@/src/theme';
 
 interface Props {
@@ -83,15 +86,22 @@ export function MetricTile({ def, metrics }: Props) {
   const targetConfig = useAthleteStore((s) =>
     isTargetMetricId(def.id) ? s.bands[def.id] : undefined
   );
+  const sportType = useStravaStore((s) => s.sportType);
+  const threshold = useTrainingStore((s) => s.bands[sportType]?.value);
+  const measuredMaxHr = useTrainingStore((s) => s.bands.maxHr);
   const hrZones = useAthleteStore((s) => s.hrZones);
   const birthYear = useAthleteStore((s) => s.profile.birthYear);
 
   const target = isTargetMetricId(def.id)
-    ? evaluateTarget(rawValue, targetConfig, def.id)
+    ? evaluateTarget(
+        rawValue,
+        targetConfig && resolveTarget(targetConfig, def.id, threshold),
+        def.id
+      )
     : null;
   const zone =
     def.id === 'heartRate'
-      ? evaluateHrZone(rawValue, hrZones, resolveMaxHr(hrZones, birthYear))
+      ? evaluateHrZone(rawValue, hrZones, resolveMaxHr(hrZones, birthYear, measuredMaxHr))
       : null;
   const background = zone
     ? ZONE_TINT[zone]
