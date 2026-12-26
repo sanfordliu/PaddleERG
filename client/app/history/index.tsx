@@ -4,7 +4,7 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { ActivityIndicator, Button, Text } from 'react-native-paper';
 import { useAccountStore } from '@/src/account/accountStore';
 import { useHistoryStore } from '@/src/account/historyStore';
-import { usePendingStore } from '@/src/account/pendingStore';
+import { usePendingStore, type PendingWorkout } from '@/src/account/pendingStore';
 import { HistoryHeader, HistoryRow } from '@/src/components/history/HistoryRow';
 import { ImportNotice } from '@/src/components/ImportNotice';
 import { Notice } from '@/src/components/Notice';
@@ -66,10 +66,15 @@ function History({ wide }: { wide: boolean }) {
   const load = useHistoryStore((s) => s.load);
   const loadMore = useHistoryStore((s) => s.loadMore);
   const allPending = usePendingStore((s) => s.pending);
+  const blocked = usePendingStore((s) => s.blocked);
   // Workouts of other people who used this browser stay hidden.
   const pending = allPending
     .filter((p) => p.owner !== null && p.owner === user)
     .sort((a, b) => b.workout.summary.startedAt - a.workout.summary.startedAt);
+
+  // Whatever stops one from being sent stops them all, so say it once and not under every row.
+  const isQueued = (p: PendingWorkout) => p.status === 'waiting' && p.onDevice;
+  const firstQueued = blocked ? pending.find(isQueued) : undefined;
 
   useEffect(() => {
     if (user) void load();
@@ -101,10 +106,11 @@ function History({ wide }: { wide: boolean }) {
       {pending.length > 0 ? (
         <View style={styles.list}>
           <Text variant="titleSmall">Not in your account yet</Text>
+          {firstQueued ? <PendingNotice pending={firstQueued} /> : null}
           {pending.map((p) => (
             <View key={p.id} style={styles.pending}>
               <HistoryRow workout={p.workout} wide={wide} />
-              <PendingNotice pending={p} />
+              {isQueued(p) ? null : <PendingNotice pending={p} />}
             </View>
           ))}
         </View>

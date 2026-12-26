@@ -1,3 +1,4 @@
+import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAccountStore } from '@/src/account/accountStore';
 import { useHistoryStore } from '@/src/account/historyStore';
 import { mapEntries } from '@/src/account/outbox';
@@ -245,6 +246,34 @@ describe('saving to the account', () => {
     retryPending();
     await settle();
     expect(server.workouts('ann')).toHaveLength(1);
+  });
+
+  test('a session too long for browser storage is not back after a reload once it is safe', async () => {
+    await signIn('ann');
+    paddle();
+    await settle();
+    const { setItem } = AsyncStorage;
+    AsyncStorage.setItem = async (key, value) => {
+      if (key === 'paddleerg-workout' && value.includes('"samples":[{')) throw new Error('Full');
+      await setItem(key, value);
+    };
+    server.offline = true;
+    await save();
+    expect(workouts().phase).toBe('finished');
+    await useWorkoutStore.persist.rehydrate();
+    expect(workouts()).toMatchObject({ phase: 'idle', lastSavedSummary: null });
+    expect(pending()).toHaveLength(1);
+    AsyncStorage.setItem = setItem;
+  });
+
+  test('a finished session is stored once and comes back with its samples', async () => {
+    paddle(700);
+    await settle();
+    const stored = JSON.parse(mockMemory.get('paddleerg-workout')!).state;
+    expect(stored.samples).toEqual([]);
+    await useWorkoutStore.persist.rehydrate();
+    expect(workouts().samples).toHaveLength(701);
+    expect(workouts().phase).toBe('finished');
   });
 
   test('saving the same session twice after a reload keeps one workout', async () => {

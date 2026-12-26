@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { Button, Text, useTheme } from 'react-native-paper';
 import { useAccountStore } from '@/src/account/accountStore';
 import { usePendingStore } from '@/src/account/pendingStore';
@@ -41,14 +41,16 @@ export default function AccountScreen() {
     void hydrate();
   }, [hydrate]);
 
+  // Signing out in another tab must not move a screen that is open on top of this one.
+  const focused = useIsFocused();
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !focused) return;
     if (!signInAvailable(config) && !tokens) {
       router.replace('/');
       return;
     }
     if (!tokens) router.replace('/sign-in');
-  }, [hydrated, tokens, config]);
+  }, [focused, hydrated, tokens, config]);
 
   const close = () => {
     if (router.canGoBack()) router.back();

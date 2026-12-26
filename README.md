@@ -21,7 +21,8 @@ Monorepo:
 - Structured workouts: build steps and repeats (time, distance, strokes or manual, with an optional target), then follow a full-screen coach with a 3-2-1 countdown and beeps
 - Heart-rate zones and directional targets on Settings → Athlete
 - Start / pause / finish session recording; save (with optional share), resume, or discard from the summary (TCX built on the client)
-- Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating on the device
+- Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating
+- Workouts saved to the account once storage is set up: kept on the device until the server confirms them, retried after a lost connection, and shown in History with interval results. Until then, saving stays on the device
 - Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate)
@@ -31,7 +32,6 @@ Monorepo:
 
 - Native BLE + Expo development builds for iPhone / Android
 - Full-viewport responsive metric board polish
-- Saved workout activity history (the server can store workouts; the app does not send them yet)
 
 ## Quick start (local)
 

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { router, useLocalSearchParams } from 'expo-router';
+import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { SignInPanel } from '@/src/components/auth/SignInPanel';
 import { signInAvailable } from '@/src/auth/config';
@@ -17,15 +17,19 @@ export default function SignInScreen() {
     void hydrate();
   }, [hydrate]);
 
+  const focused = useIsFocused();
   useEffect(() => {
+    if (!focused) return;
     if (tokens) {
-      if (from === 'history') router.replace('/history');
+      // Go back to the screen that asked, so it is not open twice.
+      if (from === 'history') router.dismissTo('/history');
       // An open workout is waiting to be saved.
-      else router.replace(useWorkoutStore.getState().phase === 'idle' ? '/account' : '/');
+      else if (useWorkoutStore.getState().phase !== 'idle') router.dismissTo('/');
+      else router.replace('/account');
       return;
     }
     if (hydrated && !signInAvailable(config)) router.replace('/');
-  }, [tokens, hydrated, config, from]);
+  }, [focused, tokens, hydrated, config, from]);
 
   const close = () => {
     if (router.canGoBack()) router.back();

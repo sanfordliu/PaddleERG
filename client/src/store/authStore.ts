@@ -32,8 +32,21 @@ const TOKEN_KEY = 'paddleerg-auth-tokens';
 async function saveTokens(tokens: AuthTokens | null) {
   const value = tokens ? JSON.stringify(tokens) : null;
   if (Platform.OS === 'web') {
-    if (value) localStorage.setItem(TOKEN_KEY, value);
-    else localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    if (!value) {
+      localStorage.removeItem(TOKEN_KEY);
+      return;
+    }
+    try {
+      localStorage.setItem(TOKEN_KEY, value);
+    } catch {
+      // Workouts can fill localStorage, and signing in is how they get out of it. This tab has a
+      // separate allowance. Without it too, the sign-in lasts until the page reloads.
+      localStorage.removeItem(TOKEN_KEY);
+      try {
+        sessionStorage.setItem(TOKEN_KEY, value);
+      } catch {}
+    }
     return;
   }
   if (value) await SecureStore.setItemAsync(TOKEN_KEY, value);
@@ -44,7 +57,7 @@ async function loadTokens(): Promise<AuthTokens | null> {
   try {
     const raw =
       Platform.OS === 'web'
-        ? localStorage.getItem(TOKEN_KEY)
+        ? (localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY))
         : await SecureStore.getItemAsync(TOKEN_KEY);
     if (!raw) return null;
     return JSON.parse(raw) as AuthTokens;

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { AuthApiError } from '@/src/auth/api';
 import { useAuthStore } from '@/src/store/authStore';
 
@@ -66,4 +67,49 @@ test('a refresh that ends after sign-out does not sign the user in again', async
   expect(await token).toBeNull();
   expect(auth().tokens).toBeNull();
   expect(mockStored.size).toBe(0);
+});
+
+describe('on the web', () => {
+  const fakeStorage = (full = false) => {
+    const items = new Map<string, string>();
+    return {
+      items,
+      getItem: (key: string) => items.get(key) ?? null,
+      removeItem: (key: string) => void items.delete(key),
+      setItem(key: string, value: string) {
+        if (full) throw new Error('exceeded the quota');
+        items.set(key, value);
+      },
+    };
+  };
+  const { OS } = Platform;
+  const original = { local: globalThis.localStorage, session: globalThis.sessionStorage };
+  const use = (local: unknown, session: unknown) =>
+    Object.assign(globalThis, { localStorage: local, sessionStorage: session });
+
+  beforeEach(() => {
+    Platform.OS = 'web';
+  });
+  afterEach(() => {
+    Platform.OS = OS;
+    use(original.local, original.session);
+  });
+
+  test('a sign-in still works when workouts fill the storage', async () => {
+    const [local, session] = [fakeStorage(true), fakeStorage()];
+    // Someone else's old sign-in must not come back after a reload.
+    local.items.set('paddleerg-auth-tokens', JSON.stringify(tokens('ben', 3600, 'ben')));
+    use(local, session);
+    mockRefresh.mockResolvedValue(tokens('new', 3600));
+    useAuthStore.setState({ tokens: tokens('old', 10) });
+
+    expect(await auth().accessTokenFor('ann')).toBe('new');
+    expect(local.items.size).toBe(0);
+    useAuthStore.setState({ tokens: null });
+    await auth().hydrate();
+    expect(auth().tokens?.accessToken).toBe('new');
+
+    await auth().logout();
+    expect(session.items.size).toBe(0);
+  });
 });

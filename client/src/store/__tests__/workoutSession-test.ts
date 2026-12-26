@@ -143,6 +143,7 @@ describe('workoutSession', () => {
       lastSavedSummary: null,
       sessionSaved: false,
       savedTo: null,
+      keptElsewhere: false,
       sessionOwner: null,
       metrics: {},
       error: null,

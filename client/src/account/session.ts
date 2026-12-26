@@ -55,13 +55,21 @@ function open(): SavedWorkout | null {
   return sessionSaved && lastSavedSummary && 'id' in lastSavedSummary ? lastSavedSummary : null;
 }
 
+async function addToOutbox(workout: SavedWorkout, owner: string | null): Promise<boolean> {
+  const onDevice = await addPending(workout, owner);
+  // It can be confirmed already.
+  const { savedTo, markSaved } = useWorkoutStore.getState();
+  if (onDevice && savedTo !== 'account') markSaved(workout.id, 'sending');
+  return onDevice;
+}
+
 function saveToAccount(details: WorkoutDetails): Promise<boolean> | null {
   const session = useWorkoutStore.getState();
   const owner = session.sessionOwner ?? currentUserId();
   const workout = session.saveWorkout(details, 'sending');
   if (!workout) return null;
   useTrainingStore.getState().addWorkouts([workout], owner);
-  return addPending(workout, owner);
+  return addToOutbox(workout, owner);
 }
 
 /**
@@ -111,7 +119,7 @@ function reconcile(): void {
   // The page closed between Save and the outbox. Sending again never makes a copy.
   const unsent = open();
   if (unsent && useWorkoutStore.getState().savedTo === 'sending' && !isPending(unsent.id)) {
-    void addPending(unsent, useWorkoutStore.getState().sessionOwner);
+    void addToOutbox(unsent, useWorkoutStore.getState().sessionOwner);
   }
 
   const session = useWorkoutStore.getState();
@@ -158,7 +166,7 @@ export async function importDeviceWorkouts(userId: string): Promise<void> {
   for (const workout of useWorkoutStore.getState().savedWorkouts) {
     if (currentUserId() !== userId) return;
     // Only in memory is not safe enough to delete the original.
-    if (!(await addPending(workout, userId))) {
+    if (!(await addToOutbox(workout, userId))) {
       throw new Error('This device could not prepare the workouts. They are still on this device.');
     }
     useWorkoutStore.getState().removeSavedWorkouts(new Set([workout.id]));
@@ -196,8 +204,9 @@ export async function startAccount(): Promise<void> {
 
   configurePending({
     canSend: () => useAccountStore.getState().live,
+    beforeRetry: () => useAccountStore.getState().check(),
     onConfirmed(pending, owner) {
-      useWorkoutStore.getState().confirmSaved(pending.id);
+      useWorkoutStore.getState().markSaved(pending.id, 'account');
       useHistoryStore.getState().add(owner, pending.workout);
     },
   });

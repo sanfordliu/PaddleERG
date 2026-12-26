@@ -50,5 +50,10 @@ export function pendingStatus(
         : blocked
           ? 'The server had a problem.'
           : 'Waiting to send it.';
-  return { tone, message: `Not saved yet. ${why} ${kept}. It is sent automatically.`, action: 'retry' };
+  const next = pending.onDevice ? 'Kept on this device and sent automatically' : kept;
+  return {
+    tone: blocked || !pending.onDevice ? tone : 'info',
+    message: `Not saved yet. ${why} ${next}.`,
+    action: blocked ? 'retry' : null,
+  };
 }

@@ -120,6 +120,8 @@ interface WorkoutState {
    * `account` may be shown as saved.
    */
   savedTo: 'device' | 'sending' | 'account' | null;
+  /** The open saved workout is also kept outside this store, so a reload cannot lose it. */
+  keptElsewhere: boolean;
   /** Cognito user ID of whoever recorded the open session, or null when signed out. */
   sessionOwner: string | null;
   /** Workouts saved on this device, because accounts were not available or not used. */
@@ -148,8 +150,8 @@ interface WorkoutState {
    * send it to the account.
    */
   saveWorkout: (details: WorkoutDetails, to?: 'device' | 'sending') => SavedWorkout | null;
-  /** The server confirmed this workout. */
-  confirmSaved: (id: string) => void;
+  /** This workout is now waiting in the outbox, or the server confirmed it. */
+  markSaved: (id: string, savedTo: 'sending' | 'account') => void;
   /** Forget device copies that are now kept somewhere else. */
   removeSavedWorkouts: (ids: ReadonlySet<string>) => void;
   /** Discard the live session after the user confirms. Keeps previously saved workouts. */
@@ -262,6 +264,7 @@ function beginSession(set: Set, get: Get, workout: StructuredWorkout | null) {
     lastSavedSummary: null,
     sessionSaved: false,
     savedTo: null,
+    keptElsewhere: false,
     sessionOwner: currentUserId(),
     error: null,
   });
@@ -588,6 +591,7 @@ export const useWorkoutStore = create<WorkoutState>()(
       lastSavedSummary: null,
       sessionSaved: false,
       savedTo: null,
+      keptElsewhere: false,
       sessionOwner: null,
       savedWorkouts: [],
 
@@ -793,9 +797,9 @@ export const useWorkoutStore = create<WorkoutState>()(
         return saved;
       },
 
-      confirmSaved(id) {
+      markSaved(id, savedTo) {
         const { lastSavedSummary: open } = get();
-        if (open && 'id' in open && open.id === id) set({ savedTo: 'account' });
+        if (open && 'id' in open && open.id === id) set({ savedTo, keptElsewhere: true });
       },
 
       removeSavedWorkouts(ids) {
@@ -837,20 +841,27 @@ export const useWorkoutStore = create<WorkoutState>()(
     {
       name: 'paddleerg-workout',
       storage: createJSONStorage(() => reportingStorage),
-      partialize: (s) => ({
-        phase: s.phase,
-        startedAt: s.startedAt,
-        samples: s.samples,
-        metrics: s.metrics,
-        frozenElapsedMs: s.frozenElapsedMs,
-        intervalRun: s.intervalRun,
-        lastSavedSummary: s.lastSavedSummary,
-        sessionSaved: s.sessionSaved,
-        savedTo: s.savedTo,
-        sessionOwner: s.sessionOwner,
-        savedWorkouts: s.savedWorkouts,
-        recording: s.recording,
-      }),
+      partialize: (s) => {
+        // A saved workout too long for this storage is safe elsewhere. Store an ended session, or a
+        // reload would bring back the one from before Save.
+        const ended = s.keptElsewhere && useDeviceStorageStore.getState().failing;
+        const open = ended ? { ...s, ...idleSessionReset(null) } : s;
+        return {
+          phase: open.phase,
+          startedAt: open.startedAt,
+          // The summary already holds them, and twice would halve the longest session that fits.
+          samples: open.phase === 'finished' && open.lastSavedSummary ? [] : open.samples,
+          metrics: open.metrics,
+          frozenElapsedMs: open.frozenElapsedMs,
+          intervalRun: open.intervalRun,
+          lastSavedSummary: open.lastSavedSummary,
+          sessionSaved: open.sessionSaved,
+          savedTo: open.savedTo,
+          sessionOwner: open.sessionOwner,
+          savedWorkouts: open.savedWorkouts,
+          recording: open.recording,
+        };
+      },
       merge: (persisted, current) => {
         const p = persisted as Partial<WorkoutState> | undefined;
         if (!p) return current;
@@ -858,7 +869,12 @@ export const useWorkoutStore = create<WorkoutState>()(
           ...current,
           phase: p.phase ?? current.phase,
           startedAt: p.startedAt ?? current.startedAt,
-          samples: Array.isArray(p.samples) ? p.samples : current.samples,
+          samples:
+            p.phase === 'finished' && !p.samples?.length && p.lastSavedSummary
+              ? p.lastSavedSummary.samples
+              : Array.isArray(p.samples)
+                ? p.samples
+                : current.samples,
           metrics: p.metrics ?? current.metrics,
           frozenElapsedMs: p.frozenElapsedMs ?? current.frozenElapsedMs,
           intervalRun: p.intervalRun ?? current.intervalRun,

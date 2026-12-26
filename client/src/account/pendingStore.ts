@@ -52,13 +52,15 @@ let failures = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
 let onConfirmed: (workout: PendingWorkout, owner: string) => void = () => {};
 let canSend: () => boolean = () => false;
+let beforeRetry: () => Promise<void> = async () => {};
 
 /** Set once at startup. Keeps this module free of the stores that depend on it. */
 export function configurePending(options: {
   onConfirmed: typeof onConfirmed;
   canSend: typeof canSend;
+  beforeRetry: typeof beforeRetry;
 }): void {
-  ({ onConfirmed, canSend } = options);
+  ({ onConfirmed, canSend, beforeRetry } = options);
 }
 
 export function toAccountWorkout(workout: SavedWorkout): AccountWorkout {
@@ -148,7 +150,7 @@ export async function deletePending(id: string): Promise<void> {
 function scheduleRetry(): void {
   const wait = RETRY_MS[Math.min(failures, RETRY_MS.length - 1)];
   failures += 1;
-  retryTimer = setTimeout(() => void sendPending(), wait);
+  retryTimer = setTimeout(() => void beforeRetry().then(sendPending), wait);
 }
 
 async function confirm(id: string, owner: string): Promise<void> {
@@ -204,6 +206,8 @@ async function sendAll(): Promise<void> {
     // Anything else can be about this one workout, so try the others too.
     if (reason === 'offline' || reason === 'signin' || reason === 'off') break;
   }
+  const hasWaiting = getState().pending.some((p) => p.status === 'waiting');
+  if (hasWaiting && !canSend()) blocked = 'off';
   setState({ blocked });
   if (retryTimer) clearTimeout(retryTimer);
   if (blocked) scheduleRetry();
