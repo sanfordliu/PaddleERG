@@ -19,6 +19,7 @@ export function TrainingBandsSection() {
   const sportType = useStravaStore((s) => s.sportType);
   const birthYear = useAthleteStore((s) => s.profile.birthYear);
   const manualMaxHr = useAthleteStore((s) => s.hrZones.maxHr != null);
+  const ownPace = useAthleteStore((s) => !!s.bands.pace?.userModified);
   const [testOpen, setTestOpen] = useState(false);
   const [now] = useState(() => Date.now());
 
@@ -66,7 +67,7 @@ export function TrainingBandsSection() {
             return (
               <Notice
                 key={kind}
-                message={describeChange(asking, 'asking')}
+                message={describeChange(asking, 'asking', ownPace)}
                 actions={[
                   { label: 'Change', onPress: () => training.accept(kind) },
                   { label: 'Keep current', onPress: () => training.decline(kind) },
@@ -77,7 +78,7 @@ export function TrainingBandsSection() {
           return applied ? (
             <Notice
               key={kind}
-              message={describeChange(applied, 'applied')}
+              message={describeChange(applied, 'applied', ownPace)}
               actions={[{ label: 'Undo', onPress: () => training.undo(kind) }]}
             />
           ) : null;

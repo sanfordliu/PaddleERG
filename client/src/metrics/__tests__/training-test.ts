@@ -300,6 +300,7 @@ describe('using and describing bands', () => {
     const raised = run([tenMinutes(1, 4.08)], AGE_36, tested()).applied.Rowing!;
     expect(describeChange(raised, 'applied')).toContain('changed from 2:19–2:28 to 2:16–2:25');
     expect(describeChange(raised, 'asking')).toContain('change your steady pace');
+    expect(describeChange(raised, 'applied', true)).toContain('Your own pace target stays as it is.');
     const hr = run([effort(0, [{ seconds: 600, speed: 3, hr: 186 }])]).applied.maxHr!;
     expect(describeChange(hr, 'applied')).toContain('from 183 to 186 bpm');
     expect(describeChange(hr, 'asking')).toContain('from 183 to 186 bpm?');

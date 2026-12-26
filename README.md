@@ -20,6 +20,7 @@ Monorepo:
 - Heart-rate zones and directional targets on Settings → Athlete
 - Start / pause / finish session recording; save (with optional share), resume, or discard from the summary (TCX built on the client)
 - Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating on the device
+- Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate)
 - Production deploy on AWS Lightsail (auto on push to `main`)

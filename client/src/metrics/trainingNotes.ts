@@ -18,9 +18,15 @@ export function steadyRange(threshold: number): string {
 }
 
 /** One change in plain words: what it is, the old and new value, and why. */
-export function describeChange(change: BandChange, status: 'applied' | 'asking'): string {
+export function describeChange(
+  change: BandChange,
+  status: 'applied' | 'asking',
+  /** The user set their own pace target, which the change does not touch. */
+  ownPaceTarget = false
+): string {
   const { kind, from, next, reason } = change;
-  const why = REASON[reason];
+  const kept = ownPaceTarget && kind !== 'maxHr' ? ' Your own pace target stays as it is.' : '';
+  const why = `${REASON[reason]}${kept}`;
   if (kind === 'maxHr') {
     return status === 'applied'
       ? `Max heart rate changed from ${from} to ${next.value} bpm. ${why}`

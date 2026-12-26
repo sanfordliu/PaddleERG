@@ -26,7 +26,7 @@ export function BandNotice() {
   if (question) {
     return (
       <Notice
-        message={describeChange(question, 'asking')}
+        message={describeChange(question, 'asking', ownPace)}
         actions={[
           { label: 'Change', onPress: () => accept(question.kind) },
           { label: 'Keep current', onPress: () => decline(question.kind) },
@@ -40,7 +40,7 @@ export function BandNotice() {
     return (
       <Notice
         tone="success"
-        message={describeChange(note, 'applied')}
+        message={describeChange(note, 'applied', ownPace)}
         actions={[{ label: 'Undo', onPress: () => undo(note.kind) }]}
         onDismiss={() => dismissNote(note.kind)}
       />
