@@ -11,8 +11,10 @@ import {
   type TargetConfig,
   type TargetMetricId,
 } from '@/src/metrics/bands';
+import { resolveTarget } from '@/src/metrics/trainingBands';
 import { useAthleteStore } from '@/src/store/athleteStore';
 import { useStravaStore } from '@/src/store/stravaStore';
+import { useTrainingStore } from '@/src/store/trainingStore';
 import { space, zoneSwatches } from '@/src/theme';
 
 interface Props {
@@ -167,10 +169,13 @@ export const TargetRow = forwardRef<HostInstance, Props>(function TargetRow(
 ) {
   const theme = useTheme();
   const def = getMetricDef(id);
-  const cfg = useAthleteStore((s) => s.bands[id]) ?? EMPTY_TARGET;
+  const stored = useAthleteStore((s) => s.bands[id]) ?? EMPTY_TARGET;
   const setTarget = useAthleteStore((s) => s.setTarget);
   const resetTarget = useAthleteStore((s) => s.resetTarget);
   const sportType = useStravaStore((s) => s.sportType);
+  const threshold = useTrainingStore((s) => s.bands[sportType]?.value);
+  const cfg = resolveTarget(stored, id, threshold);
+  const calculated = isPaceMetric(id) && threshold != null;
   const labels = stripLabels(id, cfg);
 
   return (
@@ -231,7 +236,7 @@ export const TargetRow = forwardRef<HostInstance, Props>(function TargetRow(
 
       <View style={styles.actions}>
         <Button mode="text" compact onPress={() => resetTarget(id, sportType)}>
-          Use profile defaults
+          {calculated ? 'Use my steady pace' : 'Use profile defaults'}
         </Button>
       </View>
     </ExpandableRow>

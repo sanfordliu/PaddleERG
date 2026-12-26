@@ -50,8 +50,24 @@ export function estimatedMaxHr(age: number | null): number {
   return Math.round(208 - 0.7 * a);
 }
 
-export function resolveMaxHr(cfg: HrZonesConfig, birthYear: number | null): number {
-  return cfg.maxHr ?? estimatedMaxHr(ageFromBirthYear(birthYear));
+/** Max HR worked out from workouts. A raised value only proves the maximum is at least that high. */
+export interface MeasuredMaxHr {
+  value: number;
+  atLeast?: boolean;
+}
+
+/** The user's own value first, then the value measured in workouts, then the age estimate. */
+export function resolveMaxHr(
+  cfg: Pick<HrZonesConfig, 'maxHr'>,
+  birthYear: number | null,
+  measured?: MeasuredMaxHr | null
+): number {
+  if (cfg.maxHr != null) return cfg.maxHr;
+  const age = ageFromBirthYear(birthYear);
+  if (!measured) return estimatedMaxHr(age);
+  return measured.atLeast && age != null
+    ? Math.max(measured.value, estimatedMaxHr(age))
+    : measured.value;
 }
 
 function targetAround(mid: number, half: number, near: number): TargetConfig {

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { LayoutChangeEvent, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Icon, Surface, Text, useTheme } from 'react-native-paper';
+import { fitFontSize } from '@/src/components/fitText';
 import type { MetricDef } from '@/src/metrics/catalog';
 import type { LiveMetrics } from '@/src/ble/types';
 import { resolveMaxHr } from '@/src/metrics/bandDefaults';
@@ -11,7 +12,10 @@ import {
   type HrZone,
   type TargetResult,
 } from '@/src/metrics/bands';
+import { resolveTarget } from '@/src/metrics/trainingBands';
 import { useAthleteStore } from '@/src/store/athleteStore';
+import { useStravaStore } from '@/src/store/stravaStore';
+import { useTrainingStore } from '@/src/store/trainingStore';
 import { accents } from '@/src/theme';
 
 interface Props {
@@ -44,37 +48,6 @@ function chromeTypeScale(width: number, height: number) {
   return { label, unit, control };
 }
 
-let measureCanvas: HTMLCanvasElement | null = null;
-
-function measureTextWidth(text: string, fontSize: number): number {
-  if (Platform.OS === 'web' && typeof document !== 'undefined') {
-    if (!measureCanvas) measureCanvas = document.createElement('canvas');
-    const ctx = measureCanvas.getContext('2d');
-    if (ctx) {
-      ctx.font = `700 ${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
-      return ctx.measureText(text).width;
-    }
-  }
-  return text.length * fontSize * 0.62;
-}
-
-function fitFontSize(text: string, boxW: number, boxH: number): number {
-  if (boxW <= 0 || boxH <= 0 || !text) return 24;
-  const maxByHeight = boxH * 0.8;
-  const maxByWidthGuess = boxW * 0.98;
-  let hi = Math.min(maxByHeight, maxByWidthGuess, 400);
-  let lo = 12;
-  if (measureTextWidth(text, hi) <= boxW * 0.98) {
-    return Math.max(12, Math.floor(hi));
-  }
-  for (let i = 0; i < 16; i++) {
-    const mid = (lo + hi) / 2;
-    if (measureTextWidth(text, mid) <= boxW * 0.98) lo = mid;
-    else hi = mid;
-  }
-  return Math.max(12, Math.floor(lo));
-}
-
 export function MetricTile({ def, metrics }: Props) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
@@ -83,15 +56,22 @@ export function MetricTile({ def, metrics }: Props) {
   const targetConfig = useAthleteStore((s) =>
     isTargetMetricId(def.id) ? s.bands[def.id] : undefined
   );
+  const sportType = useStravaStore((s) => s.sportType);
+  const threshold = useTrainingStore((s) => s.bands[sportType]?.value);
+  const measuredMaxHr = useTrainingStore((s) => s.bands.maxHr);
   const hrZones = useAthleteStore((s) => s.hrZones);
   const birthYear = useAthleteStore((s) => s.profile.birthYear);
 
   const target = isTargetMetricId(def.id)
-    ? evaluateTarget(rawValue, targetConfig, def.id)
+    ? evaluateTarget(
+        rawValue,
+        targetConfig && resolveTarget(targetConfig, def.id, threshold),
+        def.id
+      )
     : null;
   const zone =
     def.id === 'heartRate'
-      ? evaluateHrZone(rawValue, hrZones, resolveMaxHr(hrZones, birthYear))
+      ? evaluateHrZone(rawValue, hrZones, resolveMaxHr(hrZones, birthYear, measuredMaxHr))
       : null;
   const background = zone
     ? ZONE_TINT[zone]
