@@ -171,7 +171,7 @@ describe('structured workouts', () => {
     ]);
     expect(structured.steps[0]).toMatchObject({ averageHeartRateBpm: 140, maxHeartRateBpm: 140 });
 
-    store().saveWorkout();
+    store().saveWorkout({ sportType: 'Kayaking', effortRating: null });
     expect(store().savedWorkouts[0].structured?.steps).toHaveLength(3);
   });
 
