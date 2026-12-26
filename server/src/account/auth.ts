@@ -21,11 +21,9 @@ export function getAccessTokenVerifier() {
 const unauthorized = () => new AccountError(401, 'unauthorized', 'Sign in again to continue');
 
 /** Checks the signature, issuer, app client, expiry and type, then returns the Cognito user ID. */
-export async function verifyUserId(authorization: string | undefined): Promise<string> {
-  const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i.exec(authorization ?? '')?.[1];
-  if (!token) throw unauthorized();
+export async function verifyAccessToken(accessToken: string): Promise<string> {
   try {
-    const { sub } = await getAccessTokenVerifier().verify(token);
+    const { sub } = await getAccessTokenVerifier().verify(accessToken);
     if (typeof sub !== 'string' || !sub) throw unauthorized();
     return sub;
   } catch (e) {
@@ -37,8 +35,25 @@ export async function verifyUserId(authorization: string | undefined): Promise<s
   }
 }
 
+export async function verifyUserId(authorization: string | undefined): Promise<string> {
+  const token = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i.exec(authorization ?? '')?.[1];
+  if (!token) throw unauthorized();
+  return verifyAccessToken(token);
+}
+
 /** Sets the only source of the user ID that account routes may use. */
 export async function requireUser(req: Request, res: Response, next: NextFunction) {
-  res.locals.userId = await verifyUserId(req.get('authorization'));
+  res.locals.userId = await resolveUserId(req);
   next();
+}
+
+/** Bearer header for native clients, or the browser's httpOnly session cookie. */
+export async function resolveUserId(req: Request): Promise<string> {
+  const header = req.get('authorization');
+  const bearer = /^Bearer ([\w-]+\.[\w-]+\.[\w-]+)$/i.exec(header ?? '')?.[1];
+  if (bearer) return verifyAccessToken(bearer);
+  const { accessTokenFromRequest } = await import('../auth/browserSession');
+  const fromCookie = await accessTokenFromRequest(req);
+  if (fromCookie) return verifyAccessToken(fromCookie);
+  throw unauthorized();
 }

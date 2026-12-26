@@ -72,12 +72,13 @@ terraform apply
 5. In GitHub, under Settings > Secrets and variables > Actions > **Variables**, add `DATA_TABLE_NAME` and `DATA_ROLE_ARN` from the Terraform outputs. They are not secret.
 6. Run the **Deploy production** workflow, then check that storage works:
    - `https://<app>/api/config` returns `{"storage": true}`.
-   - Signed in on the web app, run this in the browser console. A `usage` reply proves that the server reached the table. A 503 means that it could not.
+   - Signed in on the web app, run this in the browser console. A `usage` reply proves that the server reached the table. A 503 means that it could not. The web app uses an httpOnly session cookie, not bearer tokens in `localStorage`.
 
 ```js
-const { accessToken } = JSON.parse(localStorage['paddleerg-auth-tokens']);
-await (await fetch('/api/account', { headers: { Authorization: `Bearer ${accessToken}` } })).json();
+await (await fetch('/api/account', { credentials: 'include' })).json();
 ```
+
+Set `TOKEN_ENCRYPTION_KEY` on the server (32 random bytes, base64) before linking Strava on an account; otherwise Strava tokens cannot be stored encrypted.
 
 7. Delete the `paddleerg-data-setup` access key. It could point the role at another identity, so it should not outlive the setup.
 

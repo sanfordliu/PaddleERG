@@ -9,6 +9,7 @@ module.exports = {
     'src/ble/constants.ts',
     'src/strava/config.ts',
     'src/strava/tcx.ts',
+    'src/account/**/*.ts',
     'src/auth/**/*.{ts,tsx}',
     'src/components/settings/numberInput.ts',
     'src/store/workoutSession.ts',
@@ -36,6 +37,12 @@ module.exports = {
     './src/workouts/core/': {
       branches: 80,
       functions: 80,
+      lines: 80,
+      statements: 80,
+    },
+    './src/account/': {
+      branches: 70,
+      functions: 70,
       lines: 80,
       statements: 80,
     },

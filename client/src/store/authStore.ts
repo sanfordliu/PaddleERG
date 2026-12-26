@@ -2,15 +2,19 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 import {
+  claimAuthSession,
   completePasskeyRegistration,
   completePasskeySignIn,
   confirmEmailOtp,
   confirmForgotPassword,
   confirmSignUp,
   fetchAuthConfig,
+  fetchAuthMe,
   forgotPassword,
-  redeemAuthSession,
+  importAuthSession,
   refreshAuthTokens,
+  refreshSession,
+  redeemAuthSession,
   resendConfirmation,
   signInWithPassword,
   signOutRemote,
@@ -18,32 +22,93 @@ import {
   startEmailOtp,
   startPasskeyRegistration,
   startPasskeySignIn,
+  AuthApiError,
   isChallengeResult,
   isSignedInResult,
+  tokensFromSignIn,
+  userFromSignIn,
   type AuthConfig,
   type AuthTokens,
+  type SessionUser,
 } from '@/src/auth/api';
 import { authAuthorizeUrl, HIDDEN_AUTH_METHODS, type SocialProvider } from '@/src/auth/config';
 import { createPasskey, getPasskey, passkeyRequestFromChallenge } from '@/src/auth/webauthn';
 
 const TOKEN_KEY = 'paddleerg-auth-tokens';
+/** Set when this tab starts social sign-in so a foreign sid link cannot claim a session. */
+const OAUTH_PENDING = 'paddleerg-oauth-pending';
+const SESSION_USER_KEY = 'paddleerg-session-user';
+
+/** Tells other tabs that someone signed in or out, also when localStorage did not change. */
+const channel =
+  Platform.OS === 'web' && typeof BroadcastChannel !== 'undefined'
+    ? new BroadcastChannel(TOKEN_KEY)
+    : null;
+
+const isWebClient = () => Platform.OS === 'web';
+
+async function notifyUserChange(user: string | null) {
+  if (user !== currentUserId()) channel?.postMessage(user);
+}
 
 async function saveTokens(tokens: AuthTokens | null) {
+  if (isWebClient()) return;
+  await storeTokens(tokens);
+  await notifyUserChange(tokens?.sub ?? null);
+}
+
+async function saveSessionUser(user: SessionUser | null) {
+  if (!isWebClient()) return;
+  storeSessionUser(user);
+  await notifyUserChange(user?.userId ?? null);
+}
+
+async function storeTokens(tokens: AuthTokens | null) {
   const value = tokens ? JSON.stringify(tokens) : null;
   if (Platform.OS === 'web') {
-    if (value) localStorage.setItem(TOKEN_KEY, value);
-    else localStorage.removeItem(TOKEN_KEY);
+    sessionStorage.removeItem(TOKEN_KEY);
+    if (!value) {
+      localStorage.removeItem(TOKEN_KEY);
+      return;
+    }
+    try {
+      localStorage.setItem(TOKEN_KEY, value);
+    } catch {
+      localStorage.removeItem(TOKEN_KEY);
+      try {
+        sessionStorage.setItem(TOKEN_KEY, value);
+      } catch {}
+    }
     return;
   }
   if (value) await SecureStore.setItemAsync(TOKEN_KEY, value);
   else await SecureStore.deleteItemAsync(TOKEN_KEY);
 }
 
+function storeSessionUser(user: SessionUser | null) {
+  if (!isWebClient()) return;
+  localStorage.removeItem(TOKEN_KEY);
+  sessionStorage.removeItem(TOKEN_KEY);
+  if (user) localStorage.setItem(SESSION_USER_KEY, JSON.stringify(user));
+  else localStorage.removeItem(SESSION_USER_KEY);
+}
+
+function loadSessionUser(): SessionUser | null {
+  try {
+    const raw = localStorage.getItem(SESSION_USER_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as SessionUser;
+    return parsed?.userId ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 async function loadTokens(): Promise<AuthTokens | null> {
   try {
     const raw =
       Platform.OS === 'web'
-        ? localStorage.getItem(TOKEN_KEY)
+        ? (localStorage.getItem(TOKEN_KEY) ?? sessionStorage.getItem(TOKEN_KEY))
         : await SecureStore.getItemAsync(TOKEN_KEY);
     if (!raw) return null;
     return JSON.parse(raw) as AuthTokens;
@@ -52,20 +117,103 @@ async function loadTokens(): Promise<AuthTokens | null> {
   }
 }
 
-function requireTokens(result: Awaited<ReturnType<typeof signInWithPassword>>): AuthTokens {
-  if (!isSignedInResult(result)) {
-    throw new Error('Sign-in did not complete');
+const REFRESH_MARGIN_SECONDS = 60;
+let refreshing: { from: string; result: Promise<AuthTokens | null> } | null = null;
+let refreshingSession: Promise<SessionUser | null> | null = null;
+
+function refreshOnce(tokens: AuthTokens): Promise<AuthTokens | null> {
+  const { refreshToken, username } = tokens;
+  if (refreshing?.from === refreshToken) return refreshing.result;
+  const run = async (): Promise<AuthTokens | null> => {
+    const isCurrent = () => useAuthStore.getState().tokens?.refreshToken === refreshToken;
+    let next: AuthTokens | null = null;
+    try {
+      if (refreshToken && username) next = await refreshAuthTokens(refreshToken, username);
+    } catch (e) {
+      if (!(e instanceof AuthApiError) || !e.signInEnded) throw e;
+    }
+    if (!isCurrent()) return null;
+    await saveTokens(next);
+    useAuthStore.setState(
+      next ? { tokens: next } : { tokens: null, status: 'Your sign-in expired. Sign in again.' }
+    );
+    return next;
+  };
+  const result = run().finally(() => {
+    refreshing = null;
+  });
+  refreshing = { from: refreshToken, result };
+  return result;
+}
+
+function refreshSessionOnce(): Promise<SessionUser | null> {
+  if (refreshingSession) return refreshingSession;
+  const run = async (): Promise<SessionUser | null> => {
+    const isCurrent = () => Boolean(useAuthStore.getState().sessionUser);
+    let next: SessionUser | null = null;
+    try {
+      next = await refreshSession();
+    } catch (e) {
+      if (!(e instanceof AuthApiError) || !e.signInEnded) throw e;
+    }
+    if (!isCurrent()) return null;
+    if (next) {
+      storeSessionUser(next);
+      useAuthStore.setState({ sessionUser: next });
+    } else {
+      storeSessionUser(null);
+      useAuthStore.setState({
+        sessionUser: null,
+        status: 'Your sign-in expired. Sign in again.',
+      });
+    }
+    return next;
+  };
+  refreshingSession = run().finally(() => {
+    refreshingSession = null;
+  });
+  return refreshingSession;
+}
+
+/** Cognito user ID, or null when signed out. */
+export function currentUserId(): string | null {
+  const { tokens, sessionUser } = useAuthStore.getState();
+  return isWebClient() ? (sessionUser?.userId ?? null) : (tokens?.sub ?? null);
+}
+
+export function isSignedIn(): boolean {
+  return Boolean(currentUserId());
+}
+
+export function signedInEmail(): string | null {
+  const { tokens, sessionUser } = useAuthStore.getState();
+  return isWebClient() ? (sessionUser?.email ?? null) : (tokens?.email ?? null);
+}
+
+async function applySignIn(result: Awaited<ReturnType<typeof signInWithPassword>>) {
+  if (!isSignedInResult(result)) throw new Error('Sign-in did not complete');
+  if (isWebClient()) {
+    const user = userFromSignIn(result);
+    if (!user) throw new Error('Sign-in did not complete');
+    await saveSessionUser(user);
+    return { sessionUser: user, tokens: null as AuthTokens | null };
   }
-  return result.tokens;
+  const tokens = tokensFromSignIn(result);
+  if (!tokens) throw new Error('Sign-in did not complete');
+  await saveTokens(tokens);
+  return { tokens, sessionUser: null as SessionUser | null };
 }
 
 interface AuthState {
   tokens: AuthTokens | null;
+  sessionUser: SessionUser | null;
   config: AuthConfig | null;
   hydrated: boolean;
+  tokensLoaded: boolean;
   status: string | null;
   error: string | null;
   hydrate: () => Promise<void>;
+  accessTokenFor: (userId: string, force?: boolean) => Promise<string | null>;
   loadConfig: () => Promise<AuthConfig>;
   clearMessages: () => void;
   signUpWithEmail: (email: string, password: string) => Promise<'confirm_required' | 'confirmed'>;
@@ -83,22 +231,65 @@ interface AuthState {
   logout: () => Promise<void>;
 }
 
+export function selectAuthUserId(s: Pick<AuthState, 'sessionUser' | 'tokens'>): string | null {
+  return s.sessionUser?.userId ?? s.tokens?.sub ?? null;
+}
+
+export function selectSignedIn(s: Pick<AuthState, 'sessionUser' | 'tokens'>): boolean {
+  return Boolean(selectAuthUserId(s));
+}
+
+export function selectAuthEmail(s: Pick<AuthState, 'sessionUser' | 'tokens'>): string | null {
+  return s.sessionUser?.email ?? s.tokens?.email ?? null;
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   tokens: null,
+  sessionUser: null,
   config: null,
   hydrated: false,
+  tokensLoaded: false,
   status: null,
   error: null,
 
   async hydrate() {
-    const tokens = await loadTokens();
+    if (!get().tokensLoaded) {
+      if (isWebClient()) {
+        const legacy = await loadTokens();
+        let sessionUser: SessionUser | null = loadSessionUser();
+        if (legacy?.accessToken && legacy.refreshToken) {
+          try {
+            sessionUser = await importAuthSession(legacy);
+            storeTokens(null);
+          } catch {
+            sessionUser = (await fetchAuthMe()) ?? sessionUser;
+          }
+        } else if (!sessionUser) {
+          sessionUser = await fetchAuthMe();
+          if (sessionUser) storeSessionUser(sessionUser);
+        }
+        set({ sessionUser, tokens: null, tokensLoaded: true });
+      } else {
+        set({ tokens: await loadTokens(), tokensLoaded: true });
+      }
+    }
     let config = get().config;
     try {
       config = await fetchAuthConfig();
     } catch {
       config = { configured: false, methods: HIDDEN_AUTH_METHODS };
     }
-    set({ tokens, config, hydrated: true });
+    set({ config, hydrated: true });
+  },
+
+  async accessTokenFor(userId, force = false) {
+    if (isWebClient()) return null;
+    const { tokens } = get();
+    if (!tokens || tokens.sub !== userId) return null;
+    const fresh = tokens.expiresAt > Date.now() / 1000 + REFRESH_MARGIN_SECONDS;
+    if (fresh && !force) return tokens.accessToken;
+    const next = await refreshOnce(tokens);
+    return next?.sub === userId ? next.accessToken : null;
   },
 
   async loadConfig() {
@@ -155,9 +346,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   async signInPassword(email, password) {
     set({ error: null, status: 'Signing in…' });
     try {
-      const tokens = requireTokens(await signInWithPassword(email, password));
-      await saveTokens(tokens);
-      set({ tokens, status: 'Signed in' });
+      const signedIn = await applySignIn(await signInWithPassword(email, password));
+      set({ ...signedIn, status: 'Signed in' });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, status: null });
@@ -170,8 +360,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const result = await startEmailOtp(email);
       if (isSignedInResult(result)) {
-        await saveTokens(result.tokens);
-        set({ tokens: result.tokens, status: 'Signed in' });
+        const signedIn = await applySignIn(result);
+        set({ ...signedIn, status: 'Signed in' });
         return '';
       }
       if (!isChallengeResult(result)) {
@@ -189,9 +379,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   async confirmEmailCode(email, session, code) {
     set({ error: null, status: 'Checking code…' });
     try {
-      const tokens = requireTokens(await confirmEmailOtp(email, session, code));
-      await saveTokens(tokens);
-      set({ tokens, status: 'Signed in' });
+      const signedIn = await applySignIn(await confirmEmailOtp(email, session, code));
+      set({ ...signedIn, status: 'Signed in' });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, status: null });
@@ -204,19 +393,18 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     try {
       const result = await startPasskeySignIn(email);
       if (isSignedInResult(result)) {
-        await saveTokens(result.tokens);
-        set({ tokens: result.tokens, status: 'Signed in' });
+        const signedIn = await applySignIn(result);
+        set({ ...signedIn, status: 'Signed in' });
         return;
       }
       if (!isChallengeResult(result)) {
         throw new Error('Passkey sign-in is not available for this account');
       }
       const credential = await getPasskey(passkeyRequestFromChallenge(result.challengeParameters ?? {}));
-      const tokens = requireTokens(
+      const signedIn = await applySignIn(
         await completePasskeySignIn(email, result.session, credential)
       );
-      await saveTokens(tokens);
-      set({ tokens, status: 'Signed in' });
+      set({ ...signedIn, status: 'Signed in' });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, status: null });
@@ -225,15 +413,26 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   beginSocial(provider) {
+    if (isWebClient()) sessionStorage.setItem(OAUTH_PENDING, String(Date.now()));
     return authAuthorizeUrl(provider);
   },
 
   async completeSocialSession(sid) {
     set({ error: null, status: 'Finishing sign-in…' });
     try {
+      if (isWebClient()) {
+        if (!sessionStorage.getItem(OAUTH_PENDING)) {
+          throw new Error('Start sign-in from the app instead of opening a link.');
+        }
+        sessionStorage.removeItem(OAUTH_PENDING);
+        const user = await claimAuthSession(sid);
+        await saveSessionUser(user);
+        set({ sessionUser: user, tokens: null, status: 'Signed in' });
+        return;
+      }
       const tokens = await redeemAuthSession(sid);
       await saveTokens(tokens);
-      set({ tokens, status: 'Signed in' });
+      set({ tokens, sessionUser: null, status: 'Signed in' });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, status: null });
@@ -242,17 +441,15 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   async registerPasskey() {
+    if (isWebClient()) throw new Error('Passkeys on the web use your browser session.');
     const tokens = get().tokens;
     if (!tokens) throw new Error('Sign in before adding a passkey');
     set({ error: null, status: 'Creating a passkey…' });
     try {
-      let accessToken = tokens.accessToken;
-      if (tokens.expiresAt < Math.floor(Date.now() / 1000) + 60 && tokens.refreshToken && tokens.username) {
-        const next = await refreshAuthTokens(tokens.refreshToken, tokens.username);
-        await saveTokens(next);
-        set({ tokens: next });
-        accessToken = next.accessToken;
-      }
+      const accessToken = tokens.sub
+        ? await get().accessTokenFor(tokens.sub)
+        : tokens.accessToken;
+      if (!accessToken) throw new Error('Your sign-in expired. Sign in again.');
       const options = await startPasskeyRegistration(accessToken);
       const credential = await createPasskey(options);
       await completePasskeyRegistration(accessToken, credential);
@@ -291,13 +488,42 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   async logout() {
     const accessToken = get().tokens?.accessToken;
     await saveTokens(null);
-    set({ tokens: null, status: 'Signed out', error: null });
-    if (accessToken) {
-      try {
-        await signOutRemote(accessToken);
-      } catch {
-        // Local sign-out already completed.
-      }
+    await saveSessionUser(null);
+    set({ tokens: null, sessionUser: null, status: 'Signed out', error: null });
+    try {
+      await signOutRemote(isWebClient() ? undefined : accessToken);
+    } catch {
+      // Local sign-out already completed.
     }
   },
 }));
+
+export async function ensureWebSessionFresh(): Promise<void> {
+  if (!isWebClient()) return;
+  const { sessionUser } = useAuthStore.getState();
+  if (!sessionUser) return;
+  const exp = sessionUser.accessTokenExpiresAt;
+  if (exp && exp > Date.now() + REFRESH_MARGIN_SECONDS * 1000) return;
+  await refreshSessionOnce();
+}
+
+if (Platform.OS === 'web' && typeof window !== 'undefined') {
+  const reload = () => {
+    sessionStorage.removeItem(TOKEN_KEY);
+    const user = loadSessionUser();
+    void fetchAuthMe().then((live) => {
+      useAuthStore.setState({
+        sessionUser: live ?? user,
+        tokens: null,
+      });
+    });
+  };
+  window.addEventListener('storage', (event) => {
+    if (event.key === SESSION_USER_KEY || event.key === TOKEN_KEY || event.key === null) reload();
+  });
+  if (channel) {
+    channel.onmessage = ({ data: user }: MessageEvent<string | null>) => {
+      if (user !== currentUserId()) reload();
+    };
+  }
+}

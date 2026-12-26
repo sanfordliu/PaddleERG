@@ -98,6 +98,12 @@ describe('advanceRun', () => {
     expect(run.results[0]).toMatchObject({ averageHeartRateBpm: 140, maxHeartRateBpm: 150 });
     expect(run.results[1]).toMatchObject({ averageHeartRateBpm: null, maxHeartRateBpm: null });
   });
+
+  test('leaves impossible heart rates out of a step', () => {
+    let run = startRun(workout([{ repeat: 1, steps: [paddle(seconds(10))] }]), at(0));
+    for (const [second, bpm] of [[4, 150], [6, 255], [8, 0], [10, 150]]) run = advanceRun(run, at(second), bpm);
+    expect(run.results[0]).toMatchObject({ averageHeartRateBpm: 150, maxHeartRateBpm: 150 });
+  });
 });
 
 describe('endStep', () => {

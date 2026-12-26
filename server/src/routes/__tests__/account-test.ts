@@ -270,6 +270,9 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       AWS_SECRET_ACCESS_KEY: 'local',
       DATA_TABLE_NAME: table,
       DATA_ENDPOINT: endpoint,
+      TOKEN_ENCRYPTION_KEY: Buffer.alloc(32, 9).toString('base64'),
+      DATA_TABLE_READ_UNITS_PER_SEC: '50',
+      DATA_TABLE_WRITE_UNITS_PER_SEC: '50',
     };
     delete process.env.DATA_ROLE_ARN;
     configureCognito();
@@ -576,11 +579,14 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
   test('full delete leaves nothing, for that user only', async () => {
     for (let i = 0; i < 30; i++) await a.save(randomUUID(), 1);
     await b.save(id, 1);
-    await a.send('delete', '/account/data', { confirm: 'delete-all-my-data' }).expect(200, { done: true });
+    for (let done = false; !done; ) {
+      const res = await a.send('delete', '/account/data', { confirm: 'delete-all-my-data' }).expect(200);
+      done = res.body.done === true;
+    }
     expect(await itemsOf(userA)).toEqual([]);
     expect((await b.send('get', '/workouts')).body.workouts).toHaveLength(1);
     await a.save(id, 1);
-  });
+  }, 180_000);
 
   test('an interrupted full delete refuses new saves until it is finished', async () => {
     for (let i = 0; i < 30; i++) await a.save(randomUUID(), 1);
@@ -588,23 +594,23 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     const res = await a.send('put', `/workouts/${id}`, workout(1)).expect(409);
     expect(res.body.code).toBe('account_deleting');
     expect((await a.send('get', '/account')).body.usage.deleting).toBe(true);
-    expect(await getAccountStore().deleteEverything(userA)).toBe(true);
+    for (let done = false; !done; ) done = (await getAccountStore().deleteEverything(userA, 60_000)) === true;
     expect(await itemsOf(userA)).toEqual([]);
-  });
+  }, 180_000);
 
   test('a slow full delete cannot remove a workout saved after another one finished', async () => {
     for (let i = 0; i < 30; i++) await a.save(randomUUID(), 1);
     const store = getAccountStore();
-    const transact = jest.spyOn(store as never, 'transact') as jest.SpyInstance;
-    const original = transact.getMockImplementation() ?? AccountStore.prototype['transact'];
-    transact.mockImplementationOnce(async function (this: AccountStore, items: never) {
-      transact.mockRestore();
-      expect(await store.deleteEverything(userA)).toBe(true);
+    const deleteKeys = jest.spyOn(store as never, 'deleteKeys') as jest.SpyInstance;
+    const original = deleteKeys.getMockImplementation() ?? AccountStore.prototype['deleteKeys'];
+    deleteKeys.mockImplementationOnce(async function (this: AccountStore, user: string, keys: string[]) {
+      deleteKeys.mockRestore();
+      for (let done = false; !done; ) done = (await store.deleteEverything(userA, 60_000)) === true;
       await a.save(id, 1);
-      return original.call(store, items);
+      return original.call(store, user, keys);
     });
-    expect(await store.deleteEverything(userA)).toBe(true);
+    for (let done = false; !done; ) done = (await store.deleteEverything(userA, 60_000)) === true;
     await a.send('get', `/workouts/${id}`).expect(200);
     await a.send('get', `/workouts/${id}/samples/0`).expect(200);
-  });
+  }, 180_000);
 });

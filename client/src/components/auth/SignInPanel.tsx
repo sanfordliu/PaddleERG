@@ -4,7 +4,7 @@ import { Button, Divider, Text, TextInput, useTheme } from 'react-native-paper';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Notice } from '@/src/components/Notice';
 import { isValidEmail, passwordMeetsPolicy, visibleAuthMethods } from '@/src/auth/config';
-import { useAuthStore } from '@/src/store/authStore';
+import { selectAuthEmail, selectSignedIn, useAuthStore } from '@/src/store/authStore';
 import { space } from '@/src/theme';
 
 type Mode = 'signin' | 'signup' | 'confirm' | 'otp' | 'reset';
@@ -16,7 +16,8 @@ function openUrl(url: string) {
 
 export function SignInPanel() {
   const theme = useTheme();
-  const tokens = useAuthStore((s) => s.tokens);
+  const signedIn = useAuthStore(selectSignedIn);
+  const signedInEmail = useAuthStore(selectAuthEmail);
   const config = useAuthStore((s) => s.config);
   const status = useAuthStore((s) => s.status);
   const error = useAuthStore((s) => s.error);
@@ -53,13 +54,13 @@ export function SignInPanel() {
     if (methods.google) labels.push('Google');
     if (methods.apple) labels.push('Apple');
     if (methods.passkey) labels.push('a passkey');
-    if (labels.length === 0) return 'History needs a sign-in first.';
-    if (labels.length === 1) return `History needs a sign-in first. Use ${labels[0]}.`;
+    if (labels.length === 0) return 'Sign in to save workouts to your account.';
+    if (labels.length === 1) return `Sign in to save workouts to your account. Use ${labels[0]}.`;
     if (labels.length === 2) {
-      return `History needs a sign-in first. Use ${labels[0]} or ${labels[1]}.`;
+      return `Sign in to save workouts to your account. Use ${labels[0]} or ${labels[1]}.`;
     }
     const last = labels[labels.length - 1];
-    return `History needs a sign-in first. Use ${labels.slice(0, -1).join(', ')}, or ${last}.`;
+    return `Sign in to save workouts to your account. Use ${labels.slice(0, -1).join(', ')}, or ${last}.`;
   }, [methods.apple, methods.email, methods.google, methods.passkey]);
 
   const run = async (fn: () => Promise<void>) => {
@@ -78,14 +79,14 @@ export function SignInPanel() {
     setMode(next);
   };
 
-  if (tokens) {
+  if (signedIn) {
     return (
       <View style={styles.wrap}>
         <Text variant="titleMedium" style={{ color: theme.colors.onSurface }}>
-          Signed in{tokens.email ? ` as ${tokens.email}` : ''}
+          Signed in{signedInEmail ? ` as ${signedInEmail}` : ''}
         </Text>
         <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-          Workout history will use this account. History storage is not part of this change.
+          Your saved workouts go to this account.
         </Text>
       </View>
     );

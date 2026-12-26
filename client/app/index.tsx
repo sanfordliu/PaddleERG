@@ -3,9 +3,12 @@ import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconButton, Text, useTheme } from 'react-native-paper';
+import { useAccountStore } from '@/src/account/accountStore';
+import { currentDetails, saveSession } from '@/src/account/session';
 import { BandNotice } from '@/src/components/BandNotice';
 import { ConnectButton } from '@/src/components/ConnectButton';
 import { DiscardWorkoutModal } from '@/src/components/DiscardWorkoutModal';
+import { ImportNotice } from '@/src/components/ImportNotice';
 import { MetricGrid } from '@/src/components/MetricGrid';
 import { Notice } from '@/src/components/Notice';
 import { WorkoutSummary } from '@/src/components/WorkoutSummary';
@@ -21,7 +24,7 @@ import {
 } from '@/src/store/saveShare';
 import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
 import { useStravaStore } from '@/src/store/stravaStore';
-import { useWorkoutStore } from '@/src/store/workoutStore';
+import { useDeviceStorageStore, useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
 import { primeCues } from '@/src/workouts/cues';
 import { useWorkoutEffects } from '@/src/workouts/useWorkoutEffects';
@@ -57,7 +60,10 @@ export default function WorkoutScreen() {
     resumeSession();
   };
   const finishWorkout = useWorkoutStore((s) => s.finishWorkout);
-  const saveWorkout = useWorkoutStore((s) => s.saveWorkout);
+  const savedTo = useWorkoutStore((s) => s.savedTo);
+  const storageFailing = useDeviceStorageStore((s) => s.failing);
+  const accountsLive = useAccountStore((s) => s.live);
+  const [saving, setSaving] = useState(false);
   const discardWorkout = useWorkoutStore((s) => s.discardWorkout);
   const closeSavedSummary = useWorkoutStore((s) => s.closeSavedSummary);
   const workoutActive = phase === 'active';
@@ -70,17 +76,16 @@ export default function WorkoutScreen() {
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const hydrate = useStravaStore((s) => s.hydrate);
-  const tokens = useStravaStore((s) => s.tokens);
+  const stravaConnected = useStravaStore((s) => s.serverConnected || Boolean(s.tokens));
   const sportType = useStravaStore((s) => s.sportType);
   const shareWorkout = useStravaStore((s) => s.shareWorkout);
   const clearShareStatus = useStravaStore((s) => s.clearStatus);
   const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
   const pendingShareAfterConnect = useRef(false);
   const [awaitingShareReady, setAwaitingShareReady] = useState(false);
-  const hydrateAuth = useAuthStore((s) => s.hydrate);
-  const authTokens = useAuthStore((s) => s.tokens);
+  const signedIn = useAuthStore((s) => Boolean(s.sessionUser?.userId || s.tokens?.sub));
   const authConfig = useAuthStore((s) => s.config);
-  const showAuthEntry = signInAvailable(authConfig) || Boolean(authTokens);
+  const showAuthEntry = signInAvailable(authConfig) || signedIn;
   const beginAutoReconnect = useWorkoutStore((s) => s.beginAutoReconnect);
 
   const connected = connection === 'connected';
@@ -91,8 +96,7 @@ export default function WorkoutScreen() {
 
   useEffect(() => {
     void hydrate();
-    void hydrateAuth();
-  }, [hydrate, hydrateAuth]);
+  }, [hydrate]);
 
   useEffect(() => {
     void getAwaitingShareAfterConnect().then((awaiting) => {
@@ -109,7 +113,8 @@ export default function WorkoutScreen() {
     const saved = useWorkoutStore.getState();
     if (!saved.sessionSaved || !saved.lastSavedSummary) return;
     if (!useSharePreferenceStore.getState().shareOnSave) return;
-    const connectedToStrava = !!useStravaStore.getState().tokens;
+    const connectedToStrava =
+      useStravaStore.getState().serverConnected || Boolean(useStravaStore.getState().tokens);
     pendingShareAfterConnect.current = !connectedToStrava;
     void setAwaitingShareAfterConnect(!connectedToStrava);
     const workout = saved.lastSavedSummary;
@@ -121,36 +126,60 @@ export default function WorkoutScreen() {
         void setAwaitingShareAfterConnect(false);
       })
       .catch(() => {
-        const stillDisconnected = !useStravaStore.getState().tokens;
+        const stillDisconnected = !(
+          useStravaStore.getState().serverConnected || useStravaStore.getState().tokens
+        );
         pendingShareAfterConnect.current = stillDisconnected;
         void setAwaitingShareAfterConnect(stillDisconnected);
       });
   };
 
   useEffect(() => {
-    if (!awaitingShareReady || !tokens || !sessionSaved || !shareOnSave) return;
+    if (!awaitingShareReady || !stravaConnected || !sessionSaved || !shareOnSave) return;
     if (!pendingShareAfterConnect.current) return;
     pendingShareAfterConnect.current = false;
     void setAwaitingShareAfterConnect(false);
     uploadSavedWorkout();
     // Upload helpers read the latest stores; this effect only starts the post-connect share.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [awaitingShareReady, tokens, sessionSaved, shareOnSave]);
+  }, [awaitingShareReady, stravaConnected, sessionSaved, shareOnSave]);
 
   if (coachVisible) return <CoachScreen />;
 
-  const workoutsButton =
+  const save = async (effortRating: number | null) => {
+    clearShareStatus();
+    setSaving(true);
+    await saveSession(currentDetails(sportType, effortRating));
+    setSaving(false);
+    const { sessionSaved: done } = useWorkoutStore.getState();
+    if (shouldShareOnSave(done, useSharePreferenceStore.getState().shareOnSave)) {
+      uploadSavedWorkout();
+    }
+  };
+
+  const libraryButtons =
     phase === 'idle' ? (
-      <IconButton
-        icon="format-list-bulleted"
-        mode="contained-tonal"
-        iconColor={theme.colors.onSurface}
-        accessibilityLabel="Workouts"
-        onPress={() => router.push('/workouts')}
-      />
+      <>
+        {accountsLive ? (
+          <IconButton
+            icon="history"
+            mode="contained-tonal"
+            iconColor={theme.colors.onSurface}
+            accessibilityLabel="History"
+            onPress={() => router.push('/history')}
+          />
+        ) : null}
+        <IconButton
+          icon="format-list-bulleted"
+          mode="contained-tonal"
+          iconColor={theme.colors.onSurface}
+          accessibilityLabel="Workouts"
+          onPress={() => router.push('/workouts')}
+        />
+      </>
     ) : null;
   // On a phone the two Connect buttons and Settings already fill their row.
-  const workoutsInBrandRow = stackHeader && !connected;
+  const libraryInBrandRow = stackHeader && (accountsLive || !connected);
 
   return (
     <SafeAreaView
@@ -171,8 +200,8 @@ export default function WorkoutScreen() {
                 style={[styles.brand, { color: theme.colors.onBackground }]}>
                 paddleerg
               </Text>
-              {workoutsInBrandRow ? (
-                <View style={styles.brandAction}>{workoutsButton}</View>
+              {libraryInBrandRow ? (
+                <View style={styles.brandAction}>{libraryButtons}</View>
               ) : null}
             </View>
           </View>
@@ -199,7 +228,7 @@ export default function WorkoutScreen() {
                 onPress={startWorkout}
               />
             ) : null}
-            {workoutsInBrandRow ? null : workoutsButton}
+            {libraryInBrandRow ? null : libraryButtons}
             {workoutActive ? (
               <IconButton
                 icon="pause"
@@ -234,11 +263,11 @@ export default function WorkoutScreen() {
             ) : null}
             {showAuthEntry ? (
               <IconButton
-                icon={authTokens ? 'account-circle' : 'account-outline'}
+                icon={signedIn ? 'account-circle' : 'account-outline'}
                 mode="contained-tonal"
                 iconColor={theme.colors.onSurface}
-                accessibilityLabel={authTokens ? 'Account' : 'Sign in'}
-                onPress={() => router.push(authTokens ? '/account' : '/sign-in')}
+                accessibilityLabel={signedIn ? 'Account' : 'Sign in'}
+                onPress={() => router.push(signedIn ? '/account' : '/sign-in')}
               />
             ) : null}
             <IconButton
@@ -252,6 +281,15 @@ export default function WorkoutScreen() {
         </View>
 
         {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
+
+        {storageFailing && !sessionSaved && phase !== 'idle' ? (
+          <Notice
+            tone="warning"
+            message="This device is out of storage. Don’t reload or close this page before you save, or this workout is lost."
+          />
+        ) : null}
+
+        {phase === 'idle' ? <ImportNotice /> : null}
 
         {phase === 'idle' || (workoutFinished && sessionSaved) ? <BandNotice /> : null}
 
@@ -267,15 +305,10 @@ export default function WorkoutScreen() {
               workout={lastSavedSummary}
               startedAt={sessionStartedAt ?? lastSavedSummary.startedAt}
               saved={sessionSaved}
+              savedTo={savedTo}
+              saving={saving}
               canResume={canResume}
-              onSave={(effortRating) => {
-                clearShareStatus();
-                saveWorkout({ sportType, effortRating });
-                const saved = useWorkoutStore.getState();
-                if (shouldShareOnSave(saved.sessionSaved, useSharePreferenceStore.getState().shareOnSave)) {
-                  uploadSavedWorkout();
-                }
-              }}
+              onSave={(effortRating) => void save(effortRating)}
               onRetryShare={uploadSavedWorkout}
               onDiscard={() => setDiscardOpen(true)}
               onResume={resumeWorkout}
@@ -333,7 +366,7 @@ const styles = StyleSheet.create({
   headerLeftStacked: { flex: 0, width: '100%' },
   brandRow: { flexDirection: 'row', alignItems: 'center', marginLeft: -8 },
   brandIcon: { margin: 0 },
-  brandAction: { flex: 1, alignItems: 'flex-end' },
+  brandAction: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end' },
   brand: { fontWeight: '800', letterSpacing: -0.4 },
   headerActions: {
     flexDirection: 'row',

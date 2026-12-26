@@ -16,6 +16,11 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.1.0
+        ports:
+          - 8000:8000
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,6 +39,8 @@ jobs:
 
       - name: Test
         run: npm run test
+        env:
+          DATA_TEST_ENDPOINT: http://localhost:8000
 
   deploy:
     name: Deploy Lightsail
@@ -74,6 +81,7 @@ jobs:
           DATA_ROLE_ARN: ${{ vars.DATA_ROLE_ARN }}
           DATA_AWS_ACCESS_KEY_ID: ${{ secrets.DATA_AWS_ACCESS_KEY_ID }}
           DATA_AWS_SECRET_ACCESS_KEY: ${{ secrets.DATA_AWS_SECRET_ACCESS_KEY }}
+          TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
           AWS_REGION: us-east-1
           LIGHTSAIL_SERVICE_NAME: paddleerg
         run: infra/lightsail/deploy-image.sh

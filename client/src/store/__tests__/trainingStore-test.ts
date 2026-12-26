@@ -143,4 +143,53 @@ describe('trainingStore', () => {
     training().dismissTest();
     expect(training().testDismissedAt).toBe(Date.now());
   });
+
+  test('keeps the bands of each user apart, and gives device bands to whoever adds them', () => {
+    save(saved(0, 4));
+    training().accept('Rowing');
+    const device = training().bands.Rowing;
+
+    training().switchTo('ann');
+    expect(training()).toMatchObject({ efforts: [], bands: {} });
+    training().adoptDeviceBands('ann', new Set(['w0']));
+    expect(training().bands.Rowing).toEqual(device);
+
+    training().switchTo('ben');
+    expect(training()).toMatchObject({ efforts: [], bands: {} });
+    training().adoptDeviceBands('ben', new Set());
+    expect(training().efforts).toEqual([]);
+
+    training().addWorkouts([saved(1, 3)], 'ann');
+    expect(training().efforts).toEqual([]);
+    training().switchTo('ann');
+    expect(training().efforts.map((e) => e.id)).toEqual(['w0', 'w1']);
+    training().switchTo(null);
+    expect(training().efforts).toEqual([]);
+  });
+
+  test('a deleted workout no longer counts', () => {
+    save(saved(0, 4));
+    training().accept('Rowing');
+    const first = training().bands.Rowing;
+    save(saved(1, 4.08));
+    expect(training().bands.Rowing).not.toEqual(first);
+
+    training().removeWorkouts(['w1']);
+    expect(training().bands.Rowing).toEqual(first);
+    training().removeWorkouts(['w0']);
+    expect(training()).toMatchObject({ efforts: [], bands: {}, asking: {} });
+  });
+
+  test('deleting asks again only when the answer changes', () => {
+    save(saved(0, 4));
+    save(saved(1, 3.5));
+    const question = training().asking.Rowing;
+    training().removeWorkouts(['w1']);
+    expect(training().asking.Rowing?.next.value).toBe(question?.next.value);
+    training().accept('Rowing');
+    save(saved(2, 3.5));
+    training().removeWorkouts(['w2']);
+    expect(training().bands.Rowing?.value).toBe(question?.next.value);
+    expect(training().asking).toEqual({});
+  });
 });

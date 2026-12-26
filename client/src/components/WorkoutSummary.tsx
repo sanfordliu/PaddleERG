@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 import { Button, Switch, Text, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
+import { AccountSaveNotice } from '@/src/components/SaveStatusNotice';
 import { StravaConnectButton } from '@/src/components/StravaConnectButton';
 import { formatDuration, formatPace } from '@/src/metrics/catalog';
 import {
@@ -13,10 +14,13 @@ import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { EFFORT_OPTIONS, effortLabel } from '@/src/store/workoutRecord';
 import { space } from '@/src/theme';
+import { useDeviceStorageStore } from '@/src/store/workoutStore';
 import type { LiveMetrics, WorkoutSample } from '@/src/ble/types';
 
 interface Props {
   workout: {
+    /** Only once saved. */
+    id?: string;
     startedAt: number;
     endedAt: number;
     metrics: LiveMetrics;
@@ -25,7 +29,11 @@ interface Props {
   };
   /** Real start time. `workout.startedAt` moves when an unsaved workout is resumed. */
   startedAt: number;
+  /** The session was saved, though its account may not have it yet. See `savedTo`. */
   saved: boolean;
+  savedTo: 'device' | 'sending' | 'account' | null;
+  /** Save was tapped and is still working out where to save. */
+  saving: boolean;
   canResume: boolean;
   onSave: (effortRating: number | null) => void;
   onRetryShare: () => void;
@@ -98,6 +106,8 @@ export function WorkoutSummary({
   workout,
   startedAt,
   saved,
+  savedTo,
+  saving,
   canResume,
   onSave,
   onRetryShare,
@@ -110,10 +120,11 @@ export function WorkoutSummary({
   const savedEffort = saved ? effortLabel(workout.effortRating) : null;
   const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
   const setShareOnSave = useSharePreferenceStore((s) => s.setShareOnSave);
-  const tokens = useStravaStore((s) => s.tokens);
+  const stravaConnected = useStravaStore((s) => s.serverConnected || Boolean(s.tokens));
   const shareStatus = useStravaStore((s) => s.status);
   const clearShareStatus = useStravaStore((s) => s.clearStatus);
-  const canRetryShare = shouldOfferShareRetry(saved, shareOnSave, !!tokens, shareStatus);
+  const deviceFailed = useDeviceStorageStore((s) => s.failing) && savedTo === 'device';
+  const canRetryShare = shouldOfferShareRetry(saved, shareOnSave, stravaConnected, shareStatus);
   const elapsed =
     workout.metrics.elapsedSeconds ??
     Math.max(1, Math.round((workout.endedAt - workout.startedAt) / 1000));
@@ -139,7 +150,9 @@ export function WorkoutSummary({
       </Text>
       <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
         {saved
-          ? 'Saved on this device. Close to start another workout.'
+          ? savedTo === 'device' && !deviceFailed
+            ? 'Saved on this device. Close to start another workout.'
+            : 'Close to start another workout.'
           : 'Save, discard, or resume this workout. Turn on Share to upload to Strava when you save.'}
       </Text>
 
@@ -157,6 +170,16 @@ export function WorkoutSummary({
         <SummaryRow label="Avg pace" value={pace === '—' ? '—' : `${pace} /500m`} />
         {savedEffort ? <SummaryRow label="Effort" value={savedEffort} /> : null}
       </View>
+
+      {deviceFailed ? (
+        <Notice
+          tone="error"
+          message="Not saved. This device is out of storage, so this workout is lost if you reload or close this page."
+        />
+      ) : null}
+      {saved && workout.id && (savedTo === 'sending' || savedTo === 'account') ? (
+        <AccountSaveNotice id={workout.id} confirmed={savedTo === 'account'} />
+      ) : null}
 
       {!saved ? <EffortPicker value={effort} onChange={setEffort} /> : null}
 
@@ -193,7 +216,7 @@ export function WorkoutSummary({
         />
       ) : null}
 
-      {saved && shareOnSave && !tokens ? <StravaConnectButton showNotice={false} /> : null}
+      {saved && shareOnSave && !stravaConnected ? <StravaConnectButton showNotice={false} /> : null}
 
       {canRetryShare ? (
         <Button
@@ -208,13 +231,19 @@ export function WorkoutSummary({
         {!saved ? (
           <Button
             mode="contained"
+            loading={saving}
+            disabled={saving}
             onPress={() => onSave(effort)}
             accessibilityLabel="Save workout">
             Save
           </Button>
         ) : null}
         {!saved && canResume ? (
-          <Button mode="contained" onPress={onResume} accessibilityLabel="Resume workout">
+          <Button
+            mode="contained"
+            disabled={saving}
+            onPress={onResume}
+            accessibilityLabel="Resume workout">
             Resume
           </Button>
         ) : null}
@@ -222,6 +251,7 @@ export function WorkoutSummary({
           <Button
             mode="outlined"
             textColor={theme.colors.error}
+            disabled={saving}
             onPress={onDiscard}
             accessibilityLabel="Discard workout">
             Discard

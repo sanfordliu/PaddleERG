@@ -1,5 +1,6 @@
-import type { WorkoutSample } from '@/src/ble/types';
+import type { LiveMetrics, WorkoutSample } from '@/src/ble/types';
 import type { StravaSportType } from '@/src/strava/config';
+import { isPlausibleHeartRate } from '@/src/workouts/core/engine';
 
 /** Best-effort lengths in seconds. */
 export const EFFORT_DURATIONS = [60, 180, 300, 480, 600, 900, 1200, 1800] as const;
@@ -34,10 +35,17 @@ interface EffortSource {
   pauses: readonly { startedAt: number; endedAt: number }[];
 }
 
-/** Faster than any paddled or rowed boat, so it is a counter jump and not movement. */
-const MAX_SPEED = 7.5;
-const MIN_HR = 40;
-const MAX_HR = 220;
+type CounterKey = 'distanceMeters' | 'strokeCount' | 'totalEnergyKcal';
+
+/**
+ * Most a counter can rise in a second of real paddling. More is a counter jump. The distance limit
+ * is faster than any paddled or rowed boat.
+ */
+const MAX_PER_SECOND: Record<CounterKey, number> = {
+  distanceMeters: 7.5,
+  strokeCount: 5,
+  totalEnergyKcal: 5,
+};
 /** A heart rate this long without a single beat of change is a frozen sensor. */
 const STUCK_HR_SECONDS = 120;
 const MAX_HR_GAP_SECONDS = 5;
@@ -47,26 +55,30 @@ const PEAK_HR_SECONDS = 10;
 const EVEN_SHARE = 0.8;
 
 /**
- * Distance covered by each second of active time, from changes between readings only. The session
- * total is never used, because it can include metres from before Start or during a pause.
+ * What a counter reached by each second of active time, from changes between readings only. The
+ * session total is never used, because it can include metres from before Start or during a pause.
  */
-function distanceBySecond({ samples, pauses }: EffortSource): number[] {
+function counterBySecond(
+  { samples, pauses }: Pick<EffortSource, 'samples' | 'pauses'>,
+  key: CounterKey
+): number[] {
   const out = [0];
-  let last: { t: number; second: number; distance: number } | null = null;
+  let last: { t: number; second: number; value: number } | null = null;
   let total = 0;
   /** After a pause, the first reading can still hold the old distance, so skip the first change. */
   let resuming = false;
   for (const { t, metrics } of samples) {
-    const { elapsedSeconds, distanceMeters } = metrics;
-    if (elapsedSeconds == null || distanceMeters == null) continue;
+    const { elapsedSeconds } = metrics;
+    const value = metrics[key];
+    if (elapsedSeconds == null || value == null) continue;
     const second = Math.floor(elapsedSeconds);
     if (last && second <= last.second) continue;
     if (last) {
       const from = last;
-      const gained = distanceMeters - from.distance;
+      const gained = value - from.value;
       const seconds = second - from.second;
       const paused = pauses.some((p) => p.endedAt > from.t && p.startedAt < t);
-      const valid = !paused && !resuming && gained > 0 && gained / seconds <= MAX_SPEED;
+      const valid = !paused && !resuming && gained > 0 && gained / seconds <= MAX_PER_SECOND[key];
       const real = valid ? gained : 0;
       if (paused) resuming = true;
       else if (gained !== 0) resuming = false;
@@ -75,9 +87,19 @@ function distanceBySecond({ samples, pauses }: EffortSource): number[] {
     } else {
       for (let i = 0; i <= second; i++) out[i] = 0;
     }
-    last = { t, second, distance: distanceMeters };
+    last = { t, second, value };
   }
   return out;
+}
+
+/** Session total worked out again from the samples, or null when they do not have the reading. */
+export function totalFromSamples(
+  source: { samples: readonly WorkoutSample[]; pauses: EffortSource['pauses'] },
+  key: CounterKey & keyof LiveMetrics
+): number | null {
+  if (!source.samples.some((s) => s.metrics[key] != null)) return null;
+  const totals = counterBySecond(source, key);
+  return totals[totals.length - 1];
 }
 
 function bestWindow(distance: readonly number[], seconds: number): { start: number; speed: number } | null {
@@ -98,8 +120,15 @@ function isEven(distance: readonly number[], start: number, speed: number): bool
 
 type HrReading = { second: number; bpm: number };
 
-/** Heart rate without zeros, impossible values and frozen stretches; empty when too much is bad. */
-function cleanHeartRate(samples: readonly WorkoutSample[]): HrReading[] {
+/**
+ * Heart rate once a second. `plausible` leaves out zeros and impossible values. `good` also leaves
+ * out frozen stretches, and `share` is how much of the whole is good.
+ */
+function heartRateReadings(samples: readonly WorkoutSample[]): {
+  plausible: HrReading[];
+  good: HrReading[];
+  share: number;
+} {
   const readings: HrReading[] = [];
   let lastSecond = -1;
   for (const { metrics } of samples) {
@@ -115,10 +144,41 @@ function cleanHeartRate(samples: readonly WorkoutSample[]): HrReading[] {
     while (end + 1 < readings.length && readings[end + 1].bpm === readings[i].bpm) end++;
     const { bpm } = readings[i];
     const stuck = readings[end].second - readings[i].second >= STUCK_HR_SECONDS;
-    if (!stuck && bpm >= MIN_HR && bpm <= MAX_HR) good.push(...readings.slice(i, end + 1));
+    if (!stuck && isPlausibleHeartRate(bpm)) good.push(...readings.slice(i, end + 1));
     i = end + 1;
   }
-  return good.length >= readings.length * MIN_GOOD_HR_SHARE ? good : [];
+  return {
+    plausible: readings.filter((r) => isPlausibleHeartRate(r.bpm)),
+    good,
+    share: readings.length ? good.length / readings.length : 0,
+  };
+}
+
+/** Heart rate the bands can trust, or empty when too much of it is bad. */
+function cleanHeartRate(samples: readonly WorkoutSample[]): HrReading[] {
+  const { good, share } = heartRateReadings(samples);
+  return share >= MIN_GOOD_HR_SHARE ? good : [];
+}
+
+export interface HeartRateSummary {
+  average: number;
+  max: number;
+  /** Share of readings that were usable, from 0 to 1. */
+  goodShare: number;
+}
+
+/**
+ * What to show for a workout. Unlike the bands, it keeps frozen stretches, because step results do
+ * too: without them, a step's average could be above the workout's max.
+ */
+export function heartRateSummary(samples: readonly WorkoutSample[]): HeartRateSummary | null {
+  const { plausible, share } = heartRateReadings(samples);
+  if (!plausible.length) return null;
+  return {
+    average: Math.round(plausible.reduce((sum, r) => sum + r.bpm, 0) / plausible.length),
+    max: plausible.reduce((max, r) => Math.max(max, r.bpm), 0),
+    goodShare: share,
+  };
 }
 
 /** Highest value the heart rate stayed at or above for 10 seconds, so a brief spike cannot count. */
@@ -139,7 +199,7 @@ function heldPeak(readings: readonly HrReading[]): number | null {
 }
 
 export function summarizeEffort(workout: EffortSource): WorkoutEffort {
-  const distance = distanceBySecond(workout);
+  const distance = counterBySecond(workout, 'distanceMeters');
   const bestSpeed: WorkoutEffort['bestSpeed'] = {};
   for (const seconds of EFFORT_DURATIONS) {
     const best = bestWindow(distance, seconds);

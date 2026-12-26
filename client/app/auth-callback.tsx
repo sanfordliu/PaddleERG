@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { ActivityIndicator, Button, Text } from 'react-native-paper';
 import { useAuthStore } from '@/src/store/authStore';
+import { useWorkoutStore } from '@/src/store/workoutStore';
 
 export default function AuthCallbackScreen() {
   const params = useLocalSearchParams<{ sid?: string; error?: string }>();
@@ -29,7 +30,8 @@ export default function AuthCallbackScreen() {
         if (!cancelled) {
           setMessage('Signed in.');
           setDone(true);
-          setTimeout(() => router.replace('/account'), 800);
+          const next = useWorkoutStore.getState().phase === 'idle' ? '/account' : '/';
+          setTimeout(() => router.replace(next), 800);
         }
       } catch (e) {
         if (!cancelled) {

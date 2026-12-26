@@ -19,6 +19,9 @@ typecheck + Jest, then an image roll with `deploy-image.sh`.
 | `COGNITO_DOMAIN` | Optional. Cognito hosted domain hostname |
 | `COGNITO_GOOGLE_ENABLED` | Optional. `true` after Google federation is configured |
 | `COGNITO_APPLE_ENABLED` | Optional. `true` after Apple federation is configured |
+| `DATA_AWS_ACCESS_KEY_ID` | Optional until account storage is wired. Key scoped to the data table only. |
+| `DATA_AWS_SECRET_ACCESS_KEY` | Matching secret for the data-table key. |
+| `TOKEN_ENCRYPTION_KEY` | Optional until account storage is wired. 32 random bytes, base64 (`openssl rand -base64 32`). Required for DynamoDB browser sessions and server-side Strava tokens once `DATA_TABLE_NAME` is set. |
 
 `deploy-image.sh` omits Cognito environment variables when the required `COGNITO_*` secrets are unset. A production deploy with those secrets unset still starts the app the same way it does today.
 
