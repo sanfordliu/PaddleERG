@@ -1,6 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
-import { createJSONStorage, persist } from 'zustand/middleware';
+import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import { getBleAdapter, getHrBleAdapter } from '@/src/ble/adapter';
 import { parseFtmsNotification, bytesToHex } from '@/src/ble/ftms';
 import {
@@ -20,6 +20,7 @@ import type {
   NotificationEvent,
   WorkoutSample,
 } from '@/src/ble/types';
+import { currentUserId } from '@/src/store/authStore';
 import {
   applyDeviceReading,
   elapsedFromStart,
@@ -114,7 +115,14 @@ interface WorkoutState {
   lastSavedSummary: WorkoutSummary | SavedWorkout | null;
   /** True after Save; Resume is unavailable until Discard or a new workout. */
   sessionSaved: boolean;
-  /** Device-local workouts stored by Save for a later history feature. */
+  /**
+   * Where the open saved workout is. `sending` until the server confirms it. Only `device` and
+   * `account` may be shown as saved.
+   */
+  savedTo: 'device' | 'sending' | 'account' | null;
+  /** Cognito user ID of whoever recorded the open session, or null when signed out. */
+  sessionOwner: string | null;
+  /** Workouts saved on this device, because accounts were not available or not used. */
   savedWorkouts: SavedWorkout[];
 
   chooseFtmsDevice: () => Promise<void>;
@@ -135,8 +143,15 @@ interface WorkoutState {
   resumeWorkout: () => void;
   /** End the live session and open the summary without saving or sharing. */
   finishWorkout: () => void;
-  /** Persist the finished summary on this device. */
-  saveWorkout: (details: WorkoutDetails) => void;
+  /**
+   * Turns the finished summary into a saved workout and returns it. For `sending`, the caller must
+   * send it to the account.
+   */
+  saveWorkout: (details: WorkoutDetails, to?: 'device' | 'sending') => SavedWorkout | null;
+  /** The server confirmed this workout. */
+  confirmSaved: (id: string) => void;
+  /** Forget device copies that are now kept somewhere else. */
+  removeSavedWorkouts: (ids: ReadonlySet<string>) => void;
   /** Discard the live session after the user confirms. Keeps previously saved workouts. */
   discardWorkout: () => void;
   /** Leave a saved summary and return to idle without deleting saved workouts. */
@@ -246,6 +261,8 @@ function beginSession(set: Set, get: Get, workout: StructuredWorkout | null) {
     },
     lastSavedSummary: null,
     sessionSaved: false,
+    savedTo: null,
+    sessionOwner: currentUserId(),
     error: null,
   });
   startWorkoutTimer(set, get);
@@ -527,6 +544,26 @@ function pauseAfterRehydrate() {
   });
 }
 
+/** True while the browser refuses to store workouts, normally because its storage is full. */
+export const useDeviceStorageStore = create<{ failing: boolean }>(() => ({ failing: false }));
+
+/** A failed write is otherwise silent, and the workout is gone after a reload. */
+const reportingStorage: StateStorage = {
+  getItem: (name) => AsyncStorage.getItem(name),
+  removeItem: (name) => AsyncStorage.removeItem(name),
+  async setItem(name, value) {
+    let failing = false;
+    try {
+      await AsyncStorage.setItem(name, value);
+    } catch {
+      failing = true;
+    }
+    if (useDeviceStorageStore.getState().failing !== failing) {
+      useDeviceStorageStore.setState({ failing });
+    }
+  },
+};
+
 export const useWorkoutStore = create<WorkoutState>()(
   persist(
     (set, get) => ({
@@ -550,6 +587,8 @@ export const useWorkoutStore = create<WorkoutState>()(
       recording: null,
       lastSavedSummary: null,
       sessionSaved: false,
+      savedTo: null,
+      sessionOwner: null,
       savedWorkouts: [],
 
       async chooseFtmsDevice() {
@@ -741,15 +780,28 @@ export const useWorkoutStore = create<WorkoutState>()(
         set({ ...finished, sessionSaved: false, error: null });
       },
 
-      saveWorkout(details) {
+      saveWorkout(details, to = 'device') {
         const { phase, lastSavedSummary, sessionSaved, savedWorkouts, recording } = get();
-        if (phase !== 'finished' || !lastSavedSummary || sessionSaved) return;
+        if (phase !== 'finished' || !lastSavedSummary || sessionSaved) return null;
         const saved = toSavedWorkout(lastSavedSummary, recording, details);
         set({
           sessionSaved: true,
+          savedTo: to,
           lastSavedSummary: saved,
-          savedWorkouts: [...savedWorkouts, saved],
+          ...(to === 'device' && { savedWorkouts: [...savedWorkouts, saved] }),
         });
+        return saved;
+      },
+
+      confirmSaved(id) {
+        const { lastSavedSummary: open } = get();
+        if (open && 'id' in open && open.id === id) set({ savedTo: 'account' });
+      },
+
+      removeSavedWorkouts(ids) {
+        const { savedWorkouts } = get();
+        const kept = savedWorkouts.filter((w) => !ids.has(w.id));
+        if (kept.length < savedWorkouts.length) set({ savedWorkouts: kept });
       },
 
       discardWorkout() {
@@ -784,7 +836,7 @@ export const useWorkoutStore = create<WorkoutState>()(
     }),
     {
       name: 'paddleerg-workout',
-      storage: createJSONStorage(() => AsyncStorage),
+      storage: createJSONStorage(() => reportingStorage),
       partialize: (s) => ({
         phase: s.phase,
         startedAt: s.startedAt,
@@ -794,6 +846,8 @@ export const useWorkoutStore = create<WorkoutState>()(
         intervalRun: s.intervalRun,
         lastSavedSummary: s.lastSavedSummary,
         sessionSaved: s.sessionSaved,
+        savedTo: s.savedTo,
+        sessionOwner: s.sessionOwner,
         savedWorkouts: s.savedWorkouts,
         recording: s.recording,
       }),
@@ -811,6 +865,9 @@ export const useWorkoutStore = create<WorkoutState>()(
           lastSavedSummary: p.lastSavedSummary !== undefined ? p.lastSavedSummary : current.lastSavedSummary,
           recording: readRecording(p),
           sessionSaved: p.sessionSaved ?? current.sessionSaved,
+          // Workouts saved before accounts existed are only on the device.
+          savedTo: p.savedTo ?? (p.sessionSaved ? 'device' : null),
+          sessionOwner: p.sessionOwner ?? null,
           savedWorkouts: Array.isArray(p.savedWorkouts)
             ? p.savedWorkouts.map(readSavedWorkout)
             : current.savedWorkouts,

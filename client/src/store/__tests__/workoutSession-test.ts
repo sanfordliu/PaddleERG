@@ -142,6 +142,8 @@ describe('workoutSession', () => {
       samples: [],
       lastSavedSummary: null,
       sessionSaved: false,
+      savedTo: null,
+      sessionOwner: null,
       metrics: {},
       error: null,
       frozenElapsedMs: null,

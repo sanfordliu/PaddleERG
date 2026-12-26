@@ -216,6 +216,8 @@ export function idleSessionReset(keepHrBpm: number | null): {
   samples: [];
   lastSavedSummary: null;
   sessionSaved: false;
+  savedTo: null;
+  sessionOwner: null;
   metrics: LiveMetrics;
   error: null;
   frozenElapsedMs: null;
@@ -228,6 +230,8 @@ export function idleSessionReset(keepHrBpm: number | null): {
     samples: [],
     lastSavedSummary: null,
     sessionSaved: false,
+    savedTo: null,
+    sessionOwner: null,
     metrics: keepHrBpm != null ? { heartRateBpm: keepHrBpm } : {},
     error: null,
     frozenElapsedMs: null,

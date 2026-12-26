@@ -53,13 +53,13 @@ export function SignInPanel() {
     if (methods.google) labels.push('Google');
     if (methods.apple) labels.push('Apple');
     if (methods.passkey) labels.push('a passkey');
-    if (labels.length === 0) return 'History needs a sign-in first.';
-    if (labels.length === 1) return `History needs a sign-in first. Use ${labels[0]}.`;
+    if (labels.length === 0) return 'Sign in to save workouts to your account.';
+    if (labels.length === 1) return `Sign in to save workouts to your account. Use ${labels[0]}.`;
     if (labels.length === 2) {
-      return `History needs a sign-in first. Use ${labels[0]} or ${labels[1]}.`;
+      return `Sign in to save workouts to your account. Use ${labels[0]} or ${labels[1]}.`;
     }
     const last = labels[labels.length - 1];
-    return `History needs a sign-in first. Use ${labels.slice(0, -1).join(', ')}, or ${last}.`;
+    return `Sign in to save workouts to your account. Use ${labels.slice(0, -1).join(', ')}, or ${last}.`;
   }, [methods.apple, methods.email, methods.google, methods.passkey]);
 
   const run = async (fn: () => Promise<void>) => {
@@ -85,7 +85,7 @@ export function SignInPanel() {
           Signed in{tokens.email ? ` as ${tokens.email}` : ''}
         </Text>
         <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-          Workout history will use this account. History storage is not part of this change.
+          Your saved workouts go to this account.
         </Text>
       </View>
     );

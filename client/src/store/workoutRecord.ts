@@ -2,8 +2,14 @@ import type { ConnectionState, LiveMetrics, WorkoutSample } from '@/src/ble/type
 import type { WorkoutPhase, WorkoutSummary } from '@/src/store/workoutSession';
 import type { StravaSportType } from '@/src/strava/config';
 
-/** Bump when the shape of SavedWorkout changes, and extend readSavedWorkout to upgrade old ones. */
-export const WORKOUT_FORMAT_VERSION = 1;
+/**
+ * Bump when the shape of SavedWorkout changes, and extend readSavedWorkout to upgrade old ones.
+ *
+ * Version 2 counts session totals from Start. Version 1 totals can include metres from before it,
+ * and nothing in the workout shows which ones do.
+ */
+export const WORKOUT_FORMAT_VERSION = 2;
+const OLDEST_VERSION = 1;
 
 export interface WorkoutPause {
   startedAt: number;
@@ -14,6 +20,11 @@ export interface WorkoutPause {
 export type HeartRateSource = 'strap' | 'erg' | 'mixed' | 'unknown';
 
 export interface SessionRecording {
+  /**
+   * Becomes the saved workout's ID. It is set at Start, so saving the same session twice, such as
+   * after a reload that brought back an old copy, never makes two workouts.
+   */
+  id?: string;
   /** When the user first pressed Start. */
   startedAt: number;
   pauses: WorkoutPause[];
@@ -25,6 +36,15 @@ export interface WorkoutDetails {
   sportType: StravaSportType | null;
   /** Session effort on the 0–10 CR-10 scale, or null when the user skipped it. */
   effortRating: number | null;
+  /** Missing on workouts saved before it was recorded. */
+  context?: WorkoutContext;
+}
+
+/** What was in use at the time, which cannot be worked out later. */
+export interface WorkoutContext {
+  timeZone: string | null;
+  ergName: string | null;
+  bands: { version: 1 } & Record<string, unknown>;
 }
 
 /** `startedAt` and `endedAt` are real clock times; active time is `metrics.elapsedSeconds`. */
@@ -79,7 +99,7 @@ export function trackRecording(
   const activeMs = (next.metrics.elapsedSeconds ?? 0) * 1000;
   const clockMoved = startedAt !== prev.startedAt;
   if (!recording || (clockMoved && activeMs === 0 && samples.length === 0)) {
-    recording = { startedAt, pauses: [], heartRateSource: null };
+    recording = { id: createWorkoutId(), startedAt, pauses: [], heartRateSource: null };
   } else if (clockMoved && prev.startedAt != null && startedAt > prev.startedAt) {
     const pause = { startedAt: prev.startedAt + activeMs, endedAt: startedAt + activeMs };
     recording = { ...recording, pauses: [...recording.pauses, pause] };
@@ -104,7 +124,7 @@ export function toSavedWorkout(
     ...summary,
     ...(recording ?? inferRecording(summary.startedAt, summary.samples)),
     ...details,
-    id: createWorkoutId(),
+    id: recording?.id ?? createWorkoutId(),
     version: WORKOUT_FORMAT_VERSION,
   };
 }
@@ -163,7 +183,7 @@ export function readSavedWorkout(stored: Partial<SavedWorkout>, index: number): 
     ...inferRecording(startedAt, samples),
     // Derived rather than random: this can run again before the upgraded copy is stored.
     id: `legacy-${endedAt}-${index}`,
-    version: WORKOUT_FORMAT_VERSION,
+    version: OLDEST_VERSION,
     endedAt,
     metrics: stored.metrics ?? {},
     samples,
