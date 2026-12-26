@@ -7,11 +7,11 @@ import { ConnectButton } from '@/src/components/ConnectButton';
 import { DiscardWorkoutModal } from '@/src/components/DiscardWorkoutModal';
 import { MetricGrid } from '@/src/components/MetricGrid';
 import { Notice } from '@/src/components/Notice';
-import { ShareWorkout } from '@/src/components/ShareWorkout';
 import { WorkoutSummary } from '@/src/components/WorkoutSummary';
 import { WorkoutTypeSelect } from '@/src/components/WorkoutTypeSelect';
+import { shareSavedWorkout, shouldShareOnSave } from '@/src/store/saveShare';
+import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
 import { useStravaStore } from '@/src/store/stravaStore';
-import { shouldOpenShareAfterSave } from '@/src/store/saveShare';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
 
@@ -41,10 +41,12 @@ export default function WorkoutScreen() {
   const workoutPaused = phase === 'paused';
   const workoutFinished = phase === 'finished';
   const workoutInProgress = workoutActive || workoutPaused;
-  const [shareOpen, setShareOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const hydrate = useStravaStore((s) => s.hydrate);
+  const sportType = useStravaStore((s) => s.sportType);
+  const shareWorkout = useStravaStore((s) => s.shareWorkout);
+  const clearShareStatus = useStravaStore((s) => s.clearStatus);
   const beginAutoReconnect = useWorkoutStore((s) => s.beginAutoReconnect);
 
   const connected = connection === 'connected';
@@ -158,23 +160,26 @@ export default function WorkoutScreen() {
             workout={lastSavedSummary}
             saved={sessionSaved}
             canResume={canResume}
-            onSave={(shareAfterSave) => {
+            onSave={() => {
+              clearShareStatus();
               saveWorkout();
-              if (shouldOpenShareAfterSave(useWorkoutStore.getState().sessionSaved, shareAfterSave)) {
-                setShareOpen(true);
+              const saved = useWorkoutStore.getState();
+              const shareOnSave = useSharePreferenceStore.getState().shareOnSave;
+              if (
+                shouldShareOnSave(saved.sessionSaved, shareOnSave) &&
+                saved.lastSavedSummary
+              ) {
+                void shareSavedWorkout(saved.lastSavedSummary, sportType, shareWorkout).catch(
+                  () => {}
+                );
               }
             }}
             onDiscard={() => setDiscardOpen(true)}
             onResume={resumeWorkout}
-            onDone={closeSavedSummary}
-          />
-        ) : null}
-
-        {shareOpen && lastSavedSummary ? (
-          <ShareWorkout
-            visible
-            workout={lastSavedSummary}
-            onDismiss={() => setShareOpen(false)}
+            onDone={() => {
+              clearShareStatus();
+              closeSavedSummary();
+            }}
           />
         ) : null}
 
@@ -183,7 +188,7 @@ export default function WorkoutScreen() {
           onCancel={() => setDiscardOpen(false)}
           onConfirm={() => {
             setDiscardOpen(false);
-            setShareOpen(false);
+            clearShareStatus();
             discardWorkout();
           }}
         />

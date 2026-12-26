@@ -148,7 +148,7 @@ export function ConnectionsTab() {
                 ? `Connected${tokens.athlete?.firstname ? ` as ${tokens.athlete.firstname}` : ''}`
                 : 'Not connected'
             }
-            note="Upload finished workouts with notes."
+            note="Upload finished workouts when Share is on at Save."
             action={
               tokens ? (
                 <Button
