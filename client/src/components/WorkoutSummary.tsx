@@ -120,11 +120,11 @@ export function WorkoutSummary({
   const savedEffort = saved ? effortLabel(workout.effortRating) : null;
   const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
   const setShareOnSave = useSharePreferenceStore((s) => s.setShareOnSave);
-  const tokens = useStravaStore((s) => s.tokens);
+  const stravaConnected = useStravaStore((s) => s.serverConnected || Boolean(s.tokens));
   const shareStatus = useStravaStore((s) => s.status);
   const clearShareStatus = useStravaStore((s) => s.clearStatus);
   const deviceFailed = useDeviceStorageStore((s) => s.failing) && savedTo === 'device';
-  const canRetryShare = shouldOfferShareRetry(saved, shareOnSave, !!tokens, shareStatus);
+  const canRetryShare = shouldOfferShareRetry(saved, shareOnSave, stravaConnected, shareStatus);
   const elapsed =
     workout.metrics.elapsedSeconds ??
     Math.max(1, Math.round((workout.endedAt - workout.startedAt) / 1000));
@@ -216,7 +216,7 @@ export function WorkoutSummary({
         />
       ) : null}
 
-      {saved && shareOnSave && !tokens ? <StravaConnectButton showNotice={false} /> : null}
+      {saved && shareOnSave && !stravaConnected ? <StravaConnectButton showNotice={false} /> : null}
 
       {canRetryShare ? (
         <Button

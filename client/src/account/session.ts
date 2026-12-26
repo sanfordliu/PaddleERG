@@ -1,6 +1,7 @@
 import { AppState } from 'react-native';
 import { useAccountStore } from '@/src/account/accountStore';
 import { syncBands } from '@/src/account/bandSync';
+import { resetDocumentSync, syncAccountDocuments } from '@/src/account/settingsSync';
 import { useHistoryStore } from '@/src/account/historyStore';
 import {
   addPending,
@@ -246,13 +247,21 @@ export async function startAccount(): Promise<void> {
     reconcile();
     void sendPending();
     const user = currentUserId();
-    if (user && useAccountStore.getState().live) void syncBands(user);
+    if (user && useAccountStore.getState().live) {
+      void syncBands(user);
+      void syncAccountDocuments(user);
+    }
   };
   useAccountStore.subscribe((next, prev) => {
     if (next.live !== prev.live || next.checked !== prev.checked) onChange();
   });
   useAuthStore.subscribe((next, prev) => {
-    if (next.tokens?.sub !== prev.tokens?.sub) onChange();
+    const nextId = next.sessionUser?.userId ?? next.tokens?.sub ?? null;
+    const prevId = prev.sessionUser?.userId ?? prev.tokens?.sub ?? null;
+    if (nextId !== prevId) {
+      resetDocumentSync();
+      onChange();
+    }
   });
   useWorkoutStore.subscribe((next, prev) => {
     if (prev.lastSavedSummary && !next.lastSavedSummary) void storeUnsaved();

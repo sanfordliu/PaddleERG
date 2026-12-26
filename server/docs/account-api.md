@@ -1,6 +1,11 @@
 # Account API
 
-Stores a signed-in user's workouts. Every route except `/api/config` needs `Authorization: Bearer <Cognito access token>`. The user is always the one in the token.
+Stores a signed-in user's workouts and account-backed preferences. Every route except `/api/config` needs authentication:
+
+- **Native apps** send `Authorization: Bearer <Cognito access token>` and `x-paddleerg-native: 1` on auth routes when tokens are required in the response.
+- **Web** sends the httpOnly `paddleerg_sid` cookie (`credentials: 'include'`). The client checks `GET /auth/me` before account requests so data never goes out under the wrong user.
+
+The user is always the one in the verified token or cookie session, never a field in the request body.
 
 | Route | Does |
 |---|---|
@@ -16,6 +21,14 @@ Stores a signed-in user's workouts. Every route except `/api/config` needs `Auth
 | `GET /api/workouts/:id/samples/:index` | One chunk of samples |
 | `PATCH /api/workouts/:id` | Changes effort, notes, sport, `excludedFromBands` or `calculated` |
 | `DELETE /api/workouts/:id` | Deletes a workout. Safe to repeat |
+| `GET/PUT /api/settings` | Share-on-save and Strava sport type (`version` for conflicts) |
+| `GET/PUT /api/profile` | Athlete profile, tile targets and HR zones |
+| `GET/PUT /api/layout` | Metric tile order |
+| `GET/PUT /api/training` | Training band state (`bands`, `since`, `applied`, `asking`) |
+| `POST/GET /api/training/band-changes` | Individual band change history |
+| `GET/PUT/DELETE /api/library/:id` | Structured workouts the athlete built |
+| `GET/DELETE /api/strava` | Whether Strava is linked on the account |
+| `POST /api/strava/upload` | Upload TCX using stored Strava tokens |
 
 Request fields are defined in [`schema.ts`](../src/account/schema.ts). Unknown fields are rejected, so add a field there before the app sends it.
 
@@ -60,6 +73,7 @@ Errors are `{error, code}`. `error` can be shown to the user.
 | 404 | `not_found` | It does not exist, or is not this user's |
 | 409 | `missing_samples` | Send `missingChunks`, then finish again |
 | 409 | `stale_upload` | Start again from step 1 |
+| 409 | `document_conflict` | Reload the document, merge, and retry with the new `version` |
 | 409 | `workout_conflict` | A different workout has this ID. Keep the device copy |
 | 409 | `quota_exceeded` | The account is full |
 | 409 | `account_deleting` | Repeat the full delete until it is done |

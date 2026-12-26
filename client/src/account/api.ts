@@ -5,30 +5,24 @@ import type {
   UploadStatus,
   WorkoutUpload,
 } from '@/src/account/types';
-import { AuthApiError } from '@/src/auth/api';
-import { useAuthStore } from '@/src/store/authStore';
+import { AuthApiError, fetchAuthMe } from '@/src/auth/api';
+import { currentUserId, ensureWebSessionFresh, useAuthStore } from '@/src/store/authStore';
 import { apiUrl } from '@/src/strava/config';
+import { Platform } from 'react-native';
 
 export type AccountErrorKind =
-  /** The server could not be reached. */
   | 'offline'
-  /** The user is signed out, or someone else is signed in. */
   | 'signin'
-  /** Busy or temporarily broken. The same request can work later. */
   | 'retry'
-  /** The upload was replaced or is incomplete, so it must start again. */
   | 'restart'
   | 'not-found'
-  /** Account storage is not set up on this server. */
   | 'off'
-  /** Sending the same request again will not help. */
   | 'rejected';
 
 export class AccountRequestError extends Error {
   constructor(
     readonly kind: AccountErrorKind,
     message: string,
-    /** How long the server asked us to wait. Only set when there were too many requests. */
     readonly waitMs: number | null = null
   ) {
     super(message);
@@ -37,8 +31,8 @@ export class AccountRequestError extends Error {
 }
 
 const TIMEOUT_MS = 30_000;
-/** Used when a browser hides the Retry-After header from another origin. */
 const DEFAULT_WAIT_MS = 20_000;
+const isWebClient = () => Platform.OS === 'web';
 
 const signInError = () => new AccountRequestError('signin', 'Sign in to continue.');
 
@@ -46,8 +40,13 @@ interface Reply {
   status: number;
   ok: boolean;
   headers: Headers;
-  /** Undefined when it is not JSON. */
   body: unknown;
+}
+
+export interface JsonDocument<T = unknown> {
+  version: number;
+  updatedAt: number;
+  data: T;
 }
 
 function parseJson(text: string): unknown {
@@ -58,12 +57,15 @@ function parseJson(text: string): unknown {
   }
 }
 
-/** The time limit covers the body too. A stalled one would hold up every other upload. */
 async function send(path: string, init: RequestInit = {}): Promise<Reply> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   try {
-    const res = await fetch(apiUrl(path), { ...init, signal: abort.signal });
+    const res = await fetch(apiUrl(path), {
+      ...init,
+      credentials: isWebClient() ? 'include' : init.credentials,
+      signal: abort.signal,
+    });
     const { status, ok, headers } = res;
     return { status, ok, headers, body: parseJson(await res.text()) };
   } catch {
@@ -77,6 +79,7 @@ function kindOf(status: number, code: unknown): AccountErrorKind {
   if (status === 401) return 'signin';
   if (code === 'storage_unconfigured') return 'off';
   if (code === 'stale_upload' || code === 'missing_samples') return 'restart';
+  if (code === 'document_conflict') return 'retry';
   if (status === 404) return 'not-found';
   if (status === 429 || status >= 500) return 'retry';
   return 'rejected';
@@ -104,19 +107,26 @@ async function tokenFor(userId: string, force: boolean): Promise<string> {
   return token;
 }
 
-/** Sends a request as one user. It is refused when anyone else, or nobody, is signed in. */
+async function ensureWebUser(userId: string): Promise<void> {
+  await ensureWebSessionFresh();
+  const me = await fetchAuthMe();
+  if (!me || me.userId !== userId) throw signInError();
+}
+
 async function request<T>(userId: string, path: string, method = 'GET', body?: unknown): Promise<T> {
+  if (isWebClient() && currentUserId() !== userId) throw signInError();
   for (const force of [false, true]) {
-    const token = await tokenFor(userId, force);
+    const headers: Record<string, string> = {};
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (isWebClient()) await ensureWebUser(userId);
+    else headers.Authorization = `Bearer ${await tokenFor(userId, force)}`;
+
     const res = await send(`/api${path}`, {
       method,
-      headers: {
-        Authorization: `Bearer ${token}`,
-        ...(body !== undefined && { 'Content-Type': 'application/json' }),
-      },
+      headers,
       body: body === undefined ? undefined : JSON.stringify(body),
     });
-    if (res.status === 401 && !force) continue;
+    if (!isWebClient() && res.status === 401 && !force) continue;
     if (!res.ok) throw toError(res);
     if (res.status === 204) return undefined as T;
     if (res.body === undefined) throw new AccountRequestError('retry', 'The reply was not valid.');
@@ -125,10 +135,8 @@ async function request<T>(userId: string, path: string, method = 'GET', body?: u
   throw signInError();
 }
 
-/** Whether this server has account storage. Throws when it cannot be reached. */
 export async function fetchStorageLive(): Promise<boolean> {
   const res = await send('/api/config');
-  // A server from before account storage answers with the app's page or a 404.
   if (res.status >= 500) throw toError(res);
   return res.ok && (res.body as { storage?: unknown } | undefined)?.storage === true;
 }
@@ -149,4 +157,51 @@ export const accountApi = {
     ),
   get: (userId: string, id: string) => request<AccountWorkoutWithDetail>(userId, workoutPath(id)),
   remove: (userId: string, id: string) => request<void>(userId, workoutPath(id), 'DELETE'),
+
+  getSettings: (userId: string) => request<JsonDocument | null>(userId, '/settings'),
+  putSettings: (userId: string, body: Record<string, unknown>) =>
+    request<{ version: number; updatedAt: number }>(userId, '/settings', 'PUT', body),
+
+  getProfile: (userId: string) => request<JsonDocument | null>(userId, '/profile'),
+  putProfile: (userId: string, body: Record<string, unknown>) =>
+    request<{ version: number; updatedAt: number }>(userId, '/profile', 'PUT', body),
+
+  getLayout: (userId: string) => request<JsonDocument | null>(userId, '/layout'),
+  putLayout: (userId: string, body: Record<string, unknown>) =>
+    request<{ version: number; updatedAt: number }>(userId, '/layout', 'PUT', body),
+
+  getTraining: (userId: string) => request<JsonDocument | null>(userId, '/training'),
+  putTraining: (userId: string, body: Record<string, unknown>) =>
+    request<{ version: number; updatedAt: number }>(userId, '/training', 'PUT', body),
+
+  listBandChanges: (userId: string) =>
+    request<{ changes: { kind: string; at: number; version: number; updatedAt: number }[] }>(
+      userId,
+      '/training/band-changes'
+    ),
+  putBandChange: (userId: string, body: Record<string, unknown>) =>
+    request<{ version: number; updatedAt: number }>(userId, '/training/band-changes', 'POST', body),
+
+  listLibrary: (userId: string) =>
+    request<{
+      workouts: { id: string; version: number; updatedAt: number; workout: unknown }[];
+    }>(userId, '/library'),
+
+  putLibrary: (userId: string, id: string, body: Record<string, unknown>) =>
+    request<{ version: number; updatedAt: number }>(userId, `/library/${encodeURIComponent(id)}`, 'PUT', body),
+
+  removeLibrary: (userId: string, id: string) =>
+    request<void>(userId, `/library/${encodeURIComponent(id)}`, 'DELETE'),
+
+  getStrava: (userId: string) =>
+    request<{ connected: boolean; athleteId: number | null }>(userId, '/strava'),
+  clearStrava: (userId: string) => request<void>(userId, '/strava', 'DELETE'),
+
+  uploadStrava: (userId: string, body: { tcx: string; name?: string }) =>
+    request<{ id: number; status: string; activity_id: number | null }>(
+      userId,
+      '/strava/upload',
+      'POST',
+      body
+    ),
 };

@@ -13,7 +13,24 @@ import {
   workoutChanges,
   workoutUpload,
 } from '../account/schema';
-import { getAccountStore } from '../account/store';
+import {
+  bandChangeBody,
+  layoutBody,
+  libraryWorkoutBody,
+  profileBody,
+  settingsBody,
+  trainingBody,
+} from '../account/schema';
+import {
+  bandChangeKey,
+  getAccountStore,
+  LAYOUT_KEY,
+  libraryKey,
+  PROFILE_KEY,
+  SETTINGS_KEY,
+  TRAINING_KEY,
+} from '../account/store';
+import { guardBrowserMutations } from '../http/browserMutations';
 
 export interface AccountRateLimits {
   /** Before sign-in is checked, per address and minute. */
@@ -141,6 +158,7 @@ function sendFailure(error: unknown, req: Request, res: Response, _next: NextFun
 /** Mounted before the app's own JSON parser, so bodies are read only after sign-in is checked. */
 export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMITS): Router {
   const router = Router();
+  router.use(guardBrowserMutations);
   const limiter = (limit: number, minutes: number, keyGenerator?: (req: Request, res: Response) => string) =>
     rateLimit({
       windowMs: minutes * 60_000,
@@ -254,6 +272,131 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.delete('/workouts/:id', costly, async (req, res) => {
     await getAccountStore().deleteWorkout(userOf(res), workoutId(req));
     res.status(204).end();
+  });
+
+  router.get('/settings', async (_req, res) => {
+    res.json((await getAccountStore().getJsonDocument(userOf(res), SETTINGS_KEY)) ?? null);
+  });
+  router.put('/settings', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const body = parse(settingsBody, req.body);
+    const version = body.version ?? null;
+    const { shareOnSave, stravaSportType, version: _v, ...rest } = body;
+    const data = { shareOnSave, stravaSportType, ...rest };
+    res.json(await getAccountStore().putJsonDocument(userOf(res), SETTINGS_KEY, data, version));
+  });
+
+  router.get('/profile', async (_req, res) => {
+    res.json((await getAccountStore().getJsonDocument(userOf(res), PROFILE_KEY)) ?? null);
+  });
+  router.put('/profile', costly, body(ACCOUNT_LIMITS.recordBody), async (req, res) => {
+    const body = parse(profileBody, req.body);
+    const version = body.version ?? null;
+    const { version: _v, ...data } = body;
+    res.json(await getAccountStore().putJsonDocument(userOf(res), PROFILE_KEY, data, version));
+  });
+
+  router.get('/layout', async (_req, res) => {
+    res.json((await getAccountStore().getJsonDocument(userOf(res), LAYOUT_KEY)) ?? null);
+  });
+  router.put('/layout', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const body = parse(layoutBody, req.body);
+    const version = body.version ?? null;
+    const { version: _v, ...data } = body;
+    res.json(await getAccountStore().putJsonDocument(userOf(res), LAYOUT_KEY, data, version));
+  });
+
+  router.get('/training', async (_req, res) => {
+    res.json((await getAccountStore().getJsonDocument(userOf(res), TRAINING_KEY)) ?? null);
+  });
+  router.put('/training', costly, body(ACCOUNT_LIMITS.recordBody), async (req, res) => {
+    const body = parse(trainingBody, req.body);
+    const version = body.version ?? null;
+    const { version: _v, ...data } = body;
+    res.json(await getAccountStore().putJsonDocument(userOf(res), TRAINING_KEY, data, version));
+  });
+  router.post('/training/band-changes', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const body = parse(bandChangeBody, req.body);
+    const sk = bandChangeKey(body.kind, body.at);
+    const { kind: _k, at: _a, version, ...change } = body;
+    res.json(
+      await getAccountStore().putJsonDocument(
+        userOf(res),
+        sk,
+        change,
+        version ?? null,
+      ),
+    );
+  });
+  router.get('/training/band-changes', costly, async (req, res) => {
+    const items = await getAccountStore().listJsonDocuments(userOf(res), 'BANDCHG#');
+    res.json({
+      changes: items.map(({ sk, version, updatedAt, data }) => {
+        const [, kind, at] = sk.split('#');
+        return { kind, at: Number(at), version, updatedAt, ...((data as object) ?? {}) };
+      }),
+    });
+  });
+
+  router.get('/library', costly, async (_req, res) => {
+    const items = await getAccountStore().listJsonDocuments(userOf(res), 'LIBRARY#');
+    res.json({
+      workouts: items.map(({ sk, version, updatedAt, data }) => ({
+        id: sk.slice('LIBRARY#'.length),
+        version,
+        updatedAt,
+        workout: data,
+      })),
+    });
+  });
+  router.put('/library/:id', costly, body(ACCOUNT_LIMITS.recordBody), async (req, res) => {
+    const id = workoutId(req);
+    const body = parse(libraryWorkoutBody, req.body);
+    const version = body.version ?? null;
+    res.json(
+      await getAccountStore().putJsonDocument(
+        userOf(res),
+        libraryKey(id),
+        body.workout,
+        version,
+      ),
+    );
+  });
+  router.delete('/library/:id', costly, async (req, res) => {
+    await getAccountStore().deleteDocument(userOf(res), libraryKey(workoutId(req)));
+    res.status(204).end();
+  });
+
+  router.get('/strava', async (_req, res) => {
+    const tokens = await getAccountStore().readStravaTokens<{ athlete?: { id?: number } }>(
+      userOf(res),
+    );
+    res.json({ connected: Boolean(tokens), athleteId: tokens?.athlete?.id ?? null });
+  });
+  router.delete('/strava', costly, async (_req, res) => {
+    await getAccountStore().clearStravaTokens(userOf(res));
+    res.status(204).end();
+  });
+  router.post('/strava/upload', costly, body('6mb'), async (req, res) => {
+    const { stravaUploadBody } = await import('../account/schema');
+    const body = parse(stravaUploadBody, req.body);
+    const store = getAccountStore();
+    const userId = userOf(res);
+    const tokens = await store.readStravaTokens<import('../strava/oauth').StravaTokens>(userId);
+    if (!tokens) {
+      throw new AccountError(404, 'not_found', 'Connect Strava in Settings first');
+    }
+    const settings =
+      (await store.getJsonDocument(userId, SETTINGS_KEY))?.data as {
+        stravaSportType?: string;
+      } | null;
+    const { uploadTcx } = await import('../strava/upload');
+    const result = await uploadTcx(tokens, {
+      tcx: body.tcx,
+      name: body.name ?? 'PaddleERG workout',
+      sportType: settings?.stravaSportType ?? 'StandUpPaddling',
+    });
+    await store.saveStravaTokens(userId, result.tokens);
+    res.json({ id: result.id, status: result.status, activity_id: result.activity_id });
   });
 
   router.use(() => {

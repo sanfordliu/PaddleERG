@@ -1,6 +1,11 @@
 import { Router } from 'express';
 import { randomBytes } from 'crypto';
+import { resolveUserId } from '../account/auth';
+import { isStorageConfigured } from '../account/config';
+import { getAccountStore } from '../account/store';
+import { guardBrowserMutations } from '../http/browserMutations';
 import { getStravaConfig } from '../strava/config';
+import { beginStravaOAuth, takeStravaOAuthUser } from '../strava/oauthState';
 import {
   buildAuthorizeUrl,
   exchangeAuthorizationCode,
@@ -10,12 +15,23 @@ import { createSession, takeSession } from '../strava/sessions';
 
 export const stravaRouter = Router();
 
-stravaRouter.get('/strava/authorize', (req, res) => {
+stravaRouter.use(guardBrowserMutations);
+
+stravaRouter.get('/strava/authorize', async (req, res) => {
   try {
-    const state =
+    let state =
       typeof req.query.state === 'string' && req.query.state
         ? req.query.state
         : randomBytes(16).toString('hex');
+    if (isStorageConfigured()) {
+      try {
+        const userId = await resolveUserId(req);
+        state = beginStravaOAuth(userId);
+      } catch {
+        res.status(401).json({ error: 'Sign in before connecting Strava', code: 'unauthorized' });
+        return;
+      }
+    }
     const url = buildAuthorizeUrl(state);
     res.redirect(302, url);
   } catch (e) {
@@ -42,11 +58,17 @@ stravaRouter.get('/strava/callback', async (req, res) => {
 
   try {
     const tokens = await exchangeAuthorizationCode(code);
+    const oauthState = typeof req.query.state === 'string' ? req.query.state : '';
+    const userId = oauthState ? takeStravaOAuthUser(oauthState) : null;
+    if (userId && isStorageConfigured()) {
+      await getAccountStore().saveStravaTokens(userId, tokens);
+      const params = new URLSearchParams({ connected: '1' });
+      res.redirect(302, `${returnBase}?${params.toString()}`);
+      return;
+    }
     const sid = createSession(tokens);
     const params = new URLSearchParams({ sid });
-    if (typeof req.query.state === 'string' && req.query.state) {
-      params.set('state', req.query.state);
-    }
+    if (oauthState) params.set('state', oauthState);
     res.redirect(302, `${returnBase}?${params.toString()}`);
   } catch (e) {
     const params = new URLSearchParams({
@@ -63,6 +85,27 @@ stravaRouter.get('/strava/session/:sid', (req, res) => {
     return;
   }
   res.json(tokens);
+});
+
+stravaRouter.post('/strava/session/:sid/import', async (req, res) => {
+  const tokens = takeSession(req.params.sid);
+  if (!tokens) {
+    res.status(404).json({ error: 'Session not found or already used' });
+    return;
+  }
+  if (!isStorageConfigured()) {
+    res.status(503).json({ error: 'Account storage is not set up' });
+    return;
+  }
+  try {
+    const userId = await resolveUserId(req);
+    await getAccountStore().saveStravaTokens(userId, tokens);
+    res.json({ status: 'imported' });
+  } catch (e) {
+    res.status(e instanceof Error && /unauthorized/i.test(e.message) ? 401 : 500).json({
+      error: e instanceof Error ? e.message : String(e),
+    });
+  }
 });
 
 stravaRouter.post('/strava/token', async (req, res) => {

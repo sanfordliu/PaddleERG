@@ -3,9 +3,13 @@ import { AuthApiError } from '@/src/auth/api';
 import { useAuthStore } from '@/src/store/authStore';
 
 const mockRefresh = jest.fn();
+const mockFetchMe = jest.fn();
+const mockImport = jest.fn();
 jest.mock('@/src/auth/api', () => ({
   ...jest.requireActual('@/src/auth/api'),
   refreshAuthTokens: (...args: unknown[]) => mockRefresh(...args),
+  fetchAuthMe: (...args: unknown[]) => mockFetchMe(...args),
+  importAuthSession: (...args: unknown[]) => mockImport(...args),
   signOutRemote: async () => {},
 }));
 const mockStored = new Map<string, string>();
@@ -27,6 +31,8 @@ const tokens = (accessToken: string, secondsLeft: number, sub = 'ann') => ({
 
 beforeEach(() => {
   mockRefresh.mockReset();
+  mockFetchMe.mockReset();
+  mockImport.mockReset();
   mockStored.clear();
 });
 
@@ -95,21 +101,17 @@ describe('on the web', () => {
     use(original.local, original.session);
   });
 
-  test('a sign-in still works when workouts fill the storage', async () => {
-    const [local, session] = [fakeStorage(true), fakeStorage()];
-    // Someone else's old sign-in must not come back after a reload.
-    local.items.set('paddleerg-auth-tokens', JSON.stringify(tokens('ben', 3600, 'ben')));
+  test('does not return bearer tokens and imports legacy storage into a session', async () => {
+    const [local, session] = [fakeStorage(), fakeStorage()];
+    local.items.set('paddleerg-auth-tokens', JSON.stringify(tokens('legacy', 3600)));
     use(local, session);
-    mockRefresh.mockResolvedValue(tokens('new', 3600));
-    useAuthStore.setState({ tokens: tokens('old', 10) });
+    mockImport.mockResolvedValue({ userId: 'ann', email: 'a@b.c' });
 
-    expect(await auth().accessTokenFor('ann')).toBe('new');
-    expect(local.items.size).toBe(0);
-    useAuthStore.setState({ tokens: null, tokensLoaded: false });
+    useAuthStore.setState({ sessionUser: null, tokens: null, tokensLoaded: false });
     await auth().hydrate();
-    expect(auth().tokens?.accessToken).toBe('new');
-
-    await auth().logout();
-    expect(session.items.size).toBe(0);
+    expect(mockImport).toHaveBeenCalled();
+    expect(auth().sessionUser?.userId).toBe('ann');
+    expect(await auth().accessTokenFor('ann')).toBeNull();
+    expect(local.items.has('paddleerg-auth-tokens')).toBe(false);
   });
 });

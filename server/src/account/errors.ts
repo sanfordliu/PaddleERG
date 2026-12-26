@@ -5,6 +5,7 @@ export type AccountErrorCode =
   | 'invalid_request'
   | 'not_found'
   | 'workout_conflict'
+  | 'document_conflict'
   | 'stale_upload'
   | 'missing_samples'
   | 'quota_exceeded'

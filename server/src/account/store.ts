@@ -26,6 +26,7 @@ import {
   SAMPLES_PER_CHUNK,
   type SampleChunk,
 } from './samples';
+import { openUserPayload, sealUserPayload } from './crypto';
 import type { WorkoutChanges, WorkoutUpload } from './schema';
 
 /**
@@ -57,6 +58,14 @@ const detailKey = (id: string, uploadId: string) => `DETAIL#${id}#${uploadId}`;
 const samplesKey = (id: string, uploadId: string, index: number) =>
   `SAMPLES#${id}#${uploadId}#${String(index).padStart(4, '0')}`;
 const partsKey = (id: string, uploadId: string) => `PARTS#${id}#${uploadId}`;
+export const SETTINGS_KEY = 'SETTINGS#prefs';
+export const PROFILE_KEY = 'PROFILE#athlete';
+export const LAYOUT_KEY = 'LAYOUT#tiles';
+export const TRAINING_KEY = 'TRAINING#state';
+export const STRAVA_KEY = 'STRAVA#tokens';
+export const libraryKey = (id: string) => `LIBRARY#${id}`;
+export const bandChangeKey = (kind: string, at: number) =>
+  `BANDCHG#${kind}#${String(at).padStart(13, '0')}`;
 const listKey = (state: string, time: number, id: string) =>
   `${state}${String(time).padStart(13, '0')}#${id}`;
 
@@ -482,6 +491,32 @@ export class AccountStore {
       } else if (kind === 'SAMPLES') {
         const samples = decodeSamples(item.data as Uint8Array);
         yield { type: 'samples', workoutId, uploadId, index: Number(index), samples };
+      } else if (kind === 'STRAVA') {
+        continue;
+      } else if (kind === 'SETTINGS' || kind === 'PROFILE' || kind === 'LAYOUT' || kind === 'TRAINING') {
+        yield {
+          type: kind.toLowerCase(),
+          key: sk,
+          version: item.version,
+          updatedAt: item.updatedAt,
+          data: unpack(item.data as Uint8Array),
+        };
+      } else if (kind === 'LIBRARY') {
+        yield {
+          type: 'library',
+          workoutId: workoutId,
+          version: item.version,
+          updatedAt: item.updatedAt,
+          data: unpack(item.data as Uint8Array),
+        };
+      } else if (kind === 'BANDCHG') {
+        yield {
+          type: 'band_change',
+          kind: workoutId,
+          at: Number(uploadId),
+          version: item.version,
+          data: unpack(item.data as Uint8Array),
+        };
       } else {
         yield { type: 'other', key: sk, ...item };
       }
@@ -697,6 +732,123 @@ export class AccountStore {
         requests = (UnprocessedItems?.[this.table] ?? []) as typeof requests;
       }
     }
+  }
+
+  private async ensureWritable(userId: string): Promise<void> {
+    const usage = await this.usage(userId);
+    if (usage.deleting) {
+      throw new AccountError(409, 'account_deleting', 'Your account is being deleted. Try again soon');
+    }
+  }
+
+  async getJsonDocument(
+    userId: string,
+    sk: string,
+  ): Promise<{ version: number; updatedAt: number; data: unknown } | null> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk },
+        ConsistentRead: true,
+      })
+    );
+    if (!Item?.data) return null;
+    return {
+      version: Number(Item.version ?? 1),
+      updatedAt: Number(Item.updatedAt ?? 0),
+      data: unpack(Item.data as Uint8Array),
+    };
+  }
+
+  async listJsonDocuments(userId: string, prefix: string) {
+    const items: { sk: string; version: number; updatedAt: number; data: unknown }[] = [];
+    for await (const row of this.queryAll(userId, { prefix })) {
+      if (!row.data) continue;
+      items.push({
+        sk: row.sk as string,
+        version: Number(row.version ?? 1),
+        updatedAt: Number(row.updatedAt ?? 0),
+        data: unpack(row.data as Uint8Array),
+      });
+    }
+    return items;
+  }
+
+  async putJsonDocument(
+    userId: string,
+    sk: string,
+    data: unknown,
+    expectedVersion: number | null,
+  ): Promise<{ version: number; updatedAt: number }> {
+    await this.ensureWritable(userId);
+    const now = Date.now();
+    const nextVersion = (expectedVersion ?? 0) + 1;
+    const item = {
+      TableName: this.table,
+      Key: { pk: userKey(userId), sk },
+      UpdateExpression: 'SET #data = :data, updatedAt = :now, version = :version',
+      ExpressionAttributeNames: { '#data': 'data' },
+      ExpressionAttributeValues: {
+        ':data': pack(data),
+        ':now': now,
+        ':version': nextVersion,
+        ...(expectedVersion != null && { ':expected': expectedVersion }),
+      },
+      ...(expectedVersion != null && {
+        ConditionExpression: 'attribute_not_exists(version) OR version = :expected',
+      }),
+    };
+    try {
+      await this.db.send(new UpdateCommand(item));
+    } catch (e) {
+      if ((e as { name?: string }).name === 'ConditionalCheckFailedException') {
+        throw new AccountError(409, 'document_conflict', 'Someone else changed this. Reload and try again');
+      }
+      throw e;
+    }
+    return { version: nextVersion, updatedAt: now };
+  }
+
+  async deleteDocument(userId: string, sk: string): Promise<void> {
+    await this.ensureWritable(userId);
+    await this.deleteKeys(userId, [sk]);
+  }
+
+  async saveStravaTokens(userId: string, tokens: unknown): Promise<void> {
+    await this.ensureWritable(userId);
+    const sealed = sealUserPayload(userId, tokens);
+    await this.db.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: STRAVA_KEY },
+        UpdateExpression: 'SET sealed = :sealed, updatedAt = :now',
+        ExpressionAttributeValues: { ':sealed': sealed, ':now': Date.now() },
+      })
+    );
+  }
+
+  async readStravaTokens<T>(userId: string): Promise<T | null> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: STRAVA_KEY },
+        ConsistentRead: true,
+      })
+    );
+    if (!Item?.sealed || typeof Item.sealed !== 'string') return null;
+    return openUserPayload<T>(userId, Item.sealed);
+  }
+
+  async clearStravaTokens(userId: string): Promise<void> {
+    await this.ensureWritable(userId);
+    await this.db.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: STRAVA_KEY },
+        UpdateExpression: 'REMOVE sealed SET updatedAt = :now',
+        ExpressionAttributeValues: { ':now': Date.now() },
+      })
+    );
   }
 
   /** Returns null on success, or which items' conditions failed. Retries write conflicts. */

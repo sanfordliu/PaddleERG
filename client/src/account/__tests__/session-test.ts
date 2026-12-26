@@ -339,7 +339,9 @@ describe('signing in and out', () => {
     await useHistoryStore.getState().load();
     expect(useHistoryStore.getState().workouts).toEqual([]);
     expect(server.workouts('ben')).toEqual([]);
-    expect(server.requests.filter((r) => r.user === 'ben' && r.method === 'PUT')).toEqual([]);
+    expect(
+      server.requests.filter((r) => r.user === 'ben' && r.method === 'PUT' && r.path.startsWith('/api/workouts'))
+    ).toEqual([]);
     expect(unclaimedCount(workouts().savedWorkouts, pending(), null)).toBe(0);
     expect(useTrainingStore.getState().efforts).toEqual([]);
 
