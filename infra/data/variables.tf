@@ -14,3 +14,32 @@ variable "service_principal_arn" {
     error_message = "Use the full role ARN from the Lightsail service, with no wildcard."
   }
 }
+
+variable "max_read_request_units" {
+  type        = number
+  description = "On-demand read cap for paddleerg-data. See data-setup.md for the lowest safe value with the current server."
+  default     = 128
+
+  validation {
+    condition     = var.max_read_request_units >= 1
+    error_message = "DynamoDB requires at least one read request unit per second."
+  }
+}
+
+variable "max_write_request_units" {
+  type        = number
+  description = "On-demand write cap for paddleerg-data. See data-setup.md for the lowest safe value with the current server."
+  default     = 300
+
+  validation {
+    condition     = var.max_write_request_units >= 1
+    error_message = "DynamoDB requires at least one write request unit per second."
+  }
+}
+
+variable "budget_alert_email" {
+  type        = string
+  description = "Email address for the monthly DynamoDB cost budget alert. Leave empty to skip creating the budget."
+  default     = ""
+  sensitive   = true
+}

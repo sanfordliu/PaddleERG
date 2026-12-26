@@ -3,3 +3,10 @@ aws_region = "us-east-1"
 # aws lightsail get-container-services --service-name paddleerg --region us-east-1 \
 #   --query 'containerServices[0].principalArn' --output text
 service_principal_arn = ""
+
+# On-demand maximums for paddleerg-data. See data-setup.md before lowering further.
+# max_write_request_units = 300
+# max_read_request_units  = 128
+
+# Monthly DynamoDB cost alert for this account (5 USD). Leave unset to skip the budget.
+# budget_alert_email = "you@example.com"

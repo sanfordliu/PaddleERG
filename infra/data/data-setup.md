@@ -11,7 +11,7 @@ Until these steps are done, `GET /api/config` returns `{"storage": false}` and t
 - **Recovery.** Point-in-time recovery can restore the table to any second in the last 35 days. Data a user deletes also stays in those backups for up to 35 days.
 - **Accidents.** Deletion protection and Terraform's `prevent_destroy` both have to be turned off before the table can be deleted.
 - **Access.** The server's role can read and write items in this one table. It cannot scan it, change it or use anything else in the account.
-- **Cost.** The table stops at 500 read and 500 write units a second.
+- **Cost.** On-demand maximum throughput on the table caps burst spend. Defaults in Terraform are **300 write** and **128 read** request units per second (see below). AWS Budgets can email when DynamoDB spend in this account passes 5 USD in a month.
 
 ### Encryption key
 
@@ -28,6 +28,27 @@ About 0.01 USD a month or less for one person who trains daily. An hour of paddl
 | Storage | First 25 GB free | 0 (7 MB a year) |
 | Point-in-time recovery | 0.20 USD per GB a month | 0.002 USD a month after a year |
 | Encryption requests | First 20,000 a month free | 0 |
+
+### Throughput maximums
+
+Open sign-up makes abuse possible. Lowering the table’s on-demand maximum is the main guardrail before application rate limits.
+
+The server deletes account data in transactions of up to **25 items**. Each item can cost several write units, and the local secondary index doubles write cost for indexed rows. A single full-delete transaction can need **about 250 write units** in a second. With the current server, **50 write units per second is not safe**: a sequential 5-hour import succeeds, but parallel sample uploads and full account deletes fail after retries.
+
+Lowest caps that still pass a local DynamoDB check of the real storage code (sequential 5-hour import, export, and full delete without changing server code):
+
+| Cap | Safe minimum with current server |
+|---|---|
+| Write request units per second | **300** (250 failed in simulation) |
+| Read request units per second | **128** (large export plus full delete of a 200-hour library) |
+
+Tune `max_write_request_units` and `max_read_request_units` in `terraform.tfvars`. DynamoDB may briefly exceed a maximum using burst capacity; treat the cap as a target, not a hard ceiling.
+
+A smaller server delete batch would allow a lower write cap later without raising the table maximum.
+
+### DynamoDB cost budget
+
+With `budget_alert_email` set in `terraform.tfvars`, Terraform creates a **free** AWS Budgets monitor (email alerts only; budget reports cost extra and are not used here). It covers **DynamoDB spend in this AWS account** (`LinkedAccount` plus `Service` filters). That is the whole DynamoDB bill in the account, not one table name, unless you later activate a cost allocation tag on `app` and add a `TagKeyValue` filter. The budget emails when actual or forecasted spend exceeds **5 USD** in a month.
 
 ## Setup
 
