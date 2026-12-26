@@ -17,8 +17,8 @@ variable "service_principal_arn" {
 
 variable "max_read_request_units" {
   type        = number
-  description = "On-demand read cap for paddleerg-data. See data-setup.md for the lowest safe value with the current server."
-  default     = 128
+  description = "On-demand read cap for paddleerg-data. Default matches the planned production maximum after the smaller-batch server change is deployed."
+  default     = 50
 
   validation {
     condition     = var.max_read_request_units >= 1
@@ -28,8 +28,8 @@ variable "max_read_request_units" {
 
 variable "max_write_request_units" {
   type        = number
-  description = "On-demand write cap for paddleerg-data. See data-setup.md for the lowest safe value with the current server."
-  default     = 300
+  description = "On-demand write cap for paddleerg-data. Default matches the planned production maximum after the smaller-batch server change is deployed."
+  default     = 50
 
   validation {
     condition     = var.max_write_request_units >= 1

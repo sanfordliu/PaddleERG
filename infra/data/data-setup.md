@@ -11,7 +11,7 @@ Until these steps are done, `GET /api/config` returns `{"storage": false}` and t
 - **Recovery.** Point-in-time recovery can restore the table to any second in the last 35 days. Data a user deletes also stays in those backups for up to 35 days.
 - **Accidents.** Deletion protection and Terraform's `prevent_destroy` both have to be turned off before the table can be deleted.
 - **Access.** The server's role can read and write items in this one table. It cannot scan it, change it or use anything else in the account.
-- **Cost.** On-demand maximum throughput on the table caps burst spend. Defaults in Terraform are **300 write** and **128 read** request units per second (see below). AWS Budgets can email when DynamoDB spend in this account passes 5 USD in a month.
+- **Cost.** On-demand maximum throughput on the table caps burst spend. Terraform defaults to **50 read** and **50 write** request units per second once the server ships smaller delete batches (see below). AWS Budgets can email when DynamoDB spend in this account passes 5 USD in a month.
 
 ### Encryption key
 
@@ -33,18 +33,11 @@ About 0.01 USD a month or less for one person who trains daily. An hour of paddl
 
 Open sign-up makes abuse possible. Lowering the table’s on-demand maximum is the main guardrail before application rate limits.
 
-The server deletes account data in transactions of up to **25 items**. Each item can cost several write units, and the local secondary index doubles write cost for indexed rows. A single full-delete transaction can need **about 250 write units** in a second. With the current server, **50 write units per second is not safe**: a sequential 5-hour import succeeds, but parallel sample uploads and full account deletes fail after retries.
+**Planned production caps:** **50 read** and **50 write** request units per second (`max_read_request_units` and `max_write_request_units` in Terraform). That is enough for normal saves, multi-workout imports, export, and full account delete only after the server deletes in **smaller batches** and retries when DynamoDB is busy (tracked in the account-storage server work, including pull request #20).
 
-Lowest caps that still pass a local DynamoDB check of the real storage code (sequential 5-hour import, export, and full delete without changing server code):
+**Do not lower the live table to 50/50 until that server code is deployed.** A table already at 500/500 can stay there until production runs the smaller-batch server; then run `terraform apply` in this root to match Terraform’s defaults. Applying the cap before the deploy would throttle legitimate full deletes.
 
-| Cap | Safe minimum with current server |
-|---|---|
-| Write request units per second | **300** (250 failed in simulation) |
-| Read request units per second | **128** (large export plus full delete of a 200-hour library) |
-
-Tune `max_write_request_units` and `max_read_request_units` in `terraform.tfvars`. DynamoDB may briefly exceed a maximum using burst capacity; treat the cap as a target, not a hard ceiling.
-
-A smaller server delete batch would allow a lower write cap later without raising the table maximum.
+Tune the caps in `terraform.tfvars` if needed. DynamoDB may briefly exceed a maximum using burst capacity; treat the cap as a target, not a hard ceiling.
 
 ### DynamoDB cost budget
 
