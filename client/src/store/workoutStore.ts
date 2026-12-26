@@ -21,18 +21,30 @@ import type {
   WorkoutSample,
 } from '@/src/ble/types';
 import {
-  applyCumulativeDeviceMetrics,
+  applyDeviceReading,
   elapsedFromStart,
   finishSession,
   idleSessionReset,
   isInProgress,
   pauseSession,
   resumeSession,
+  sessionTotals,
+  withSessionAveragePace,
   withWorkoutElapsed,
   type DeviceTotals,
   type WorkoutPhase,
   type WorkoutSummary,
 } from '@/src/store/workoutSession';
+import {
+  advanceRun,
+  countdownNumber,
+  endStep,
+  secondsToStepEnd,
+  startRun,
+  stepProgress,
+  type IntervalRun,
+} from '@/src/workouts/core/engine';
+import type { StructuredWorkout } from '@/src/workouts/core/format';
 
 export type { WorkoutPhase, WorkoutSummary } from '@/src/store/workoutSession';
 
@@ -44,14 +56,33 @@ export interface NotificationLogEntry extends NotificationEvent {
 
 const SAMPLE_INTERVAL_MS = 1000;
 const MAX_NOTIFICATION_LOG = 24;
+/** Fast enough that step changes and countdown beeps land on time. */
+const INTERVAL_TICK_MS = 100;
+/** How far to run a distance or stroke estimate on from the last erg reading. */
+const MAX_READING_AGE_SECONDS = 1.5;
+const LEAD_IN_SECONDS = 3;
 
 let workoutTimer: ReturnType<typeof setInterval> | null = null;
+let leadInTimer: ReturnType<typeof setInterval> | null = null;
+let lastReadingAt = 0;
 
 function clearWorkoutTimer() {
   if (workoutTimer) {
     clearInterval(workoutTimer);
     workoutTimer = null;
   }
+}
+
+function clearLeadInTimer() {
+  if (leadInTimer) {
+    clearInterval(leadInTimer);
+    leadInTimer = null;
+  }
+}
+
+export interface LeadIn {
+  workout: StructuredWorkout;
+  secondsLeft: number;
 }
 
 interface WorkoutState {
@@ -66,10 +97,16 @@ interface WorkoutState {
   phase: WorkoutPhase;
   startedAt: number | null;
   samples: WorkoutSample[];
-  /** Offset so distance/strokes/kcal keep climbing across ERG resets. */
-  cumulativeOffsets: DeviceTotals;
-  /** Last raw absolute counters from the machine (before offsets). */
+  /** Exact active time while paused or finished. */
+  frozenElapsedMs: number | null;
+  /** Last raw counters from the machine. Empty until the first reading after connecting. */
   lastDeviceTotals: DeviceTotals;
+  /** Countdown before the first step of a structured workout. */
+  leadIn: LeadIn | null;
+  /** Progress through a structured workout, or null when paddling freely. */
+  intervalRun: IntervalRun | null;
+  /** 3, 2 or 1 just before the current step ends. */
+  countdown: number | null;
   gattServices: GattServiceInfo[];
   notificationLog: NotificationLogEntry[];
   /** Real start time, pauses and heart rate source. `startedAt` above moves on resume. */
@@ -87,6 +124,11 @@ interface WorkoutState {
   disconnect: () => Promise<void>;
   disconnectHr: () => Promise<void>;
   startWorkout: () => void;
+  /** Count down, then record a session that follows a structured workout. */
+  startStructuredWorkout: (workout: StructuredWorkout) => void;
+  cancelLeadIn: () => void;
+  /** End step `index` now. Does nothing if that step has already ended. */
+  endCurrentStep: (index: number) => void;
   /** Freeze elapsed time and keep recorded session data. Does not save or share. */
   pauseWorkout: () => void;
   /** Continue a paused or unsaved finished workout. */
@@ -111,21 +153,102 @@ type Set = (
 ) => void;
 type Get = () => WorkoutState;
 
+/** Applies interval progress, and finishes the session when the last step has ended. */
+function intervalPatch(state: WorkoutState, next: IntervalRun, now: number): Partial<WorkoutState> {
+  if (next.done) {
+    clearWorkoutTimer();
+    return {
+      ...finishSession({ ...state, intervalRun: next }, now),
+      intervalRun: next,
+      countdown: null,
+      sessionSaved: false,
+      error: null,
+    };
+  }
+  return { intervalRun: next, countdown: countdownFor(state, next, now) };
+}
+
+function countdownFor(state: WorkoutState, run: IntervalRun, now: number): number | null {
+  const progress = stepProgress(run);
+  if (!progress || state.phase !== 'active') return null;
+  const { metrics } = state;
+  let secondsLeft = secondsToStepEnd(progress, {
+    paceSecondsPer500m: metrics.instantaneousPaceSecondsPer500m,
+    strokeRateSpm: metrics.strokeRateSpm,
+  });
+  if (secondsLeft != null && progress.step.end.type !== 'time') {
+    secondsLeft -= Math.min(MAX_READING_AGE_SECONDS, Math.max(0, now - lastReadingAt) / 1000);
+  }
+  const previous = state.intervalRun?.index === run.index ? state.countdown : null;
+  return countdownNumber(secondsLeft, previous);
+}
+
+function advanceInterval(state: WorkoutState, now: number): Partial<WorkoutState> {
+  const { intervalRun: run, phase } = state;
+  if (phase !== 'active' || !run || run.done) return {};
+  const next = advanceRun(run, sessionTotals(state, now), state.metrics.heartRateBpm);
+  return intervalPatch(state, next, now);
+}
+
+function stepSeconds(run: IntervalRun): number {
+  return Math.floor((run.last.elapsedMs - run.stepStart.elapsedMs) / 1000);
+}
+
 function startWorkoutTimer(set: Set, get: Get) {
   clearWorkoutTimer();
   const tick = () => {
-    const { phase, startedAt } = get();
+    const state = get();
+    const { phase, startedAt, intervalRun: run } = state;
     if (phase !== 'active' || startedAt == null) {
       clearWorkoutTimer();
       return;
     }
-    const elapsedSeconds = elapsedFromStart(startedAt);
-    set((state) => ({
-      metrics: { ...state.metrics, elapsedSeconds },
-    }));
+    const now = Date.now();
+    const elapsedSeconds = elapsedFromStart(startedAt, now);
+    const metrics = withSessionAveragePace({ ...state.metrics, elapsedSeconds }, phase);
+    const patch = advanceInterval({ ...state, metrics }, now);
+    const next = patch.intervalRun;
+    // Every write is persisted and redraws the screen, so skip ticks that show nothing new.
+    if (
+      elapsedSeconds === state.metrics.elapsedSeconds &&
+      run &&
+      next &&
+      next.index === run.index &&
+      stepSeconds(next) === stepSeconds(run) &&
+      patch.countdown === state.countdown
+    ) {
+      return;
+    }
+    set({ metrics, ...patch });
   };
   tick();
-  workoutTimer = setInterval(tick, 1000);
+  const { intervalRun } = get();
+  if (get().phase !== 'active') return;
+  workoutTimer = setInterval(tick, intervalRun && !intervalRun.done ? INTERVAL_TICK_MS : 1000);
+}
+
+function beginSession(set: Set, get: Get, workout: StructuredWorkout | null) {
+  clearLeadInTimer();
+  const { hrConnection, hrBpm } = get();
+  set({
+    phase: 'active',
+    startedAt: Date.now(),
+    samples: [],
+    frozenElapsedMs: null,
+    leadIn: null,
+    intervalRun: workout
+      ? startRun(workout, { elapsedMs: 0, distanceMeters: 0, strokeCount: 0 })
+      : null,
+    countdown: null,
+    metrics: {
+      elapsedSeconds: 0,
+      ...(hrConnection === 'connected' && hrBpm != null ? { heartRateBpm: hrBpm } : {}),
+    },
+    lastSavedSummary: null,
+    sessionSaved: false,
+    error: null,
+  });
+  startWorkoutTimer(set, get);
 }
 
 function clearConnectionHandler() {
@@ -141,18 +264,33 @@ function metricsWithHr(base: LiveMetrics, hrBpm: number | null, hrConnected: boo
   return base;
 }
 
+function withSample(state: WorkoutState, metrics: LiveMetrics, now: number): WorkoutSample[] {
+  const { phase, samples } = state;
+  const last = samples[samples.length - 1];
+  if (phase !== 'active' || (last && now - last.t < SAMPLE_INTERVAL_MS)) return samples;
+  return [...samples, { t: now, metrics: { ...metrics } }];
+}
+
 function finishActiveWorkout(get: Get): Partial<WorkoutState> {
-  const finished = finishSession(get());
+  const now = Date.now();
+  const state = get();
+  const patch = advanceInterval(state, now);
+  if (patch.phase === 'finished') return patch;
+  const finished = finishSession({ ...state, ...patch }, now);
   if (!finished) return {};
   clearWorkoutTimer();
-  return finished;
+  return { ...patch, ...finished, countdown: null };
 }
 
 function pauseActiveWorkout(get: Get): Partial<WorkoutState> {
-  const paused = pauseSession(get());
+  const now = Date.now();
+  const state = get();
+  const patch = advanceInterval(state, now);
+  if (patch.phase === 'finished') return patch;
+  const paused = pauseSession(state, now);
   if (!paused) return {};
   clearWorkoutTimer();
-  return paused;
+  return { ...patch, ...paused, countdown: null };
 }
 
 function beginErgAutoReconnectInternal(set: Set, get: Get) {
@@ -231,11 +369,14 @@ function onConnectionLost(set: Set, get: Get) {
 
   const remembered = getBleAdapter().getRememberedDeviceInfo() ?? state.device;
   const wasInProgress = isInProgress(state.phase);
+  clearLeadInTimer();
   const pausePatch = pauseActiveWorkout(get);
   set({
     connection: 'reconnecting',
     device: remembered,
-    error: wasInProgress
+    lastDeviceTotals: {},
+    leadIn: null,
+    error: wasInProgress && pausePatch.phase !== 'finished'
       ? 'ERG disconnected. Reconnect to resume, Finish for the summary, or Discard to reset.'
       : null,
     gattServices: [],
@@ -275,53 +416,47 @@ async function afterConnected(set: Set, get: Get, device: BleDeviceInfo) {
   } catch {
     // Discover is debug-only; connect can still proceed.
   }
-  set({ gattServices: services, notificationLog: [] });
+  set({ gattServices: services, notificationLog: [], lastDeviceTotals: {} });
 
   await adapter.startNotifications((event) => {
     const parsed = parseFtmsNotification(event.characteristicUuid, event.value);
     const hex = event.hex ?? bytesToHex(event.value);
     const receivedAt = event.receivedAt ?? Date.now();
+    const now = Date.now();
+    if (parsed) lastReadingAt = now;
     set((state) => {
-      let devicePatch = parsed;
-      let cumulativeOffsets = state.cumulativeOffsets;
-      let lastDeviceTotals = state.lastDeviceTotals;
-      if (parsed && isInProgress(state.phase)) {
-        const applied = applyCumulativeDeviceMetrics(parsed, {
-          offsets: state.cumulativeOffsets,
-          lastDevice: state.lastDeviceTotals,
-        });
-        devicePatch = applied.metrics;
-        cumulativeOffsets = applied.cumulative.offsets;
-        lastDeviceTotals = applied.cumulative.lastDevice;
-      }
-      const merged = devicePatch ? { ...state.metrics, ...devicePatch } : state.metrics;
+      const entry: NotificationLogEntry = { ...event, parsed, hex, receivedAt };
+      const notificationLog = [entry, ...state.notificationLog].slice(0, MAX_NOTIFICATION_LOG);
+      if (!parsed) return { notificationLog };
+
+      const applied = applyDeviceReading(
+        state.metrics,
+        parsed,
+        state.lastDeviceTotals,
+        state.phase
+      );
       const withHr = metricsWithHr(
-        merged,
+        applied.metrics,
         state.hrBpm,
         state.hrConnection === 'connected'
       );
-      const metrics = withWorkoutElapsed(
-        withHr,
-        state.phase,
-        state.startedAt,
-        Date.now(),
-        state.metrics.elapsedSeconds
+      const metrics = withSessionAveragePace(
+        withWorkoutElapsed(
+          withHr,
+          state.phase,
+          state.startedAt,
+          now,
+          state.metrics.elapsedSeconds
+        ),
+        state.phase
       );
-      let samples = state.samples;
-      if (state.phase === 'active' && parsed) {
-        const last = samples[samples.length - 1];
-        const now = Date.now();
-        if (!last || now - last.t >= SAMPLE_INTERVAL_MS) {
-          samples = [...samples, { t: now, metrics: { ...metrics } }];
-        }
-      }
-      const entry: NotificationLogEntry = { ...event, parsed, hex, receivedAt };
+      const samples = withSample(state, metrics, now);
       return {
         metrics,
         samples,
-        cumulativeOffsets,
-        lastDeviceTotals,
-        notificationLog: [entry, ...state.notificationLog].slice(0, MAX_NOTIFICATION_LOG),
+        lastDeviceTotals: applied.lastDevice,
+        notificationLog,
+        ...advanceInterval({ ...state, metrics, samples }, now),
       };
     });
   });
@@ -344,23 +479,23 @@ async function afterHrConnected(set: Set, get: Get, device: BleDeviceInfo) {
   set({ hrConnection: 'connecting', hrDevice: device, error: null });
 
   await adapter.startNotifications((bpm) => {
+    const now = Date.now();
     set((state) => {
       const metrics = withWorkoutElapsed(
         { ...state.metrics, heartRateBpm: bpm },
         state.phase,
         state.startedAt,
-        Date.now(),
+        now,
         state.metrics.elapsedSeconds
       );
-      let samples = state.samples;
-      if (state.phase === 'active') {
-        const last = samples[samples.length - 1];
-        const now = Date.now();
-        if (!last || now - last.t >= SAMPLE_INTERVAL_MS) {
-          samples = [...samples, { t: now, metrics: { ...metrics } }];
-        }
-      }
-      return { hrBpm: bpm, metrics, samples, hrConnection: 'connected' as const };
+      const samples = withSample(state, metrics, now);
+      return {
+        hrBpm: bpm,
+        metrics,
+        samples,
+        hrConnection: 'connected' as const,
+        ...advanceInterval({ ...state, metrics, samples }, now),
+      };
     });
   });
 
@@ -375,21 +510,21 @@ function mapConnectError(e: unknown): string | null {
   return message;
 }
 
-function restartTimerAfterRehydrate() {
-  const state = useWorkoutStore.getState();
-  if (state.phase !== 'active' || state.startedAt == null) return;
-  const elapsedSeconds = elapsedFromStart(state.startedAt);
+/**
+ * A reload drops the erg link, so a session that was running comes back paused
+ * at the last recorded second instead of counting the time the page was gone.
+ */
+function pauseAfterRehydrate() {
+  const { phase, intervalRun, metrics } = useWorkoutStore.getState();
+  if (phase !== 'active') return;
   useWorkoutStore.setState({
-    metrics: { ...state.metrics, elapsedSeconds },
+    phase: 'paused',
+    frozenElapsedMs: Math.max(
+      (metrics.elapsedSeconds ?? 0) * 1000,
+      intervalRun?.last.elapsedMs ?? 0
+    ),
+    error: 'Workout paused because the page reloaded. Connect your ERG to resume.',
   });
-  startWorkoutTimer(
-    (partial) => {
-      useWorkoutStore.setState(
-        typeof partial === 'function' ? partial(useWorkoutStore.getState()) : partial
-      );
-    },
-    () => useWorkoutStore.getState()
-  );
 }
 
 export const useWorkoutStore = create<WorkoutState>()(
@@ -405,8 +540,11 @@ export const useWorkoutStore = create<WorkoutState>()(
       phase: 'idle',
       startedAt: null,
       samples: [],
-      cumulativeOffsets: {},
+      frozenElapsedMs: null,
       lastDeviceTotals: {},
+      leadIn: null,
+      intervalRun: null,
+      countdown: null,
       gattServices: [],
       notificationLog: [],
       recording: null,
@@ -510,6 +648,7 @@ export const useWorkoutStore = create<WorkoutState>()(
       async disconnect() {
         clearConnectionHandler();
         clearWorkoutTimer();
+        clearLeadInTimer();
         getBleAdapter().stopAutoReconnect();
         try {
           await getBleAdapter().disconnect();
@@ -520,6 +659,8 @@ export const useWorkoutStore = create<WorkoutState>()(
           device: null,
           gattServices: [],
           notificationLog: [],
+          lastDeviceTotals: {},
+          leadIn: null,
           ...idleSessionReset(hrConnection === 'connected' ? hrBpm : null),
         });
       },
@@ -545,28 +686,44 @@ export const useWorkoutStore = create<WorkoutState>()(
       },
 
       startWorkout() {
-        const { hrConnection, hrBpm } = get();
-        const startedAt = Date.now();
-        set({
-          phase: 'active',
-          startedAt,
-          samples: [],
-          cumulativeOffsets: {},
-          lastDeviceTotals: {},
-          metrics: {
-            elapsedSeconds: 0,
-            ...(hrConnection === 'connected' && hrBpm != null ? { heartRateBpm: hrBpm } : {}),
-          },
-          lastSavedSummary: null,
-          sessionSaved: false,
-          error: null,
+        beginSession(set, get, null);
+      },
+
+      startStructuredWorkout(workout) {
+        if (get().phase !== 'idle') return;
+        clearLeadInTimer();
+        const endsAt = Date.now() + LEAD_IN_SECONDS * 1000;
+        set({ leadIn: { workout, secondsLeft: LEAD_IN_SECONDS }, error: null });
+        leadInTimer = setInterval(() => {
+          const { leadIn } = get();
+          if (!leadIn) {
+            clearLeadInTimer();
+            return;
+          }
+          const secondsLeft = Math.ceil((endsAt - Date.now()) / 1000);
+          if (secondsLeft <= 0) beginSession(set, get, workout);
+          else if (secondsLeft !== leadIn.secondsLeft) set({ leadIn: { workout, secondsLeft } });
+        }, INTERVAL_TICK_MS);
+      },
+
+      cancelLeadIn() {
+        clearLeadInTimer();
+        set({ leadIn: null });
+      },
+
+      endCurrentStep(index) {
+        const now = Date.now();
+        set((state) => {
+          if (!isInProgress(state.phase) || !state.intervalRun) return {};
+          const current = { ...state, ...advanceInterval(state, now) };
+          if (!isInProgress(current.phase) || !current.intervalRun) return current;
+          return intervalPatch(current, endStep(current.intervalRun, index), now);
         });
-        startWorkoutTimer(set, get);
       },
 
       pauseWorkout() {
         const patch = pauseActiveWorkout(get);
-        if (patch.phase !== 'paused') return;
+        if (!patch.phase) return;
         set({ ...patch, error: null });
       },
 
@@ -633,8 +790,8 @@ export const useWorkoutStore = create<WorkoutState>()(
         startedAt: s.startedAt,
         samples: s.samples,
         metrics: s.metrics,
-        cumulativeOffsets: s.cumulativeOffsets,
-        lastDeviceTotals: s.lastDeviceTotals,
+        frozenElapsedMs: s.frozenElapsedMs,
+        intervalRun: s.intervalRun,
         lastSavedSummary: s.lastSavedSummary,
         sessionSaved: s.sessionSaved,
         savedWorkouts: s.savedWorkouts,
@@ -649,8 +806,8 @@ export const useWorkoutStore = create<WorkoutState>()(
           startedAt: p.startedAt ?? current.startedAt,
           samples: Array.isArray(p.samples) ? p.samples : current.samples,
           metrics: p.metrics ?? current.metrics,
-          cumulativeOffsets: p.cumulativeOffsets ?? current.cumulativeOffsets,
-          lastDeviceTotals: p.lastDeviceTotals ?? current.lastDeviceTotals,
+          frozenElapsedMs: p.frozenElapsedMs ?? current.frozenElapsedMs,
+          intervalRun: p.intervalRun ?? current.intervalRun,
           lastSavedSummary: p.lastSavedSummary !== undefined ? p.lastSavedSummary : current.lastSavedSummary,
           recording: readRecording(p),
           sessionSaved: p.sessionSaved ?? current.sessionSaved,
@@ -661,8 +818,8 @@ export const useWorkoutStore = create<WorkoutState>()(
       },
       onRehydrateStorage: () => (_state, error) => {
         if (error) return;
-        // Defer so the store binding is complete before restarting the timer.
-        Promise.resolve().then(() => restartTimerAfterRehydrate());
+        // Defer so the store binding is complete before reading it.
+        Promise.resolve().then(() => pauseAfterRehydrate());
       },
     }
   )

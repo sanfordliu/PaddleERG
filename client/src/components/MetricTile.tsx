@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { LayoutChangeEvent, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { Icon, Surface, Text, useTheme } from 'react-native-paper';
+import { fitFontSize } from '@/src/components/fitText';
 import type { MetricDef } from '@/src/metrics/catalog';
 import type { LiveMetrics } from '@/src/ble/types';
 import { resolveMaxHr } from '@/src/metrics/bandDefaults';
@@ -45,37 +46,6 @@ function chromeTypeScale(width: number, height: number) {
   const unit = Math.round(Math.min(36, Math.max(18, cellH * 0.075)));
   const control = Math.round(Math.min(56, Math.max(32, cellH * 0.12)));
   return { label, unit, control };
-}
-
-let measureCanvas: HTMLCanvasElement | null = null;
-
-function measureTextWidth(text: string, fontSize: number): number {
-  if (Platform.OS === 'web' && typeof document !== 'undefined') {
-    if (!measureCanvas) measureCanvas = document.createElement('canvas');
-    const ctx = measureCanvas.getContext('2d');
-    if (ctx) {
-      ctx.font = `700 ${fontSize}px ui-sans-serif, system-ui, -apple-system, sans-serif`;
-      return ctx.measureText(text).width;
-    }
-  }
-  return text.length * fontSize * 0.62;
-}
-
-function fitFontSize(text: string, boxW: number, boxH: number): number {
-  if (boxW <= 0 || boxH <= 0 || !text) return 24;
-  const maxByHeight = boxH * 0.8;
-  const maxByWidthGuess = boxW * 0.98;
-  let hi = Math.min(maxByHeight, maxByWidthGuess, 400);
-  let lo = 12;
-  if (measureTextWidth(text, hi) <= boxW * 0.98) {
-    return Math.max(12, Math.floor(hi));
-  }
-  for (let i = 0; i < 16; i++) {
-    const mid = (lo + hi) / 2;
-    if (measureTextWidth(text, mid) <= boxW * 0.98) lo = mid;
-    else hi = mid;
-  }
-  return Math.max(12, Math.floor(lo));
 }
 
 export function MetricTile({ def, metrics }: Props) {

@@ -9,6 +9,7 @@ import { DiscardWorkoutModal } from '@/src/components/DiscardWorkoutModal';
 import { MetricGrid } from '@/src/components/MetricGrid';
 import { Notice } from '@/src/components/Notice';
 import { WorkoutSummary } from '@/src/components/WorkoutSummary';
+import { CoachScreen, useCoachVisible } from '@/src/components/workouts/CoachScreen';
 import { WorkoutTypeSelect } from '@/src/components/WorkoutTypeSelect';
 import { signInAvailable } from '@/src/auth/config';
 import { useAuthStore } from '@/src/store/authStore';
@@ -22,6 +23,8 @@ import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
+import { primeCues } from '@/src/workouts/cues';
+import { useWorkoutEffects } from '@/src/workouts/useWorkoutEffects';
 
 /** Below this width, brand and actions stack on separate rows. */
 const HEADER_STACK_BREAKPOINT = 560;
@@ -35,6 +38,8 @@ export default function WorkoutScreen() {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
   const stackHeader = width < HEADER_STACK_BREAKPOINT;
+  const coachVisible = useCoachVisible();
+  useWorkoutEffects();
   const connection = useWorkoutStore((s) => s.connection);
   const hrConnection = useWorkoutStore((s) => s.hrConnection);
   const error = useWorkoutStore((s) => s.error);
@@ -46,7 +51,11 @@ export default function WorkoutScreen() {
   const sessionSaved = useWorkoutStore((s) => s.sessionSaved);
   const startWorkout = useWorkoutStore((s) => s.startWorkout);
   const pauseWorkout = useWorkoutStore((s) => s.pauseWorkout);
-  const resumeWorkout = useWorkoutStore((s) => s.resumeWorkout);
+  const resumeSession = useWorkoutStore((s) => s.resumeWorkout);
+  const resumeWorkout = () => {
+    primeCues();
+    resumeSession();
+  };
   const finishWorkout = useWorkoutStore((s) => s.finishWorkout);
   const saveWorkout = useWorkoutStore((s) => s.saveWorkout);
   const discardWorkout = useWorkoutStore((s) => s.discardWorkout);
@@ -128,6 +137,21 @@ export default function WorkoutScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [awaitingShareReady, tokens, sessionSaved, shareOnSave]);
 
+  if (coachVisible) return <CoachScreen />;
+
+  const workoutsButton =
+    phase === 'idle' ? (
+      <IconButton
+        icon="format-list-bulleted"
+        mode="contained-tonal"
+        iconColor={theme.colors.onSurface}
+        accessibilityLabel="Workouts"
+        onPress={() => router.push('/workouts')}
+      />
+    ) : null;
+  // On a phone the two Connect buttons and Settings already fill their row.
+  const workoutsInBrandRow = stackHeader && !connected;
+
   return (
     <SafeAreaView
       style={[styles.safe, { backgroundColor: theme.colors.background }]}
@@ -147,6 +171,9 @@ export default function WorkoutScreen() {
                 style={[styles.brand, { color: theme.colors.onBackground }]}>
                 paddleerg
               </Text>
+              {workoutsInBrandRow ? (
+                <View style={styles.brandAction}>{workoutsButton}</View>
+              ) : null}
             </View>
           </View>
 
@@ -172,6 +199,7 @@ export default function WorkoutScreen() {
                 onPress={startWorkout}
               />
             ) : null}
+            {workoutsInBrandRow ? null : workoutsButton}
             {workoutActive ? (
               <IconButton
                 icon="pause"
@@ -305,6 +333,7 @@ const styles = StyleSheet.create({
   headerLeftStacked: { flex: 0, width: '100%' },
   brandRow: { flexDirection: 'row', alignItems: 'center', marginLeft: -8 },
   brandIcon: { margin: 0 },
+  brandAction: { flex: 1, alignItems: 'flex-end' },
   brand: { fontWeight: '800', letterSpacing: -0.4 },
   headerActions: {
     flexDirection: 'row',
