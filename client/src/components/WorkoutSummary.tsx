@@ -93,7 +93,7 @@ function EffortPicker({
   );
 }
 
-/** Finished-workout summary. Metrics stay on the board behind this panel. */
+/** Finished-workout summary. On small screens it replaces the metric tiles. */
 export function WorkoutSummary({
   workout,
   startedAt,
@@ -256,7 +256,8 @@ const styles = StyleSheet.create({
   effort: { gap: space.xs },
   effortRow: { flexDirection: 'row', gap: space.xs },
   effortOption: {
-    flex: 1,
+    flexGrow: 1,
+    paddingHorizontal: space.xs,
     minHeight: 44,
     alignItems: 'center',
     justifyContent: 'center',
