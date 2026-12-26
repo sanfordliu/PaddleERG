@@ -62,13 +62,13 @@ function requireConfigured(res: Response): boolean {
   return false;
 }
 
-function sendOutcome(req: Request, res: Response, outcome: AuthOutcome) {
+async function sendOutcome(req: Request, res: Response, outcome: AuthOutcome) {
   if (outcome.kind === 'tokens') {
     if (wantsBearerTokens(req)) {
       res.json({ status: 'signed_in', tokens: outcome.tokens });
       return;
     }
-    const user = createBrowserSession(req, res, outcome.tokens);
+    const user = await createBrowserSession(req, res, outcome.tokens);
     res.json({
       status: 'signed_in',
       user: {
@@ -174,7 +174,7 @@ authRouter.post('/auth/signin/password', async (req, res) => {
   }
   try {
     const outcome = await signInWithPassword(email, requireString(req.body?.password, 'password'));
-    sendOutcome(req, res, outcome);
+    await sendOutcome(req, res, outcome);
   } catch (e) {
     sendError(res, e);
   }
@@ -188,7 +188,7 @@ authRouter.post('/auth/signin/email-otp', async (req, res) => {
     return;
   }
   try {
-    sendOutcome(req, res, await startEmailOtp(email));
+    await sendOutcome(req, res, await startEmailOtp(email));
   } catch (e) {
     sendError(res, e);
   }
@@ -207,7 +207,7 @@ authRouter.post('/auth/signin/email-otp/confirm', async (req, res) => {
       requireString(req.body?.session, 'session'),
       requireString(req.body?.code, 'code')
     );
-    sendOutcome(req, res, outcome);
+    await sendOutcome(req, res, outcome);
   } catch (e) {
     sendError(res, e);
   }
@@ -221,7 +221,7 @@ authRouter.post('/auth/signin/passkey', async (req, res) => {
     return;
   }
   try {
-    sendOutcome(req, res, await startPasskeySignIn(email));
+    await sendOutcome(req, res, await startPasskeySignIn(email));
   } catch (e) {
     sendError(res, e);
   }
@@ -244,7 +244,7 @@ authRouter.post('/auth/signin/passkey/complete', async (req, res) => {
       requireString(req.body?.session, 'session'),
       req.body.credential
     );
-    sendOutcome(req, res, outcome);
+    await sendOutcome(req, res, outcome);
   } catch (e) {
     sendError(res, e);
   }
@@ -266,7 +266,7 @@ authRouter.post('/auth/refresh', async (req, res) => {
       res.json({ tokens });
       return;
     }
-    const user = createBrowserSession(req, res, tokens);
+    const user = await createBrowserSession(req, res, tokens);
     res.json({
       status: 'signed_in',
       user: {
@@ -320,7 +320,7 @@ authRouter.post('/auth/import', async (req, res) => {
         res.status(403).json({ error: 'Tokens belong to a different account', code: 'user_mismatch' });
         return;
       }
-      const user = createBrowserSession(req, res, {
+      const user = await createBrowserSession(req, res, {
         accessToken: tokens.accessToken,
         idToken: tokens.idToken,
         refreshToken: tokens.refreshToken,
@@ -336,7 +336,7 @@ authRouter.post('/auth/import', async (req, res) => {
       });
       return;
     }
-    const user = createBrowserSession(req, res, {
+    const user = await createBrowserSession(req, res, {
       accessToken: token,
       idToken: typeof req.body?.idToken === 'string' ? req.body.idToken : '',
       refreshToken: requireString(req.body?.refreshToken, 'refreshToken'),
@@ -434,7 +434,7 @@ authRouter.post('/auth/signout', async (req, res) => {
         // Local sign-out still succeeds if Cognito revoke fails.
       }
     }
-    destroyBrowserSession(req, res);
+    await destroyBrowserSession(req, res);
     res.json({ status: 'signed_out' });
   } catch (e) {
     sendError(res, e);
@@ -501,7 +501,7 @@ authRouter.get('/auth/session/:sid', (req, res) => {
   });
 });
 
-authRouter.post('/auth/session/:sid/claim', (req, res) => {
+authRouter.post('/auth/session/:sid/claim', async (req, res) => {
   const tokens = takeAuthSession(req.params.sid);
   if (!tokens) {
     res.status(404).json({ error: 'Session not found or already used' });
@@ -511,13 +511,17 @@ authRouter.post('/auth/session/:sid/claim', (req, res) => {
     res.json({ status: 'signed_in', tokens });
     return;
   }
-  const user = createBrowserSession(req, res, tokens);
-  res.json({
-    status: 'signed_in',
-    user: {
-      userId: user.userId,
-      email: user.email,
-      accessTokenExpiresAt: user.accessTokenExpiresAt,
-    },
-  });
+  try {
+    const user = await createBrowserSession(req, res, tokens);
+    res.json({
+      status: 'signed_in',
+      user: {
+        userId: user.userId,
+        email: user.email,
+        accessTokenExpiresAt: user.accessTokenExpiresAt,
+      },
+    });
+  } catch (e) {
+    sendError(res, e);
+  }
 });

@@ -84,6 +84,8 @@ Errors are `{error, code}`. `error` can be shown to the user.
 
 ## Limits
 
+The server paces DynamoDB reads and writes to stay within the table cap (50 read units and 50 write units per second by default, overridable with `DATA_TABLE_READ_UNITS_PER_SEC` and `DATA_TABLE_WRITE_UNITS_PER_SEC`). Full deletes and large imports may take several API calls or finish over multiple seconds; repeat `DELETE /api/account/data` while it returns `{"done": false}`.
+
 Per user and minute: 300 requests, of which 60 can be lists, new uploads, edits or deletes and 120 can be sample chunks. Exports and full deletes: 20 an hour, one at a time and 30 minutes at most. A workout can be 24 hours long, and an account can hold 10,000 workouts.
 
 ## Adding more kinds of data

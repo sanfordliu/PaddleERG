@@ -42,4 +42,7 @@ export const ACCOUNT_LIMITS = {
   recordBody: '512kb',
   samplesBody: '150kb',
   smallBody: '32kb',
+  /** Matches the Lightsail table cap; overridable in tests via DATA_TABLE_*_UNITS_PER_SEC. */
+  tableReadsPerSecond: 50,
+  tableWritesPerSecond: 50,
 } as const;

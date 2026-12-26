@@ -8,6 +8,7 @@ import {
 import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
 import {
   BatchWriteCommand,
+  DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
@@ -27,6 +28,7 @@ import {
   type SampleChunk,
 } from './samples';
 import { openUserPayload, sealUserPayload } from './crypto';
+import { getTableBudget, withTableBudget } from './tableBudget';
 import type { WorkoutChanges, WorkoutUpload } from './schema';
 
 /**
@@ -63,6 +65,9 @@ export const PROFILE_KEY = 'PROFILE#athlete';
 export const LAYOUT_KEY = 'LAYOUT#tiles';
 export const TRAINING_KEY = 'TRAINING#state';
 export const STRAVA_KEY = 'STRAVA#tokens';
+export const SESSION_GSI_PK = (sid: string) => `SESS#${sid}`;
+export const SESSION_GSI_SK = 'v1';
+export const sessionUserKey = (sid: string) => `SESSION#${sid}`;
 export const libraryKey = (id: string) => `LIBRARY#${id}`;
 export const bandChangeKey = (kind: string, at: number) =>
   `BANDCHG#${kind}#${String(at).padStart(13, '0')}`;
@@ -540,17 +545,28 @@ export class AccountStore {
     );
     // Checked with every batch. If another request finishes the delete first, this one stops
     // instead of removing workouts saved afterwards.
-    const stillDeleting = {
-      ConditionExpression: 'deletingAt = :marker',
-      ExpressionAttributeValues: { ':marker': Attributes?.deletingAt },
+    const marker = Attributes?.deletingAt as number | undefined;
+    const stillDeleting = async (): Promise<boolean> => {
+      if (marker == null) return false;
+      const { Item } = await this.db.send(
+        new GetCommand({
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: USAGE },
+          ConsistentRead: true,
+        })
+      );
+      return Item?.deletingAt === marker;
     };
-    const remove = (keys: string[]) =>
-      this.transact([
-        { ConditionCheck: { ...key, ...stillDeleting } },
-        ...keys.map((sk) => ({
-          Delete: { TableName: this.table, Key: { pk: userKey(userId), sk } },
-        })),
-      ]);
+    const remove = async (keys: string[]) => {
+      if (!(await stillDeleting())) return true;
+      for (const sk of keys) {
+        if (sk.startsWith('SESSION#')) {
+          await this.deleteSessionToken(sk.slice('SESSION#'.length));
+        }
+      }
+      await this.deleteKeys(userId, keys);
+      return false;
+    };
 
     // Workouts go first, so none is ever visible with some of its samples missing.
     for (const prefix of ['WORKOUT#', '']) {
@@ -563,9 +579,24 @@ export class AccountStore {
         batch = [];
         if (Date.now() > deadline) return false;
       }
-      if (batch.length > 0 && (await remove(batch))) return true;
+      if (batch.length > 0) {
+        if (await remove(batch)) return true;
+        if (Date.now() > deadline) return false;
+      }
     }
-    await this.transact([{ Delete: { ...key, ...stillDeleting } }]);
+    if (!(await stillDeleting())) return true;
+    try {
+      await this.db.send(
+        new DeleteCommand({
+          ...key,
+          ConditionExpression: 'deletingAt = :marker',
+          ExpressionAttributeValues: { ':marker': marker },
+        })
+      );
+    } catch (e) {
+      if ((e as { name?: string }).name === 'ConditionalCheckFailedException') return true;
+      throw e;
+    }
     return true;
   }
 
@@ -839,6 +870,88 @@ export class AccountStore {
     return openUserPayload<T>(userId, Item.sealed);
   }
 
+  private async deleteSessionToken(sid: string): Promise<void> {
+    await this.db.send(
+      new DeleteCommand({
+        TableName: this.table,
+        Key: { pk: SESSION_GSI_PK(sid), sk: SESSION_GSI_SK },
+      })
+    );
+  }
+
+  async saveBrowserSession(
+    sid: string,
+    userId: string,
+    email: string | null,
+    tokens: unknown,
+    expiresAt: number,
+  ): Promise<void> {
+    await this.ensureWritable(userId);
+    const sealed = sealUserPayload(userId, tokens);
+    await this.transact([
+      {
+        Put: {
+          TableName: this.table,
+          Item: {
+            pk: SESSION_GSI_PK(sid),
+            sk: SESSION_GSI_SK,
+            userId,
+            email,
+            sealed,
+            expiresAt,
+          },
+        },
+      },
+      {
+        Put: {
+          TableName: this.table,
+          Item: { pk: userKey(userId), sk: sessionUserKey(sid), expiresAt },
+        },
+      },
+    ]);
+  }
+
+  async loadBrowserSession(sid: string): Promise<{
+    userId: string;
+    email: string | null;
+    tokens: unknown;
+    expiresAt: number;
+  } | null> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: SESSION_GSI_PK(sid), sk: SESSION_GSI_SK },
+        ConsistentRead: true,
+      })
+    );
+    if (!Item?.sealed || typeof Item.sealed !== 'string') return null;
+    const userId = Item.userId as string;
+  const expiresAt = Number(Item.expiresAt ?? 0);
+    if (!userId || expiresAt <= Date.now()) {
+      await this.removeBrowserSession(sid).catch(() => {});
+      return null;
+    }
+    return {
+      userId,
+      email: typeof Item.email === 'string' ? Item.email : null,
+      tokens: openUserPayload(userId, Item.sealed),
+      expiresAt,
+    };
+  }
+
+  async removeBrowserSession(sid: string): Promise<void> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: SESSION_GSI_PK(sid), sk: SESSION_GSI_SK },
+        ConsistentRead: true,
+      })
+    );
+    const userId = Item?.userId as string | undefined;
+    await this.deleteSessionToken(sid);
+    if (userId) await this.deleteKeys(userId, [sessionUserKey(sid)]);
+  }
+
   async clearStravaTokens(userId: string): Promise<void> {
     await this.ensureWritable(userId);
     await this.db.send(
@@ -885,7 +998,7 @@ function createStore({ tableName, region, roleArn, endpoint }: DataConfig): Acco
       }),
     }),
   });
-  return new AccountStore(DynamoDBDocumentClient.from(client), tableName);
+  return new AccountStore(withTableBudget(DynamoDBDocumentClient.from(client)), tableName);
 }
 
 let cached: { key: string; store: AccountStore } | null = null;
@@ -895,4 +1008,9 @@ export function getAccountStore(): AccountStore {
   const key = JSON.stringify(config);
   if (cached?.key !== key) cached = { key, store: createStore(config) };
   return cached.store;
+}
+
+/** Tests that replace the table budget or env must drop the cached client. */
+export function resetAccountStoreCache(): void {
+  cached = null;
 }

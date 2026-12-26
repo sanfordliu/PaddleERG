@@ -401,6 +401,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   beginSocial(provider) {
+    if (isWebClient()) sessionStorage.setItem(OAUTH_PENDING, String(Date.now()));
     return authAuthorizeUrl(provider);
   },
 
@@ -408,6 +409,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ error: null, status: 'Finishing sign-in…' });
     try {
       if (isWebClient()) {
+        if (!sessionStorage.getItem(OAUTH_PENDING)) {
+          throw new Error('Start sign-in from the app instead of opening a link.');
+        }
+        sessionStorage.removeItem(OAUTH_PENDING);
         const user = await claimAuthSession(sid);
         await saveSessionUser(user);
         set({ sessionUser: user, tokens: null, status: 'Signed in' });
