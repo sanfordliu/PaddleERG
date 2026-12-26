@@ -24,8 +24,11 @@ import { space } from '@/src/theme';
 
 /** Below this width, brand and actions stack on separate rows. */
 const HEADER_STACK_BREAKPOINT = 560;
-/** Below this height, the metric tiles and the finished-workout summary do not both fit. */
-const SUMMARY_WITH_TILES_MIN_HEIGHT = 560;
+/**
+ * Window heights below which the finished-workout summary squeezes tile values smaller than their
+ * labels. Measured with six tiles: three columns from 900 wide, two columns and one more row below.
+ */
+const SUMMARY_WITH_TILES_MIN_HEIGHT = { threeColumns: 860, twoColumns: 960 };
 
 export default function WorkoutScreen() {
   const theme = useTheme();
@@ -51,8 +54,9 @@ export default function WorkoutScreen() {
   const workoutPaused = phase === 'paused';
   const workoutFinished = phase === 'finished';
   const workoutInProgress = workoutActive || workoutPaused;
+  const { threeColumns, twoColumns } = SUMMARY_WITH_TILES_MIN_HEIGHT;
   const summaryOnly =
-    workoutFinished && (stackHeader || height < SUMMARY_WITH_TILES_MIN_HEIGHT);
+    workoutFinished && (stackHeader || height < (width < 900 ? twoColumns : threeColumns));
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const hydrate = useStravaStore((s) => s.hydrate);
