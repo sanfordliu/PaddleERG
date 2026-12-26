@@ -6,6 +6,7 @@ module.exports = {
   testMatch: ['**/__tests__/**/*-test.ts', '**/?(*.)+(spec|test).ts'],
   collectCoverageFrom: [
     'src/strava/**/*.ts',
+    'src/cognito/**/*.ts',
     'src/routes/**/*.ts',
     'src/app.ts',
     '!**/__tests__/**',

@@ -7,6 +7,7 @@ import { AdvancedTab } from '@/src/components/settings/AdvancedTab';
 import { AthleteTab } from '@/src/components/settings/AthleteTab';
 import { ConnectionsTab } from '@/src/components/settings/ConnectionsTab';
 import { DisplayTab } from '@/src/components/settings/DisplayTab';
+import { useAuthStore } from '@/src/store/authStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { space } from '@/src/theme';
 
@@ -27,11 +28,13 @@ export default function SettingsScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
   const tab: SettingsTab = isSettingsTab(params.tab) ? params.tab : 'display';
   const hydrate = useStravaStore((s) => s.hydrate);
+  const hydrateAuth = useAuthStore((s) => s.hydrate);
   const scrollRef = useRef<ScrollViewInstance>(null);
 
   useEffect(() => {
     void hydrate();
-  }, [hydrate]);
+    void hydrateAuth();
+  }, [hydrate, hydrateAuth]);
 
   useEffect(() => {
     scrollRef.current?.scrollTo({ y: 0, animated: false });
