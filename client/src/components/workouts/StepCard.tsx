@@ -86,7 +86,7 @@ function EndStepper({ end, onChange }: { end: StepEnd; onChange: (end: StepEnd) 
     case 'manual':
       return (
         <Text variant="bodyMedium" style={styles.manual}>
-          Tap Next step to move on.
+          This step lasts until you tap to move on.
         </Text>
       );
   }
