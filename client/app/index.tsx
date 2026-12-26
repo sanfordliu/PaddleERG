@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -7,11 +7,16 @@ import { ConnectButton } from '@/src/components/ConnectButton';
 import { DiscardWorkoutModal } from '@/src/components/DiscardWorkoutModal';
 import { MetricGrid } from '@/src/components/MetricGrid';
 import { Notice } from '@/src/components/Notice';
-import { ShareWorkout } from '@/src/components/ShareWorkout';
 import { WorkoutSummary } from '@/src/components/WorkoutSummary';
 import { WorkoutTypeSelect } from '@/src/components/WorkoutTypeSelect';
+import {
+  getAwaitingShareAfterConnect,
+  setAwaitingShareAfterConnect,
+  shareSavedWorkout,
+  shouldShareOnSave,
+} from '@/src/store/saveShare';
+import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
 import { useStravaStore } from '@/src/store/stravaStore';
-import { shouldOpenShareAfterSave } from '@/src/store/saveShare';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
 
@@ -41,10 +46,16 @@ export default function WorkoutScreen() {
   const workoutPaused = phase === 'paused';
   const workoutFinished = phase === 'finished';
   const workoutInProgress = workoutActive || workoutPaused;
-  const [shareOpen, setShareOpen] = useState(false);
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const hydrate = useStravaStore((s) => s.hydrate);
+  const tokens = useStravaStore((s) => s.tokens);
+  const sportType = useStravaStore((s) => s.sportType);
+  const shareWorkout = useStravaStore((s) => s.shareWorkout);
+  const clearShareStatus = useStravaStore((s) => s.clearStatus);
+  const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
+  const pendingShareAfterConnect = useRef(false);
+  const [awaitingShareReady, setAwaitingShareReady] = useState(false);
   const beginAutoReconnect = useWorkoutStore((s) => s.beginAutoReconnect);
 
   const connected = connection === 'connected';
@@ -58,8 +69,44 @@ export default function WorkoutScreen() {
   }, [hydrate]);
 
   useEffect(() => {
+    void getAwaitingShareAfterConnect().then((awaiting) => {
+      pendingShareAfterConnect.current = awaiting;
+      setAwaitingShareReady(true);
+    });
+  }, []);
+
+  useEffect(() => {
     beginAutoReconnect();
   }, [beginAutoReconnect]);
+
+  const uploadSavedWorkout = () => {
+    const saved = useWorkoutStore.getState();
+    if (!saved.sessionSaved || !saved.lastSavedSummary) return;
+    if (!useSharePreferenceStore.getState().shareOnSave) return;
+    const connectedToStrava = !!useStravaStore.getState().tokens;
+    pendingShareAfterConnect.current = !connectedToStrava;
+    void setAwaitingShareAfterConnect(!connectedToStrava);
+    void shareSavedWorkout(saved.lastSavedSummary, sportType, shareWorkout)
+      .then(() => {
+        pendingShareAfterConnect.current = false;
+        void setAwaitingShareAfterConnect(false);
+      })
+      .catch(() => {
+        const stillDisconnected = !useStravaStore.getState().tokens;
+        pendingShareAfterConnect.current = stillDisconnected;
+        void setAwaitingShareAfterConnect(stillDisconnected);
+      });
+  };
+
+  useEffect(() => {
+    if (!awaitingShareReady || !tokens || !sessionSaved || !shareOnSave) return;
+    if (!pendingShareAfterConnect.current) return;
+    pendingShareAfterConnect.current = false;
+    void setAwaitingShareAfterConnect(false);
+    uploadSavedWorkout();
+    // Upload helpers read the latest stores; this effect only starts the post-connect share.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [awaitingShareReady, tokens, sessionSaved, shareOnSave]);
 
   return (
     <SafeAreaView
@@ -158,23 +205,23 @@ export default function WorkoutScreen() {
             workout={lastSavedSummary}
             saved={sessionSaved}
             canResume={canResume}
-            onSave={(shareAfterSave) => {
+            onSave={() => {
+              clearShareStatus();
               saveWorkout();
-              if (shouldOpenShareAfterSave(useWorkoutStore.getState().sessionSaved, shareAfterSave)) {
-                setShareOpen(true);
+              const saved = useWorkoutStore.getState();
+              if (shouldShareOnSave(saved.sessionSaved, useSharePreferenceStore.getState().shareOnSave)) {
+                uploadSavedWorkout();
               }
             }}
+            onRetryShare={uploadSavedWorkout}
             onDiscard={() => setDiscardOpen(true)}
             onResume={resumeWorkout}
-            onDone={closeSavedSummary}
-          />
-        ) : null}
-
-        {shareOpen && lastSavedSummary ? (
-          <ShareWorkout
-            visible
-            workout={lastSavedSummary}
-            onDismiss={() => setShareOpen(false)}
+            onDone={() => {
+              pendingShareAfterConnect.current = false;
+              void setAwaitingShareAfterConnect(false);
+              clearShareStatus();
+              closeSavedSummary();
+            }}
           />
         ) : null}
 
@@ -183,7 +230,9 @@ export default function WorkoutScreen() {
           onCancel={() => setDiscardOpen(false)}
           onConfirm={() => {
             setDiscardOpen(false);
-            setShareOpen(false);
+            pendingShareAfterConnect.current = false;
+            void setAwaitingShareAfterConnect(false);
+            clearShareStatus();
             discardWorkout();
           }}
         />

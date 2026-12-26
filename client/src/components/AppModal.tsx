@@ -13,7 +13,7 @@ interface AppModalProps {
 }
 
 /**
- * Standard full-screen takeover modal (Settings, Add metric, bands, Share).
+ * Standard full-screen takeover modal (Settings, Add metric, bands, Discard).
  * Same chrome as ScreenPanel; presented over the current screen via Portal.
  */
 export function AppModal({

@@ -1,7 +1,15 @@
-import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Button, Switch, Text, useTheme } from 'react-native-paper';
+import { Notice } from '@/src/components/Notice';
+import { StravaConnectButton } from '@/src/components/StravaConnectButton';
 import { formatDuration, formatPace } from '@/src/metrics/catalog';
+import {
+  friendlyShareStatus,
+  shareStatusTone,
+  shouldOfferShareRetry,
+} from '@/src/store/saveShare';
+import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
+import { useStravaStore } from '@/src/store/stravaStore';
 import { space } from '@/src/theme';
 import type { LiveMetrics, WorkoutSample } from '@/src/ble/types';
 
@@ -14,7 +22,8 @@ interface Props {
   };
   saved: boolean;
   canResume: boolean;
-  onSave: (shareAfterSave: boolean) => void;
+  onSave: () => void;
+  onRetryShare: () => void;
   onDiscard: () => void;
   onResume: () => void;
   onDone: () => void;
@@ -40,12 +49,18 @@ export function WorkoutSummary({
   saved,
   canResume,
   onSave,
+  onRetryShare,
   onDiscard,
   onResume,
   onDone,
 }: Props) {
   const theme = useTheme();
-  const [shareOnSave, setShareOnSave] = useState(false);
+  const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
+  const setShareOnSave = useSharePreferenceStore((s) => s.setShareOnSave);
+  const tokens = useStravaStore((s) => s.tokens);
+  const shareStatus = useStravaStore((s) => s.status);
+  const clearShareStatus = useStravaStore((s) => s.clearStatus);
+  const canRetryShare = shouldOfferShareRetry(saved, shareOnSave, !!tokens, shareStatus);
   const elapsed =
     workout.metrics.elapsedSeconds ??
     Math.max(1, Math.round((workout.endedAt - workout.startedAt) / 1000));
@@ -72,7 +87,7 @@ export function WorkoutSummary({
       <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
         {saved
           ? 'Saved on this device. Close to start another workout.'
-          : 'Save, discard, or resume this workout. Turn on Share to upload after saving.'}
+          : 'Save, discard, or resume this workout. Turn on Share to upload to Strava when you save.'}
       </Text>
 
       <View
@@ -103,7 +118,7 @@ export function WorkoutSummary({
               Share
             </Text>
             <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-              Upload to Strava after Save
+              Upload to Strava on Save
             </Text>
           </View>
           <Switch
@@ -114,11 +129,30 @@ export function WorkoutSummary({
         </View>
       ) : null}
 
+      {saved && shareOnSave && shareStatus ? (
+        <Notice
+          tone={shareStatusTone(shareStatus)}
+          message={friendlyShareStatus(shareStatus)}
+          onDismiss={shareStatus === 'Uploading to Strava…' ? undefined : clearShareStatus}
+        />
+      ) : null}
+
+      {saved && shareOnSave && !tokens ? <StravaConnectButton showNotice={false} /> : null}
+
+      {canRetryShare ? (
+        <Button
+          mode="contained"
+          onPress={onRetryShare}
+          accessibilityLabel="Retry Strava upload">
+          Retry upload
+        </Button>
+      ) : null}
+
       <View style={styles.actions}>
         {!saved ? (
           <Button
             mode="contained"
-            onPress={() => onSave(shareOnSave)}
+            onPress={onSave}
             accessibilityLabel="Save workout">
             Save
           </Button>
