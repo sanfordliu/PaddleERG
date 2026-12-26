@@ -10,6 +10,7 @@ Monorepo:
 | [`server/`](server/) | Strava OAuth, Cognito sign-in, and secrets (Express; serves the web export in production) |
 | [`infra/lightsail/`](infra/lightsail/) | Terraform + deploy script for AWS Lightsail Containers |
 | [`infra/cognito/`](infra/cognito/) | Separate Terraform root for the Cognito user pool |
+| [`infra/data/`](infra/data/) | Separate Terraform root for the DynamoDB table that stores account data |
 
 **Primary client target today:** Mac **Chrome** / **Edge** via [Web Bluetooth](https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API).
 
@@ -28,7 +29,7 @@ Monorepo:
 
 - Native BLE + Expo development builds for iPhone / Android
 - Full-viewport responsive metric board polish
-- Saved workout activity history (needs the Cognito sign-in from this repo)
+- Saved workout activity history (the server can store workouts; the app does not send them yet)
 
 ## Quick start (local)
 
@@ -163,6 +164,15 @@ curl -sS "$(terraform -chdir=infra/lightsail output -raw service_url)/health"
 
 Cognito user-pool setup, Google/Apple developer credentials, and passkey relying-party notes: [`infra/cognito/cognito-setup.md`](infra/cognito/cognito-setup.md). Apply that root only; do not apply Cognito from `infra/lightsail`.
 
+Account storage (DynamoDB) setup and cost: [`infra/data/data-setup.md`](infra/data/data-setup.md). The API the app uses is in [`server/docs/account-api.md`](server/docs/account-api.md). Until storage is set up, the server reports it as off.
+
+To run the database tests, start DynamoDB Local and point the tests at it. Without `DATA_TEST_ENDPOINT` they are skipped:
+
+```bash
+docker run -d -p 8000:8000 amazon/dynamodb-local:3.1.0
+DATA_TEST_ENDPOINT=http://localhost:8000 npm run test
+```
+
 ## Scripts
 
 | Command | Purpose |
@@ -186,6 +196,7 @@ client/            Expo Router, BLE, UI, TCX builder
 server/            Express API (src/app.ts) + Lambda entry (src/lambda.ts)
 infra/lightsail/   Terraform + deploy.sh for Lightsail Containers
 infra/cognito/     Terraform for the Cognito user pool (separate state)
+infra/data/        Terraform for the account data table (separate state)
 Dockerfile         Multi-stage web export + Express image
 ```
 
