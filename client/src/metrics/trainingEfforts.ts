@@ -1,5 +1,6 @@
 import type { LiveMetrics, WorkoutSample } from '@/src/ble/types';
 import type { StravaSportType } from '@/src/strava/config';
+import { isPlausibleHeartRate } from '@/src/workouts/core/engine';
 
 /** Best-effort lengths in seconds. */
 export const EFFORT_DURATIONS = [60, 180, 300, 480, 600, 900, 1200, 1800] as const;
@@ -45,8 +46,6 @@ const MAX_PER_SECOND: Record<CounterKey, number> = {
   strokeCount: 5,
   totalEnergyKcal: 5,
 };
-const MIN_HR = 40;
-const MAX_HR = 220;
 /** A heart rate this long without a single beat of change is a frozen sensor. */
 const STUCK_HR_SECONDS = 120;
 const MAX_HR_GAP_SECONDS = 5;
@@ -121,8 +120,15 @@ function isEven(distance: readonly number[], start: number, speed: number): bool
 
 type HrReading = { second: number; bpm: number };
 
-/** Heart rate without zeros, impossible values and frozen stretches, and the share that was good. */
-function goodHeartRate(samples: readonly WorkoutSample[]): { good: HrReading[]; share: number } {
+/**
+ * Heart rate once a second. `plausible` leaves out zeros and impossible values. `good` also leaves
+ * out frozen stretches, and `share` is how much of the whole is good.
+ */
+function heartRateReadings(samples: readonly WorkoutSample[]): {
+  plausible: HrReading[];
+  good: HrReading[];
+  share: number;
+} {
   const readings: HrReading[] = [];
   let lastSecond = -1;
   for (const { metrics } of samples) {
@@ -138,15 +144,19 @@ function goodHeartRate(samples: readonly WorkoutSample[]): { good: HrReading[]; 
     while (end + 1 < readings.length && readings[end + 1].bpm === readings[i].bpm) end++;
     const { bpm } = readings[i];
     const stuck = readings[end].second - readings[i].second >= STUCK_HR_SECONDS;
-    if (!stuck && bpm >= MIN_HR && bpm <= MAX_HR) good.push(...readings.slice(i, end + 1));
+    if (!stuck && isPlausibleHeartRate(bpm)) good.push(...readings.slice(i, end + 1));
     i = end + 1;
   }
-  return { good, share: readings.length ? good.length / readings.length : 0 };
+  return {
+    plausible: readings.filter((r) => isPlausibleHeartRate(r.bpm)),
+    good,
+    share: readings.length ? good.length / readings.length : 0,
+  };
 }
 
-/** Usable heart rate, or empty when too much of it is bad. */
+/** Heart rate the bands can trust, or empty when too much of it is bad. */
 function cleanHeartRate(samples: readonly WorkoutSample[]): HrReading[] {
-  const { good, share } = goodHeartRate(samples);
+  const { good, share } = heartRateReadings(samples);
   return share >= MIN_GOOD_HR_SHARE ? good : [];
 }
 
@@ -157,12 +167,16 @@ export interface HeartRateSummary {
   goodShare: number;
 }
 
+/**
+ * What to show for a workout. Unlike the bands, it keeps frozen stretches, because step results do
+ * too: without them, a step's average could be above the workout's max.
+ */
 export function heartRateSummary(samples: readonly WorkoutSample[]): HeartRateSummary | null {
-  const { good, share } = goodHeartRate(samples);
-  if (!good.length) return null;
+  const { plausible, share } = heartRateReadings(samples);
+  if (!plausible.length) return null;
   return {
-    average: Math.round(good.reduce((sum, r) => sum + r.bpm, 0) / good.length),
-    max: good.reduce((max, r) => Math.max(max, r.bpm), 0),
+    average: Math.round(plausible.reduce((sum, r) => sum + r.bpm, 0) / plausible.length),
+    max: plausible.reduce((max, r) => Math.max(max, r.bpm), 0),
     goodShare: share,
   };
 }

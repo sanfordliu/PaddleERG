@@ -2,6 +2,7 @@ import { dateLabel, effortText, mainFigures, moreFigures, stepRow } from '@/src/
 import { sampleChunk, toUpload, uploadSamples } from '@/src/account/record';
 import type { SavedWorkout } from '@/src/store/workoutRecord';
 import { readSavedWorkout } from '@/src/store/workoutRecord';
+import { advanceRun, endStep, runResults, startRun } from '@/src/workouts/core/engine';
 import { samplesUpload, workoutUpload } from './serverSchema';
 
 const START = Date.parse('2026-06-01T12:00:00Z');
@@ -123,6 +124,42 @@ describe('what is sent to the account', () => {
       bestPaceSecondsPer500m: 125,
     });
     expect(calculated?.effort.id).toBe('workout-1');
+  });
+
+  test('a heart rate that stops changing is in the summary, as it is in the steps', () => {
+    // Climbs to 172 and stays there, like the steps on the history screen.
+    const samples = Array.from({ length: 341 }, (_, i) => ({
+      t: START + i * 1000,
+      metrics: { elapsedSeconds: i, distanceMeters: i * 4, heartRateBpm: Math.min(172, 140 + Math.floor(i / 5)) },
+    }));
+    let run = startRun(structured!.workout, { elapsedMs: 0, distanceMeters: 0, strokeCount: 0 });
+    for (const { metrics } of samples) {
+      const { elapsedSeconds, distanceMeters, heartRateBpm } = metrics;
+      const at = { elapsedMs: elapsedSeconds * 1000, distanceMeters, strokeCount: 0 };
+      run = advanceRun(run, at, heartRateBpm);
+      if (elapsedSeconds === 170) run = endStep(run, 1);
+    }
+    const steps = runResults(run);
+    const { summary, calculated } = toUpload(
+      workout({ samples, pauses: [], structured: { workout: structured!.workout, steps } })
+    );
+    const averages = steps.map((s) => s.averageHeartRateBpm ?? 0);
+    expect(Math.max(...averages)).toBe(172);
+    expect(summary.maxHeartRateBpm).toBe(172);
+    expect(summary.averageHeartRateBpm).toBe(164);
+    // It can still be a frozen sensor, so it is marked and must not move the bands.
+    expect(summary.heartRateGoodShare).toBeLessThan(0.8);
+    expect(calculated?.effort.peakHr).toBeNull();
+  });
+
+  test('the max includes a peak that only a step recorded, but not a sensor fault', () => {
+    const withPeak = (maxHeartRateBpm: number) => {
+      const [first, ...rest] = structured!.steps;
+      const steps = [{ ...first, maxHeartRateBpm }, ...rest];
+      return toUpload(workout({ structured: { ...structured!, steps } })).summary.maxHeartRateBpm;
+    };
+    expect(withPeak(151)).toBe(151);
+    expect(withPeak(255)).toBe(144);
   });
 
   test('recalculates version 1 totals without metres from before Start or a pause', () => {

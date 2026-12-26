@@ -7,7 +7,7 @@ import {
   totalFromSamples,
 } from '@/src/metrics/trainingEfforts';
 import type { SavedWorkout } from '@/src/store/workoutRecord';
-import { averagePace } from '@/src/workouts/core/engine';
+import { averagePace, isPlausibleHeartRate } from '@/src/workouts/core/engine';
 
 /** Limits of the account API. Anything over them is thinned, so a real workout is never refused. */
 const MAX_SAMPLES = 86_400;
@@ -63,6 +63,13 @@ function readings(samples: readonly WorkoutSample[], key: keyof LiveMetrics) {
     average: values.reduce((sum, v) => sum + v, 0) / values.length,
     best: values.reduce((max, v) => Math.max(max, v), -Infinity),
   };
+}
+
+/** Steps see every reading, and samples only one a second, so a short peak can be in a step alone. */
+function maxHeartRate(fromSamples: number | null, structured: SavedWorkout['structured']) {
+  const peaks = [fromSamples, ...(structured?.steps ?? []).map((s) => s.maxHeartRateBpm)];
+  const real = peaks.filter(isPlausibleHeartRate);
+  return real.length ? Math.max(...real) : null;
 }
 
 type Totals = Pick<
@@ -121,7 +128,7 @@ export function toUpload(workout: SavedWorkout): WorkoutUpload {
       bestStrokeRateSpm: strokeRate.best,
       heartRateSource: workout.heartRateSource,
       averageHeartRateBpm: heartRate?.average ?? null,
-      maxHeartRateBpm: heartRate?.max ?? null,
+      maxHeartRateBpm: maxHeartRate(heartRate?.max ?? null, structured),
       heartRateGoodShare: heartRate?.goodShare ?? null,
       ergName: context?.ergName?.slice(0, 100) ?? null,
       resistanceLevel: number(metrics.resistanceLevel),

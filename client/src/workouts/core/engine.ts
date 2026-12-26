@@ -57,6 +57,10 @@ export interface IntervalRun {
   done: boolean;
 }
 
+/** Outside this range it is a sensor fault. Every heart rate figure uses this, so they agree. */
+export const isPlausibleHeartRate = (bpm: number | null | undefined): bpm is number =>
+  bpm != null && bpm >= 40 && bpm <= 220;
+
 const NO_HEART_RATE: HeartRateTally = { bpmMs: 0, ms: 0, max: 0 };
 
 const expanded = new WeakMap<StructuredWorkout, PlannedStep[]>();
@@ -127,7 +131,7 @@ function findStepEnd(
 function moveTo(run: IntervalRun, to: SessionTotals, heartRateBpm?: number): IntervalRun {
   const ms = to.elapsedMs - run.last.elapsedMs;
   const heartRate =
-    heartRateBpm && ms > 0
+    isPlausibleHeartRate(heartRateBpm) && ms > 0
       ? {
           bpmMs: run.heartRate.bpmMs + heartRateBpm * ms,
           ms: run.heartRate.ms + ms,
