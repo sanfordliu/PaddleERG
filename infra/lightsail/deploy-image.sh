@@ -101,6 +101,24 @@ doc = {
     },
   }
 }
+env = doc["app"]["environment"]
+cognito_required = [
+  os.environ.get("COGNITO_USER_POOL_ID", "").strip(),
+  os.environ.get("COGNITO_CLIENT_ID", "").strip(),
+  os.environ.get("COGNITO_CLIENT_SECRET", "").strip(),
+  os.environ.get("COGNITO_DOMAIN", "").strip(),
+]
+# Unset GitHub secrets stay empty. Omit Cognito env so a deploy before the
+# pool exists matches today's container environment.
+if all(cognito_required):
+  env["COGNITO_REGION"] = os.environ.get("COGNITO_REGION", "us-east-1").strip() or "us-east-1"
+  env["COGNITO_USER_POOL_ID"] = cognito_required[0]
+  env["COGNITO_CLIENT_ID"] = cognito_required[1]
+  env["COGNITO_CLIENT_SECRET"] = cognito_required[2]
+  env["COGNITO_DOMAIN"] = cognito_required[3]
+  env["COGNITO_REDIRECT_URI"] = f"{os.environ['SERVICE_URL']}/auth/callback"
+  env["COGNITO_GOOGLE_ENABLED"] = os.environ.get("COGNITO_GOOGLE_ENABLED", "false").strip() or "false"
+  env["COGNITO_APPLE_ENABLED"] = os.environ.get("COGNITO_APPLE_ENABLED", "false").strip() or "false"
 with open(path, "w", encoding="utf-8") as f:
   json.dump(doc, f)
 PY

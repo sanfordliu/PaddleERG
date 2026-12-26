@@ -9,6 +9,8 @@ import { MetricGrid } from '@/src/components/MetricGrid';
 import { Notice } from '@/src/components/Notice';
 import { WorkoutSummary } from '@/src/components/WorkoutSummary';
 import { WorkoutTypeSelect } from '@/src/components/WorkoutTypeSelect';
+import { signInAvailable } from '@/src/auth/config';
+import { useAuthStore } from '@/src/store/authStore';
 import {
   getAwaitingShareAfterConnect,
   setAwaitingShareAfterConnect,
@@ -56,6 +58,10 @@ export default function WorkoutScreen() {
   const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
   const pendingShareAfterConnect = useRef(false);
   const [awaitingShareReady, setAwaitingShareReady] = useState(false);
+  const hydrateAuth = useAuthStore((s) => s.hydrate);
+  const authTokens = useAuthStore((s) => s.tokens);
+  const authConfig = useAuthStore((s) => s.config);
+  const showAuthEntry = signInAvailable(authConfig) || Boolean(authTokens);
   const beginAutoReconnect = useWorkoutStore((s) => s.beginAutoReconnect);
 
   const connected = connection === 'connected';
@@ -66,7 +72,8 @@ export default function WorkoutScreen() {
 
   useEffect(() => {
     void hydrate();
-  }, [hydrate]);
+    void hydrateAuth();
+  }, [hydrate, hydrateAuth]);
 
   useEffect(() => {
     void getAwaitingShareAfterConnect().then((awaiting) => {
@@ -182,6 +189,15 @@ export default function WorkoutScreen() {
               <ConnectButton
                 kind="hr"
                 label={hrReconnecting ? 'Choose HR' : 'Connect HR'}
+              />
+            ) : null}
+            {showAuthEntry ? (
+              <IconButton
+                icon={authTokens ? 'account-circle' : 'account-outline'}
+                mode="contained-tonal"
+                iconColor={theme.colors.onSurface}
+                accessibilityLabel={authTokens ? 'Account' : 'Sign in'}
+                onPress={() => router.push(authTokens ? '/account' : '/sign-in')}
               />
             ) : null}
             <IconButton

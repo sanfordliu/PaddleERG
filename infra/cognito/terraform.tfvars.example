@@ -1,0 +1,19 @@
+# Copy to terraform.tfvars (gitignored) and fill in.
+# aws_region = "us-east-1"
+
+# Paste the live Lightsail HTTPS origin, with no trailing slash.
+# production_app_url = "https://paddleerg.xxxxxx.us-east-1.cs.amazonlightsail.com"
+
+# Hosted domain prefix must be globally unique.
+# cognito_domain_prefix = "paddleerg"
+
+# For local web passkeys, set the relying party to localhost and apply again:
+# cognito_passkey_rp_id = "localhost"
+
+# Google / Apple stay disabled until these are filled in.
+# google_client_id     = ""
+# google_client_secret = ""
+# apple_services_id    = ""
+# apple_team_id        = ""
+# apple_key_id         = ""
+# apple_private_key    = ""

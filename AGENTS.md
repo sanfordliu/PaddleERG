@@ -3,6 +3,7 @@
 - **`client/`** — Expo / React Native app. See [`client/AGENTS.md`](client/AGENTS.md) for Expo conventions.
 - **`server/`** — Strava OAuth API (Express; also serves the web export in production). Secrets only in `server/.env` or Lightsail env (never client / `EXPO_PUBLIC_*`).
 - **`infra/lightsail/`** — Terraform + `deploy.sh` for AWS Lightsail Containers (`paddleerg`).
+- **`infra/cognito/`** — Separate Terraform root for the Cognito user pool. It cannot read or change Lightsail.
 
 ```bash
 npm install
@@ -13,4 +14,4 @@ npm run deploy:lightsail # first-time service create
 # Pushes to main auto-deploy via .github/workflows/deploy.yml
 ```
 
-Never put `STRAVA_CLIENT_SECRET` in the client or any `EXPO_PUBLIC_*` variable.
+Never put `STRAVA_CLIENT_SECRET` or Cognito client secrets in the client or any `EXPO_PUBLIC_*` variable. Cognito setup notes: [`infra/cognito/cognito-setup.md`](infra/cognito/cognito-setup.md).

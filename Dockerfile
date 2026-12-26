@@ -1,4 +1,4 @@
-# Multi-stage: Expo web export + Express (serves static + Strava OAuth).
+# Multi-stage: Expo web export + Express (serves static, Strava OAuth, Cognito sign-in).
 FROM node:22-bookworm AS build
 WORKDIR /app
 

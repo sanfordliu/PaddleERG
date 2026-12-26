@@ -49,6 +49,16 @@ export default function RootLayout() {
                 headerTintColor: paperTheme.colors.onBackground,
               }}
             />
+            <Stack.Screen name="sign-in" options={{ headerShown: false }} />
+            <Stack.Screen name="account" options={{ headerShown: false }} />
+            <Stack.Screen
+              name="auth-callback"
+              options={{
+                title: 'Sign in',
+                headerStyle: { backgroundColor: paperTheme.colors.elevation.level2 },
+                headerTintColor: paperTheme.colors.onBackground,
+              }}
+            />
           </Stack>
         </ThemeProvider>
       </PaperProvider>

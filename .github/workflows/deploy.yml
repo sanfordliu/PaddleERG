@@ -63,6 +63,13 @@ jobs:
         env:
           STRAVA_CLIENT_ID: ${{ secrets.STRAVA_CLIENT_ID }}
           STRAVA_CLIENT_SECRET: ${{ secrets.STRAVA_CLIENT_SECRET }}
+          COGNITO_REGION: us-east-1
+          COGNITO_USER_POOL_ID: ${{ secrets.COGNITO_USER_POOL_ID }}
+          COGNITO_CLIENT_ID: ${{ secrets.COGNITO_CLIENT_ID }}
+          COGNITO_CLIENT_SECRET: ${{ secrets.COGNITO_CLIENT_SECRET }}
+          COGNITO_DOMAIN: ${{ secrets.COGNITO_DOMAIN }}
+          COGNITO_GOOGLE_ENABLED: ${{ secrets.COGNITO_GOOGLE_ENABLED }}
+          COGNITO_APPLE_ENABLED: ${{ secrets.COGNITO_APPLE_ENABLED }}
           AWS_REGION: us-east-1
           LIGHTSAIL_SERVICE_NAME: paddleerg
         run: infra/lightsail/deploy-image.sh
