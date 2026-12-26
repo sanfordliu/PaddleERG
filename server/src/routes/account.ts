@@ -20,7 +20,7 @@ export interface AccountRateLimits {
   address: number;
   /** Per user and minute. */
   user: number;
-  /** Lists and new uploads, which use the most of the table's shared capacity, per user and minute. */
+  /** Lists, new uploads and edits, which use the most of the table's shared capacity, per user and minute. */
   costly: number;
   /** Sample chunks, per user and minute. */
   samples: number;
@@ -187,9 +187,11 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
       throw new AccountError(429, 'busy', 'An export is already running. Try again soon');
     }
     exporting.add(userId);
+    const deadline = setTimeout(() => res.destroy(), ACCOUNT_LIMITS.exportMs);
     try {
       await sendExport(res);
     } finally {
+      clearTimeout(deadline);
       exporting.delete(userId);
     }
   });
@@ -243,7 +245,7 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     res.json({ samples });
   });
 
-  router.patch('/workouts/:id', body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+  router.patch('/workouts/:id', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const id = workoutId(req);
     const changes = parse(workoutChanges, req.body);
     res.json(await getAccountStore().updateWorkout(userOf(res), id, changes));

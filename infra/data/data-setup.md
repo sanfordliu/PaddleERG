@@ -19,7 +19,7 @@ Use the AWS-managed key. It has no monthly fee, needs no permissions of its own,
 
 ## Cost
 
-About 0.01 USD a month or less for one person who trains daily. An hour of paddling is about 19 KB stored and 100 write units. At us-east-1 prices:
+About 0.01 USD a month or less for one person who trains daily. An hour of paddling is about 19 KB stored and 120 write units. At us-east-1 prices:
 
 | Part | Price | One hour a day |
 |---|---|---|

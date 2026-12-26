@@ -17,6 +17,7 @@ test('accepts a full workout, and an older one with little recorded', () => {
         startedAt: 0,
         endedAt: 5,
         activeSeconds: 0,
+        totalsFrom: 'unverified',
       },
       effortRating: null,
       notes: null,
@@ -24,6 +25,12 @@ test('accepts a full workout, and an older one with little recorded', () => {
       detail: { pauses: [], structured: null, bands: null },
     })
   ).toBe(true);
+});
+
+test('totals must say whether they can be trusted', () => {
+  const full = workout(600);
+  const { totalsFrom: _totalsFrom, ...summary } = full.summary;
+  expect(accepts({ ...full, summary })).toBe(false);
 });
 
 test('rejects unknown fields instead of losing them silently', () => {

@@ -35,6 +35,7 @@ import type { WorkoutChanges, WorkoutUpload } from './schema';
  *   WORKOUT#<id>              Summary, editable fields and upload state. Small, so lists are cheap.
  *   DETAIL#<id>#<upload>      Planned workout, step results, pauses and bands. Compressed.
  *   SAMPLES#<id>#<upload>#<n> 10 minutes of samples. Compressed.
+ *   PARTS#<id>#<upload>       Which chunks are stored, so checking an upload never reads them.
  *   USAGE                     Totals for the per-user limits, and the marker for a full delete.
  *
  * Keys hold the upload ID so that a slow delete of old data can never remove a newer upload.
@@ -55,6 +56,7 @@ const workoutKey = (id: string) => `WORKOUT#${id}`;
 const detailKey = (id: string, uploadId: string) => `DETAIL#${id}#${uploadId}`;
 const samplesKey = (id: string, uploadId: string, index: number) =>
   `SAMPLES#${id}#${uploadId}#${String(index).padStart(4, '0')}`;
+const partsKey = (id: string, uploadId: string) => `PARTS#${id}#${uploadId}`;
 const listKey = (state: string, time: number, id: string) =>
   `${state}${String(time).padStart(13, '0')}#${id}`;
 
@@ -210,18 +212,13 @@ export class AccountStore {
       }
       if (failed) continue;
 
-      const { missing, replaced } = await this.checkParts(userId, item);
-      if (replaced.length > 0) {
-        // Removed now, not when the upload completes, because usage no longer counts them.
-        const now = await this.getItem(userId, id);
-        if (now?.uploadId !== uploadId) throw staleUpload();
-        await this.deleteKeys(userId, replaced);
-      }
+      // Done now, not when the upload completes, because usage no longer counts the old one.
+      if (existing && !sameWorkout) await this.deleteOtherUploads(userId, id, uploadId);
       return {
         status: 'pending',
         uploadId,
         samplesPerChunk: SAMPLES_PER_CHUNK,
-        missingChunks: missing,
+        missingChunks: await this.missingChunks(userId, item),
       };
     }
     throw busy();
@@ -266,6 +263,14 @@ export class AccountStore {
           },
         },
       },
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: partsKey(id, uploadId) },
+          UpdateExpression: 'ADD chunks :index',
+          ExpressionAttributeValues: { ':index': new Set([index]) },
+        },
+      },
     ]);
     if (!failed) return;
     const now = await this.getItem(userId, id);
@@ -279,7 +284,7 @@ export class AccountStore {
     if (item.uploadId !== uploadId) throw staleUpload();
     if (item.state === 'complete') return;
 
-    const { missing, replaced } = await this.checkParts(userId, item);
+    const missing = await this.missingChunks(userId, item);
     if (missing.length > 0) {
       throw new AccountError(409, 'missing_samples', 'Some samples have not been saved yet', {
         missingChunks: missing,
@@ -304,7 +309,7 @@ export class AccountStore {
       },
     ]);
     if (!failed) {
-      await this.deleteKeys(userId, replaced);
+      await this.deleteOtherUploads(userId, id, uploadId);
       return;
     }
     const now = await this.getItem(userId, id);
@@ -469,7 +474,7 @@ export class AccountStore {
       }
     }
     for await (const { pk: _pk, ...item } of this.queryAll(userId, {})) {
-      if (!/^(WORKOUT|DETAIL|SAMPLES)#/.test(item.sk as string)) yield { type: 'other', ...item };
+      if (!/^(WORKOUT|DETAIL|SAMPLES|PARTS)#/.test(item.sk as string)) yield { type: 'other', ...item };
     }
   }
 
@@ -550,24 +555,34 @@ export class AccountStore {
     return Item ? unpack(Item.data as Uint8Array) : null;
   }
 
-  /** Finds chunks still to be sent, and what is left of an earlier upload this one replaced. */
-  private async checkParts(
+  private async missingChunks(
     userId: string,
     { id, uploadId, sampleCount }: Pick<WorkoutItem, 'id' | 'uploadId' | 'sampleCount'>
-  ): Promise<{ missing: number[]; replaced: string[] }> {
-    const parts = await this.partKeys(userId, id);
-    const stored = new Set(parts);
-    return {
-      missing: Array.from({ length: chunkCount(sampleCount) }, (_, i) => i).filter(
-        (i) => !stored.has(samplesKey(id, uploadId, i))
-      ),
-      replaced: parts.filter((sk) => sk.split('#')[2] !== uploadId),
-    };
+  ): Promise<number[]> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: partsKey(id, uploadId) },
+        ConsistentRead: true,
+      })
+    );
+    const stored = Item?.chunks as Set<number> | undefined;
+    return Array.from({ length: chunkCount(sampleCount) }, (_, i) => i).filter(
+      (i) => !stored?.has(i)
+    );
+  }
+
+  private async deleteOtherUploads(userId: string, id: string, uploadId: string): Promise<void> {
+    const others = (await this.partKeys(userId, id)).filter((sk) => sk.split('#')[2] !== uploadId);
+    if (others.length === 0) return;
+    // Everything listed is older only if this upload is still the current one.
+    if ((await this.getItem(userId, id))?.uploadId !== uploadId) return;
+    await this.deleteKeys(userId, others);
   }
 
   private async partKeys(userId: string, id: string): Promise<string[]> {
     const keys: string[] = [];
-    for (const kind of ['DETAIL', 'SAMPLES']) {
+    for (const kind of ['DETAIL', 'SAMPLES', 'PARTS']) {
       for await (const sk of this.queryKeys(userId, `${kind}#${id}#`)) keys.push(sk);
     }
     return keys;

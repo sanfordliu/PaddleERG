@@ -14,6 +14,7 @@ import {
   workout,
 } from '../../account/__tests__/fixtures';
 import { ACCOUNT_LIMITS } from '../../account/config';
+import { workoutUpload } from '../../account/schema';
 import { AccountStore, getAccountStore } from '../../account/store';
 import { createApp } from '../../app';
 
@@ -198,6 +199,23 @@ describe('before the store is reached', () => {
     }
   });
 
+  test('an export that takes too long is dropped, however slowly it is read', async () => {
+    const limits = ACCOUNT_LIMITS as { exportMs: number };
+    const normal = limits.exportMs;
+    limits.exportMs = 200;
+    jest.spyOn(AccountStore.prototype, 'exportAll').mockImplementation(async function* () {
+      for (;;) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        yield { type: 'other' };
+      }
+    });
+    try {
+      await expect(client(createApp(), 'user-a').send('get', '/account/export')).rejects.toThrow();
+    } finally {
+      limits.exportMs = normal;
+    }
+  });
+
   test('failures are logged without personal data', async () => {
     const log = jest.spyOn(console, 'error').mockImplementation(() => {});
     const failure = Object.assign(new Error('item for USER#user-a: private note'), {
@@ -356,6 +374,18 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect((await a.send('get', '/workouts')).body.workouts).toHaveLength(1);
   });
 
+  test('checking an unfinished upload never reads its samples', async () => {
+    const { uploadId } = (await a.send('put', `/workouts/${id}`, workout(1300))).body;
+    for (const index of [0, 1]) {
+      const chunk = { uploadId, samples: samples(600, index * 600) };
+      await a.send('put', `/workouts/${id}/samples/${index}`, chunk).expect(200);
+    }
+    const query = jest.spyOn(getAccountStore() as never, 'queryAll');
+    await a.send('post', `/workouts/${id}/complete`, { uploadId }).expect(409);
+    await getAccountStore().startUpload(userA, id, workoutUpload.parse(workout(1300)));
+    expect(query).not.toHaveBeenCalled();
+  });
+
   test('saving again never makes a duplicate, and a different workout cannot replace it', async () => {
     const uploadId = await a.save(id, 700);
     expect((await a.send('put', `/workouts/${id}`, workout(700))).body).toEqual({ status: 'complete' });
@@ -396,8 +426,8 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect((await a.send('put', `/workouts/${id}/samples/0`, late).expect(409)).body.code).toBe('stale_upload');
     await a.send('post', `/workouts/${id}/complete`, { uploadId: old }).expect(409);
     expect((await a.send('get', '/account')).body.usage).toMatchObject({ workouts: 1, samples: 700 });
-    // Summary, detail, two chunks and usage.
-    expect(await itemsOf(userA)).toHaveLength(5);
+    // Summary, detail, two chunks, their record and usage.
+    expect(await itemsOf(userA)).toHaveLength(6);
   });
 
   test('history is newest first and pages through everything once', async () => {

@@ -112,6 +112,7 @@ export function workout(sampleCount: number, startedAt = START) {
       endedAt: startedAt + sampleCount * 1000,
       timeZone: 'America/Toronto',
       activeSeconds: sampleCount,
+      totalsFrom: 'session',
       distanceMeters: 3300.5,
       strokeCount: 1000,
       energyKcal: 200,

@@ -27,13 +27,27 @@ Request fields are defined in [`schema.ts`](../src/account/schema.ts). Unknown f
 { "status": "pending", "uploadId": "...", "samplesPerChunk": 600, "missingChunks": [0, 1, 2] }
 ```
 
-2. Send each missing chunk as `{uploadId, samples}`. `samples` has one array per reading, all the same length, with `null` for a gap. Chunk `n` starts at sample `n * samplesPerChunk`, and only the last one may be shorter.
+2. Send the missing chunks one at a time, each as `{uploadId, samples}`. `samples` has one array per reading, all the same length, with `null` for a gap. Chunk `n` starts at sample `n * samplesPerChunk`, and only the last one may be shorter.
 3. `POST /api/workouts/:id/complete` with `{uploadId}`. The workout appears in history only after this succeeds. If chunks are missing it returns 409 with `missingChunks`.
 4. Only then delete the copy on the device.
 
 If anything fails, start again from step 1. A repeat never makes a second workout, and `missingChunks` lists only what is still needed. Uploads left unfinished for 30 days are removed.
 
 The API keeps the clock time, active time, distance, stroke rate, strokes, pace, power, energy, heart rate and resistance of each sample. The machine's running averages and raw flags are not kept.
+
+### From the app's saved workout
+
+| App | API |
+|---|---|
+| `version` | `summary.formatVersion` |
+| `metrics` totals | `summary`, with `totalsFrom` |
+| `structured: {workout, steps}` | `detail.structured`, unchanged, or `null` when absent |
+| `pauses` | `detail.pauses` |
+| Band values in use during the workout | `detail.bands`, with a `version` |
+| `WorkoutEffort` | `calculated`, with a `version`. Lists return it, so bands can be rebuilt without samples |
+| `samples[].metrics` | One array per reading |
+
+`totalsFrom` says whether totals can be trusted. Workouts saved before structured workouts were added can include metres from before Start, and their `version` is still 1, so the version does not tell them apart. When importing a version 1 workout from the device, work out distance, strokes, energy and average pace again from the changes between samples and send `samples`. Send `unverified` if that is not possible, and never use those totals for bests, trends or bands.
 
 ## Errors
 
@@ -56,8 +70,10 @@ Errors are `{error, code}`. `error` can be shown to the user.
 
 ## Limits
 
-Per user and minute: 300 requests, of which 60 can be lists or new uploads and 120 can be sample chunks. Exports and full deletes: 20 an hour, and one export at a time. A workout can be 24 hours long, and an account can hold 10,000 workouts.
+Per user and minute: 300 requests, of which 60 can be lists, new uploads or edits and 120 can be sample chunks. Exports and full deletes: 20 an hour, one at a time and 30 minutes at most. A workout can be 24 hours long, and an account can hold 10,000 workouts.
 
 ## Adding more kinds of data
 
 Give each kind its own `sk` prefix under the same user in [`store.ts`](../src/account/store.ts). Export and full delete already cover every item a user has. A new write must also fail while `USAGE.deletingAt` is set, as `startUpload` does.
+
+Training bands need one item for the current state (`bands`, `since`, `applied` and `asking`) and one for each band change, keyed by band and time, because the app itself keeps only the latest change. Leave `efforts` out of the state: it is in each workout's `calculated`.

@@ -58,6 +58,13 @@ const summary = z.strictObject({
   endedAt: time,
   timeZone: z.string().regex(/^[A-Za-z0-9_+\-/]{1,64}$/).nullable(),
   activeSeconds: amount,
+  /**
+   * Where distance, strokes, energy and average pace come from.
+   * - `session`: counted by the app from Start.
+   * - `samples`: worked out again from the changes between samples.
+   * - `unverified`: as first saved, and may include metres from before Start or during a pause.
+   */
+  totalsFrom: z.enum(['session', 'samples', 'unverified']),
   distanceMeters: reading,
   strokeCount: reading,
   energyKcal: reading,
