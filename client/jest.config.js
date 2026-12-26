@@ -9,7 +9,10 @@ module.exports = {
     'src/ble/constants.ts',
     'src/strava/config.ts',
     'src/strava/tcx.ts',
+    'src/store/workoutSession.ts',
+    'src/workouts/**/*.{ts,tsx}',
     'src/components/settings/numberInput.ts',
+    '!**/__tests__/**',
     '!**/*.d.ts',
   ],
   coverageDirectory: 'coverage',
@@ -22,6 +25,12 @@ module.exports = {
       statements: 60,
     },
     './src/metrics/': {
+      branches: 80,
+      functions: 80,
+      lines: 80,
+      statements: 80,
+    },
+    './src/workouts/core/': {
       branches: 80,
       functions: 80,
       lines: 80,
