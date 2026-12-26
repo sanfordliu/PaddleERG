@@ -47,9 +47,8 @@ export async function uploadWorkout(
       await patiently(() => accountApi.complete(userId, id, uploadId));
       return;
     } catch (e) {
-      const restart =
-        e instanceof AccountRequestError && (e.kind === 'restart' || e.kind === 'not-found');
-      if (!restart) throw e;
+      // Not found means it was deleted meanwhile, so starting again would bring it back.
+      if (!(e instanceof AccountRequestError) || e.kind !== 'restart') throw e;
       if (attempt >= MAX_RESTARTS) throw new AccountRequestError('retry', e.message);
     }
   }

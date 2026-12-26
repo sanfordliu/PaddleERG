@@ -146,6 +146,6 @@ useTrainingStore.persist.onFinishHydration(addSavedWorkouts);
 useAthleteStore.persist.onFinishHydration(addSavedWorkouts);
 useWorkoutStore.persist.onFinishHydration(addSavedWorkouts);
 useWorkoutStore.subscribe((next, prev) => {
-  if (next.savedWorkouts === prev.savedWorkouts || !ready()) return;
-  addSavedWorkouts();
+  // Not when some are removed: those that are left can already be in the bands of a user.
+  if (next.savedWorkouts.length > prev.savedWorkouts.length) addSavedWorkouts();
 });

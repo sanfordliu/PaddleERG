@@ -120,11 +120,14 @@ export function toSavedWorkout(
   recording: SessionRecording | null,
   details: WorkoutDetails
 ): SavedWorkout {
+  // Saving the same session again gives the same ID. Two tabs can end one session at different
+  // points, and those are different workouts that must not replace each other.
+  const end = [summary.endedAt, summary.samples.length].map((n) => Math.round(n).toString(36)).join('-');
   return {
     ...summary,
     ...(recording ?? inferRecording(summary.startedAt, summary.samples)),
     ...details,
-    id: recording?.id ?? createWorkoutId(),
+    id: recording?.id ? `${recording.id}-${end}` : createWorkoutId(),
     version: WORKOUT_FORMAT_VERSION,
   };
 }

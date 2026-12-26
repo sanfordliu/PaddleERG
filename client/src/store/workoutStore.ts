@@ -1,4 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { createJSONStorage, persist, type StateStorage } from 'zustand/middleware';
 import { getBleAdapter, getHrBleAdapter } from '@/src/ble/adapter';
@@ -567,6 +568,12 @@ const reportingStorage: StateStorage = {
   },
 };
 
+/** Another tab would otherwise go on offering, and store again, workouts that were moved. */
+const removals =
+  Platform.OS === 'web' && typeof BroadcastChannel !== 'undefined'
+    ? new BroadcastChannel('paddleerg-removed-workouts')
+    : null;
+
 export const useWorkoutStore = create<WorkoutState>()(
   persist(
     (set, get) => ({
@@ -805,7 +812,9 @@ export const useWorkoutStore = create<WorkoutState>()(
       removeSavedWorkouts(ids) {
         const { savedWorkouts } = get();
         const kept = savedWorkouts.filter((w) => !ids.has(w.id));
-        if (kept.length < savedWorkouts.length) set({ savedWorkouts: kept });
+        if (kept.length === savedWorkouts.length) return;
+        set({ savedWorkouts: kept });
+        removals?.postMessage([...ids]);
       },
 
       discardWorkout() {
@@ -897,6 +906,15 @@ export const useWorkoutStore = create<WorkoutState>()(
     }
   )
 );
+
+if (removals) {
+  removals.onmessage = ({ data }: MessageEvent<string[]>) => {
+    const ids = new Set(data);
+    useWorkoutStore.setState((s) => ({
+      savedWorkouts: s.savedWorkouts.filter((w) => !ids.has(w.id)),
+    }));
+  };
+}
 
 useWorkoutStore.subscribe((next, prev) => {
   const recording = trackRecording(prev, next);

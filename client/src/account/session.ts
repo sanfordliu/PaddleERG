@@ -6,8 +6,10 @@ import {
   addPending,
   claimPending,
   configurePending,
+  deletePending,
   loadPending,
   sendPending,
+  storeUnsaved,
   usePendingStore,
 } from '@/src/account/pendingStore';
 import { resolveMaxHr } from '@/src/metrics/bandDefaults';
@@ -173,6 +175,16 @@ export async function importDeviceWorkouts(userId: string): Promise<void> {
   }
 }
 
+/** Deletes a workout everywhere, wherever it is now. Rejects when it is not deleted. */
+export async function deleteWorkout(id: string, userId: string): Promise<void> {
+  const isPending = usePendingStore.getState().pending.some((p) => p.id === id);
+  if (isPending) await deletePending(id);
+  else await useHistoryStore.getState().remove(id);
+  useTrainingStore.getState().removeWorkouts([id], userId);
+  // Its summary would send it again after a reload.
+  if (open()?.id === id) useWorkoutStore.getState().clearSaved();
+}
+
 function resume(): void {
   void useAccountStore.getState().check();
   void sendPending();
@@ -233,6 +245,9 @@ export async function startAccount(): Promise<void> {
   });
   useAuthStore.subscribe((next, prev) => {
     if (next.tokens?.sub !== prev.tokens?.sub) onChange();
+  });
+  useWorkoutStore.subscribe((next, prev) => {
+    if (prev.lastSavedSummary && !next.lastSavedSummary) void storeUnsaved();
   });
   AppState.addEventListener('change', (state) => {
     if (state === 'active') resume();

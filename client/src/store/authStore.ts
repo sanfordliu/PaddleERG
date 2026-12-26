@@ -29,7 +29,18 @@ import { createPasskey, getPasskey, passkeyRequestFromChallenge } from '@/src/au
 
 const TOKEN_KEY = 'paddleerg-auth-tokens';
 
+/** Tells other tabs that someone signed in or out, also when localStorage did not change. */
+const channel =
+  Platform.OS === 'web' && typeof BroadcastChannel !== 'undefined'
+    ? new BroadcastChannel(TOKEN_KEY)
+    : null;
+
 async function saveTokens(tokens: AuthTokens | null) {
+  await storeTokens(tokens);
+  if (tokens?.sub !== useAuthStore.getState().tokens?.sub) channel?.postMessage(null);
+}
+
+async function storeTokens(tokens: AuthTokens | null) {
   const value = tokens ? JSON.stringify(tokens) : null;
   if (Platform.OS === 'web') {
     sessionStorage.removeItem(TOKEN_KEY);
@@ -149,7 +160,8 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   async hydrate() {
     // Set before the request, which can take long or fail without a connection.
-    set({ tokens: await loadTokens(), tokensLoaded: true });
+    // Only once: a sign-in that no storage had room for is kept only here.
+    if (!get().tokensLoaded) set({ tokens: await loadTokens(), tokensLoaded: true });
     let config = get().config;
     try {
       config = await fetchAuthConfig();
@@ -368,8 +380,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
 // Another tab signed in or out. Without this, this tab would go on as the previous user.
 if (Platform.OS === 'web' && typeof window !== 'undefined') {
-  window.addEventListener('storage', (event) => {
-    if (event.key !== TOKEN_KEY && event.key !== null) return;
+  const reload = () => {
+    // This tab's own copy is from before the change.
+    sessionStorage.removeItem(TOKEN_KEY);
     void loadTokens().then((tokens) => useAuthStore.setState({ tokens }));
+  };
+  window.addEventListener('storage', (event) => {
+    if (event.key === TOKEN_KEY || event.key === null) reload();
   });
+  if (channel) channel.onmessage = reload;
 }

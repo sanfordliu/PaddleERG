@@ -5,8 +5,9 @@ import { ActivityIndicator, Button, Text, useTheme } from 'react-native-paper';
 import { accountApi, type AccountErrorKind } from '@/src/account/api';
 import { dateLabel, mainFigures, moreFigures, sportLabel } from '@/src/account/format';
 import { toAccountError, useHistoryStore } from '@/src/account/historyStore';
-import { deletePending, readPending, usePendingStore } from '@/src/account/pendingStore';
+import { readPending, usePendingStore } from '@/src/account/pendingStore';
 import { toUpload } from '@/src/account/record';
+import { deleteWorkout } from '@/src/account/session';
 import type { AccountWorkout, WorkoutDetail } from '@/src/account/types';
 import { StepResults } from '@/src/components/history/StepResults';
 import { Notice } from '@/src/components/Notice';
@@ -14,7 +15,6 @@ import { PendingNotice } from '@/src/components/SaveStatusNotice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { ConfirmModal } from '@/src/components/workouts/ConfirmModal';
 import { useAuthStore } from '@/src/store/authStore';
-import { useTrainingStore } from '@/src/store/trainingStore';
 import { space } from '@/src/theme';
 
 const TABLE_BREAKPOINT = 900;
@@ -33,7 +33,6 @@ export default function WorkoutDetailScreen() {
   const wide = useWindowDimensions().width >= TABLE_BREAKPOINT;
   const signedOut = useAuthStore((s) => s.tokensLoaded && !s.tokens);
   const user = useHistoryStore((s) => s.user);
-  const remove = useHistoryStore((s) => s.remove);
   const loaded = usePendingStore((s) => s.loaded);
   const pending = usePendingStore((s) =>
     s.pending.find((p) => p.id === id && p.owner !== null && p.owner === user)
@@ -73,13 +72,12 @@ export default function WorkoutDetailScreen() {
   };
 
   const confirmDelete = async () => {
+    if (!user) return;
     setConfirming(false);
     setDeleting(true);
     setDeleteError(null);
     try {
-      if (isPending) await deletePending(id);
-      else await remove(id);
-      useTrainingStore.getState().removeWorkouts([id], user);
+      await deleteWorkout(id, user);
       close();
     } catch (e) {
       const { kind, message } = toAccountError(e);

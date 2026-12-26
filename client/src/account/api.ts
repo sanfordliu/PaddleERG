@@ -42,11 +42,30 @@ const DEFAULT_WAIT_MS = 20_000;
 
 const signInError = () => new AccountRequestError('signin', 'Sign in to continue.');
 
-async function send(path: string, init: RequestInit = {}): Promise<Response> {
+interface Reply {
+  status: number;
+  ok: boolean;
+  headers: Headers;
+  /** Undefined when it is not JSON. */
+  body: unknown;
+}
+
+function parseJson(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The time limit covers the body too. A stalled one would hold up every other upload. */
+async function send(path: string, init: RequestInit = {}): Promise<Reply> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
   try {
-    return await fetch(apiUrl(path), { ...init, signal: abort.signal });
+    const res = await fetch(apiUrl(path), { ...init, signal: abort.signal });
+    const { status, ok, headers } = res;
+    return { status, ok, headers, body: parseJson(await res.text()) };
   } catch {
     throw new AccountRequestError('offline', 'Could not reach the server.');
   } finally {
@@ -63,8 +82,8 @@ function kindOf(status: number, code: unknown): AccountErrorKind {
   return 'rejected';
 }
 
-async function toError(res: Response): Promise<AccountRequestError> {
-  const body = (await res.json().catch(() => ({}))) as { error?: unknown; code?: unknown };
+function toError(res: Reply): AccountRequestError {
+  const body = (res.body ?? {}) as { error?: unknown; code?: unknown };
   const message =
     typeof body.error === 'string' ? `${body.error}.`.replace(/\.+$/, '.') : 'Something went wrong.';
   const retryAfter = Number(res.headers.get('Retry-After'));
@@ -98,13 +117,10 @@ async function request<T>(userId: string, path: string, method = 'GET', body?: u
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     if (res.status === 401 && !force) continue;
-    if (!res.ok) throw await toError(res);
+    if (!res.ok) throw toError(res);
     if (res.status === 204) return undefined as T;
-    try {
-      return (await res.json()) as T;
-    } catch {
-      throw new AccountRequestError('retry', 'The reply was cut short.');
-    }
+    if (res.body === undefined) throw new AccountRequestError('retry', 'The reply was not valid.');
+    return res.body as T;
   }
   throw signInError();
 }
@@ -113,9 +129,8 @@ async function request<T>(userId: string, path: string, method = 'GET', body?: u
 export async function fetchStorageLive(): Promise<boolean> {
   const res = await send('/api/config');
   // A server from before account storage answers with the app's page or a 404.
-  if (res.status >= 500) throw await toError(res);
-  const body = (await res.json().catch(() => null)) as { storage?: unknown } | null;
-  return res.ok && body?.storage === true;
+  if (res.status >= 500) throw toError(res);
+  return res.ok && (res.body as { storage?: unknown } | undefined)?.storage === true;
 }
 
 const workoutPath = (id: string) => `/workouts/${encodeURIComponent(id)}`;

@@ -124,27 +124,49 @@ export async function addPending(workout: SavedWorkout, owner: string | null): P
   return onDevice;
 }
 
+const forget = (id: string) => setState((s) => ({ pending: s.pending.filter((p) => p.id !== id) }));
+
+/** Tries again to store what is only in memory. Closing the summary can free the space for it. */
+export async function storeUnsaved(): Promise<void> {
+  for (const entry of [...inMemory.values()]) {
+    if (!(await store(entry))) continue;
+    if (find(entry.id)) patch(entry.id, { onDevice: true });
+    // Confirmed or deleted meanwhile.
+    else await removeEntry(entry.id).catch(() => {});
+  }
+}
+
 /** Gives workouts saved while signed out to a user. */
 export async function claimPending(ids: readonly string[], owner: string): Promise<void> {
-  for (const id of ids) {
-    if (find(id)?.owner !== null) continue;
-    const entry = await readEntry(id).catch(() => null);
-    if (!entry || find(id)?.owner !== null) continue;
-    const onDevice = await store({ ...entry, owner });
-    patch(id, { owner, onDevice });
-  }
+  await withLock('paddleerg-claim', async () => {
+    for (const id of ids) {
+      if (find(id)?.owner !== null) continue;
+      try {
+        const entry = await readEntry(id);
+        // Another tab sent it, deleted it, or gave it to someone.
+        if (!entry) forget(id);
+        else if (entry.owner !== null) patch(id, { owner: entry.owner });
+        else patch(id, { onDevice: await store({ ...entry, owner }), owner });
+      } catch {
+        // Not readable now. It stays unclaimed, so it can be added later.
+      }
+    }
+  });
   void sendPending();
 }
 
-/** Forgets a workout for good. The user must have confirmed this. */
+/** Forgets a workout for good. The user must have confirmed this. Rejects if it is not deleted. */
 export async function deletePending(id: string): Promise<void> {
   const pending = find(id);
-  if (!pending || pending.status === 'sending') return;
+  if (!pending) return;
+  if (pending.status === 'sending') {
+    throw new AccountRequestError('retry', 'It is being sent right now. Try again in a moment.');
+  }
+  // First, because all of it is on the server when only the confirmation was lost.
+  if (pending.owner) await accountApi.remove(pending.owner, id);
   await removeEntry(id);
   inMemory.delete(id);
-  setState((s) => ({ pending: s.pending.filter((p) => p.id !== id) }));
-  // Part of it can be on the server, or all of it when only the confirmation was lost.
-  if (pending.owner) await accountApi.remove(pending.owner, id).catch(() => {});
+  forget(id);
 }
 
 function scheduleRetry(): void {
@@ -158,15 +180,16 @@ async function confirm(id: string, owner: string): Promise<void> {
   await removeEntry(id).catch(() => {});
   inMemory.delete(id);
   const pending = find(id);
-  setState((s) => ({ pending: s.pending.filter((p) => p.id !== id) }));
+  forget(id);
   if (pending) onConfirmed(pending, owner);
 }
 
 /** Returns why it was not sent, or null when the server has it or refused it. */
 async function sendOne(id: string, owner: string): Promise<AccountErrorKind | null> {
   patch(id, { status: 'sending', progress: 0, message: null });
+  let entry: OutboxEntry | null = null;
   try {
-    const entry = await readEntry(id);
+    entry = await readEntry(id);
     if (entry) await uploadWorkout(owner, entry.workout, (progress) => patch(id, { progress }));
     // Another tab sent it or deleted it. Only the server knows which.
     else await accountApi.get(owner, id);
@@ -177,8 +200,8 @@ async function sendOne(id: string, owner: string): Promise<AccountErrorKind | nu
       e instanceof AccountRequestError
         ? e
         : new AccountRequestError('retry', 'Something went wrong.');
-    if (kind === 'not-found') {
-      setState((s) => ({ pending: s.pending.filter((p) => p.id !== id) }));
+    if (kind === 'not-found' && !entry) {
+      forget(id);
       return null;
     }
     if (kind === 'rejected') {
@@ -186,7 +209,8 @@ async function sendOne(id: string, owner: string): Promise<AccountErrorKind | nu
       return null;
     }
     patch(id, { status: 'waiting' });
-    return kind;
+    // Another tab is deleting it, or the server dropped the upload. Its device copy will tell.
+    return kind === 'not-found' ? 'retry' : kind;
   }
 }
 
@@ -214,11 +238,11 @@ async function sendAll(): Promise<void> {
   else failures = 0;
 }
 
-/** One tab sends at a time, or two would keep replacing each other's upload. */
-async function withLock(work: () => Promise<void>): Promise<void> {
+/** Runs in one tab at a time. Two tabs sending would keep replacing each other's upload. */
+async function withLock(name: string, work: () => Promise<void>): Promise<void> {
   const locks = globalThis.navigator?.locks;
   if (!locks) return work();
-  await locks.request('paddleerg-outbox', work);
+  await locks.request(name, work);
 }
 
 let sending = false;
@@ -234,7 +258,7 @@ export async function sendPending(): Promise<void> {
   try {
     do {
       sendAgain = false;
-      await withLock(sendAll);
+      await withLock('paddleerg-outbox', sendAll);
     } while (sendAgain);
   } finally {
     sending = false;

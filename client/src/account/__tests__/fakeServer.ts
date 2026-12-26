@@ -45,11 +45,11 @@ export function createFakeServer() {
       const missingChunks = all.filter((i) => !item.chunks.has(i));
       return [200, { status: 'pending', uploadId: item.uploadId, samplesPerChunk: PER_CHUNK, missingChunks }];
     }
-    if (!known) return [404, { error: 'Not found', code: 'not_found' }];
     if (method === 'DELETE') {
       mine.delete(id);
       return [204];
     }
+    if (!known) return [404, { error: 'Not found', code: 'not_found' }];
     if (method === 'GET') {
       return known.complete ? [200, { id, ...known.upload }] : [404, { error: 'Not found', code: 'not_found' }];
     }
@@ -87,6 +87,7 @@ export function createFakeServer() {
       status,
       ok: status < 400,
       headers: new Headers(),
+      text: async () => (body === undefined ? '' : JSON.stringify(body)),
       json: async () => JSON.parse(JSON.stringify(body)),
     } as Response;
   }

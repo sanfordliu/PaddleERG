@@ -1,11 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAccountStore } from '@/src/account/accountStore';
 import { useHistoryStore } from '@/src/account/historyStore';
-import { mapEntries } from '@/src/account/outbox';
-import { deletePending, retryPending, usePendingStore } from '@/src/account/pendingStore';
+import { getEntry, mapEntries, putEntry, removeEntry } from '@/src/account/outbox';
+import { retryPending, usePendingStore } from '@/src/account/pendingStore';
 import { pendingStatus } from '@/src/account/saveStatus';
 import {
   currentDetails,
+  deleteWorkout,
   importDeviceWorkouts,
   saveSession,
   startAccount,
@@ -84,6 +85,11 @@ const save = async () => {
   await settle();
 };
 
+async function forgetPending() {
+  for (const { id } of pending()) await removeEntry(id);
+  usePendingStore.setState({ pending: [] });
+}
+
 beforeAll(async () => {
   globalThis.fetch = ((url: string, init?: RequestInit) => server.fetch(url, init)) as typeof fetch;
   // The first read runs before the mocks above exist.
@@ -95,7 +101,7 @@ beforeAll(async () => {
 // Ends the retry timer.
 afterAll(async () => {
   server.offline = false;
-  for (const p of pending()) await deletePending(p.id);
+  await forgetPending();
   retryPending();
   await settle();
 });
@@ -105,7 +111,7 @@ beforeEach(async () => {
   server = createFakeServer();
   await signIn(null);
   workouts().clearSaved();
-  for (const p of pending()) await deletePending(p.id);
+  await forgetPending();
   useWorkoutStore.setState({ savedWorkouts: [] });
   useTrainingStore.setState({ ...useTrainingStore.getInitialState() });
   useAccountStore.setState({ live: true, checked: true, importDismissedBy: [] });
@@ -221,15 +227,15 @@ describe('saving to the account', () => {
   test('a server problem with one workout does not hold up the next', async () => {
     await signIn('ann');
     paddle();
-    const bad = workouts().recording!.id!;
-    server.intercept = (_m, path) => (path.includes(bad) ? [500, { error: 'Broken' }] : null);
+    const session = workouts().recording!.id!;
+    server.intercept = (_m, path) => (path.includes(session) ? [500, { error: 'Broken' }] : null);
     await save();
     workouts().closeSavedSummary();
     paddle();
     await save();
-    expect(server.workouts('ann').map(([id]) => id)).not.toContain(bad);
     expect(server.workouts('ann')).toHaveLength(1);
-    expect(pending()).toMatchObject([{ id: bad, status: 'waiting' }]);
+    expect(server.workouts('ann')[0][0]).not.toContain(session);
+    expect(pending()).toMatchObject([{ id: expect.stringContaining(session), status: 'waiting' }]);
   });
 
   test('sends from memory and warns when the device is full', async () => {
@@ -443,4 +449,135 @@ describe('history', () => {
     await signIn('ann');
     expect(useTrainingStore.getState().efforts).toHaveLength(1);
   });
+});
+
+describe('with a second tab, or a device that is full', () => {
+  test('two tabs that end one session at different points both keep their workout', async () => {
+    await signIn('ann');
+    paddle(1500);
+    const { recording } = workouts();
+    await save();
+    // The second tab has the session as it was earlier.
+    paddle(700);
+    useWorkoutStore.setState({ recording });
+    await save();
+    expect(workouts().savedTo).toBe('account');
+    expect(server.workouts('ann').map(([, w]) => w.upload.sampleCount).sort()).toEqual([1501, 701]);
+  });
+
+  test('a workout in memory is stored once closing the summary frees the space', async () => {
+    paddle();
+    mockDisk.full = true;
+    await save();
+    expect(pending()[0].onDevice).toBe(false);
+    mockDisk.full = false;
+    workouts().closeSavedSummary();
+    await settle();
+    expect(pending()[0].onDevice).toBe(true);
+    expect(await mapEntries((e) => e.id)).toHaveLength(1);
+  });
+
+  test('a workout another tab gave to someone cannot be claimed again', async () => {
+    paddle();
+    await save();
+    workouts().closeSavedSummary();
+    const { id } = pending()[0];
+    await putEntry({ ...(await getEntry(id))!, owner: 'ann' });
+    await signIn('ben');
+    await importDeviceWorkouts('ben');
+    await settle();
+    expect(server.workouts('ben')).toEqual([]);
+    expect(pending()).toMatchObject([{ id, owner: 'ann' }]);
+    expect((await getEntry(id))?.owner).toBe('ann');
+  });
+
+  test('importing leaves nothing in the bands of the device for the next user', async () => {
+    useAccountStore.setState({ live: false });
+    for (let i = 0; i < 3; i++) {
+      paddle();
+      await save();
+      workouts().closeSavedSummary();
+    }
+    useAccountStore.setState({ live: true });
+    await signIn('ann');
+    await importDeviceWorkouts('ann');
+    await settle();
+    expect(useTrainingStore.getState().efforts).toHaveLength(3);
+    expect(useTrainingStore.getState().others.device.efforts).toEqual([]);
+  });
+});
+
+describe('deleting a workout that is still waiting', () => {
+  const saveWithoutConfirmation = async () => {
+    await signIn('ann');
+    paddle();
+    server.intercept = (_m, path) => (path.endsWith('/complete') ? 'drop' : null);
+    await save();
+    server.intercept = null;
+    return pending()[0].id;
+  };
+
+  test('is refused while the server may have it and cannot be asked', async () => {
+    const id = await saveWithoutConfirmation();
+    server.offline = true;
+    await expect(deleteWorkout(id, 'ann')).rejects.toMatchObject({ kind: 'offline' });
+    expect(pending()).toHaveLength(1);
+    expect(useTrainingStore.getState().efforts).toHaveLength(1);
+  });
+
+  test('closes its summary, so it does not come back', async () => {
+    const id = await saveWithoutConfirmation();
+    await deleteWorkout(id, 'ann');
+    expect(workouts().phase).toBe('idle');
+    await signIn(null);
+    await signIn('ann');
+    expect(pending()).toEqual([]);
+    expect(server.workouts('ann')).toEqual([]);
+    expect(useTrainingStore.getState().efforts).toEqual([]);
+  });
+
+  test('is refused during the upload', async () => {
+    const id = await saveWithoutConfirmation();
+    usePendingStore.setState((s) => ({ pending: s.pending.map((p) => ({ ...p, status: 'sending' })) }));
+    await expect(deleteWorkout(id, 'ann')).rejects.toMatchObject({ kind: 'retry' });
+    expect(pending()).toHaveLength(1);
+  });
+
+  test('an upload does not bring back what another tab deletes', async () => {
+    await signIn('ann');
+    paddle();
+    let id = '';
+    server.intercept = (method, path) => {
+      if (method !== 'PUT' || !path.includes('/samples/')) return null;
+      id = pending()[0].id;
+      mockMemory.delete(`paddleerg-outbox:${id}`);
+      return [404, { error: 'Not found', code: 'not_found' }];
+    };
+    await save();
+    workouts().closeSavedSummary();
+    server.intercept = null;
+    retryPending();
+    await settle();
+    expect(pending()).toEqual([]);
+    expect(server.workouts('ann')).toEqual([]);
+  });
+});
+
+test('a workout confirmed while the list loads stays in the list', async () => {
+  await signIn('ann');
+  const { fetch } = server;
+  let release = () => {};
+  server.fetch = async (url, init) => {
+    const res = await fetch(url, init);
+    if (url.includes('/workouts?')) await new Promise<void>((resolve) => (release = resolve));
+    return res;
+  };
+  const loading = useHistoryStore.getState().load();
+  await settle();
+  paddle();
+  await save();
+  expect(useHistoryStore.getState().workouts).toHaveLength(1);
+  release();
+  await loading;
+  expect(useHistoryStore.getState().workouts).toHaveLength(1);
 });

@@ -46,16 +46,19 @@ export const isDeleted = (id: string) => deleted.has(id);
 export const useHistoryStore = create<HistoryState>((set, get) => {
   /** Counts loads, so an answer for an earlier user or load is ignored. */
   let run = 0;
+  /** Confirmed while a page was loading, so that page can be from before them. */
+  let confirmed: AccountWorkout[] = [];
 
   async function fetchPage(cursor: string | null): Promise<void> {
     const { user } = get();
     if (!user) return;
     const current = ++run;
+    confirmed = [];
     set({ status: 'loading', error: null });
     try {
       const page = await accountApi.list(user, cursor);
       if (current !== run) return;
-      const added = page.workouts.filter((w) => !deleted.has(w.id));
+      const added = [...page.workouts, ...confirmed].filter((w) => !deleted.has(w.id));
       set((s) => ({
         workouts: cursor ? merge(s.workouts, added) : merge(added),
         cursor: page.cursor,
@@ -85,6 +88,7 @@ export const useHistoryStore = create<HistoryState>((set, get) => {
     },
     add(user, workout) {
       if (user !== get().user || get().status === 'idle') return;
+      confirmed.push(workout);
       set((s) => ({ workouts: merge(s.workouts, [workout]) }));
     },
     async remove(id) {

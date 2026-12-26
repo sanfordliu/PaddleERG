@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { router, useIsFocused } from 'expo-router';
 import { Button, Text, useTheme } from 'react-native-paper';
 import { useAccountStore } from '@/src/account/accountStore';
-import { usePendingStore } from '@/src/account/pendingStore';
+import { usePendingStore, type PendingWorkout } from '@/src/account/pendingStore';
 import { ImportNotice } from '@/src/components/ImportNotice';
 import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
@@ -27,9 +27,9 @@ export default function AccountScreen() {
   const methods = visibleAuthMethods(config);
   const live = useAccountStore((s) => s.live);
   const unsaved = useWorkoutStore((s) => live && s.phase !== 'idle' && !s.sessionSaved);
-  const waiting = usePendingStore(
-    (s) => s.pending.filter((p) => p.owner !== null && p.owner === tokens?.sub).length
-  );
+  const isWaiting = (p: PendingWorkout) => p.owner !== null && p.owner === tokens?.sub;
+  const waiting = usePendingStore((s) => s.pending.filter(isWaiting).length);
+  const inPageOnly = usePendingStore((s) => s.pending.some((p) => isWaiting(p) && !p.onDevice));
   const [confirming, setConfirming] = useState(false);
 
   const signOut = () => {
@@ -96,7 +96,11 @@ export default function AccountScreen() {
         <ConfirmModal
           visible={confirming}
           title="Sign out"
-          message={`${waiting} ${waiting === 1 ? 'workout is' : 'workouts are'} not in your account yet. ${waiting === 1 ? 'It stays' : 'They stay'} hidden on this device and will be sent the next time you sign in here.`}
+          message={`${waiting} ${waiting === 1 ? 'workout is' : 'workouts are'} not in your account yet. ${
+            inPageOnly
+              ? 'This device could not store everything, so workouts are lost if you close this page before you sign in again.'
+              : `${waiting === 1 ? 'It stays' : 'They stay'} hidden on this device and will be sent the next time you sign in here.`
+          }`}
           keepLabel="Stay signed in"
           confirmLabel="Sign out"
           onCancel={() => setConfirming(false)}

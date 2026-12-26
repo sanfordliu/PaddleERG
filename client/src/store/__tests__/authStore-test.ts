@@ -105,7 +105,7 @@ describe('on the web', () => {
 
     expect(await auth().accessTokenFor('ann')).toBe('new');
     expect(local.items.size).toBe(0);
-    useAuthStore.setState({ tokens: null });
+    useAuthStore.setState({ tokens: null, tokensLoaded: false });
     await auth().hydrate();
     expect(auth().tokens?.accessToken).toBe('new');
 
