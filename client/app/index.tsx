@@ -34,6 +34,7 @@ export default function WorkoutScreen() {
   const metrics = useWorkoutStore((s) => s.metrics);
   const phase = useWorkoutStore((s) => s.phase);
   const lastSavedSummary = useWorkoutStore((s) => s.lastSavedSummary);
+  const sessionStartedAt = useWorkoutStore((s) => s.recording?.startedAt);
   const sessionSaved = useWorkoutStore((s) => s.sessionSaved);
   const startWorkout = useWorkoutStore((s) => s.startWorkout);
   const pauseWorkout = useWorkoutStore((s) => s.pauseWorkout);
@@ -86,7 +87,10 @@ export default function WorkoutScreen() {
     const connectedToStrava = !!useStravaStore.getState().tokens;
     pendingShareAfterConnect.current = !connectedToStrava;
     void setAwaitingShareAfterConnect(!connectedToStrava);
-    void shareSavedWorkout(saved.lastSavedSummary, sportType, shareWorkout)
+    const workout = saved.lastSavedSummary;
+    // The sport menu stays usable after Save, so share what was saved.
+    const savedSport = 'sportType' in workout ? workout.sportType : null;
+    void shareSavedWorkout(workout, savedSport ?? sportType, shareWorkout)
       .then(() => {
         pendingShareAfterConnect.current = false;
         void setAwaitingShareAfterConnect(false);
@@ -203,11 +207,12 @@ export default function WorkoutScreen() {
         {workoutFinished && lastSavedSummary ? (
           <WorkoutSummary
             workout={lastSavedSummary}
+            startedAt={sessionStartedAt ?? lastSavedSummary.startedAt}
             saved={sessionSaved}
             canResume={canResume}
-            onSave={() => {
+            onSave={(effortRating) => {
               clearShareStatus();
-              saveWorkout();
+              saveWorkout({ sportType, effortRating });
               const saved = useWorkoutStore.getState();
               if (shouldShareOnSave(saved.sessionSaved, useSharePreferenceStore.getState().shareOnSave)) {
                 uploadSavedWorkout();
