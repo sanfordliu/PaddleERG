@@ -11,7 +11,7 @@ Until these steps are done, `GET /api/config` returns `{"storage": false}` and t
 - **Recovery.** Point-in-time recovery can restore the table to any second in the last 35 days. Data a user deletes also stays in those backups for up to 35 days.
 - **Accidents.** Deletion protection and Terraform's `prevent_destroy` both have to be turned off before the table can be deleted.
 - **Access.** The server's role can read and write items in this one table. It cannot scan it, change it or use anything else in the account.
-- **Cost.** On-demand maximum throughput on the table caps burst spend. Terraform defaults to **50 read** and **50 write** request units per second once the server ships smaller delete batches (see below). AWS Budgets can email when DynamoDB spend in this account passes 5 USD in a month.
+- **Cost.** On-demand maximum throughput on the table caps burst spend. Production and Terraform both target **50 read** and **50 write** request units per second, with the server pacing deletes and imports to stay under that cap (see below). AWS Budgets can email when DynamoDB spend in this account passes 5 USD in a month.
 
 ### Encryption key
 
