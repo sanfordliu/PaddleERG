@@ -1,10 +1,43 @@
 import {
   friendlyShareStatus,
+  getAwaitingShareAfterConnect,
+  setAwaitingShareAfterConnect,
   sharePayloadFromSummary,
   shareSavedWorkout,
   shareStatusTone,
+  shareUploadSucceeded,
+  shouldOfferShareRetry,
   shouldShareOnSave,
 } from '@/src/store/saveShare';
+
+const mockMemory = new Map<string, string>();
+
+jest.mock('@react-native-async-storage/async-storage', () => ({
+  __esModule: true,
+  default: {
+    getItem: async (key: string) => mockMemory.get(key) ?? null,
+    setItem: async (key: string, value: string) => {
+      mockMemory.set(key, value);
+    },
+    removeItem: async (key: string) => {
+      mockMemory.delete(key);
+    },
+  },
+}));
+
+describe('awaiting share after connect', () => {
+  beforeEach(() => {
+    mockMemory.clear();
+  });
+
+  test('remembers a saved workout that still needs Strava after connect', async () => {
+    expect(await getAwaitingShareAfterConnect()).toBe(false);
+    await setAwaitingShareAfterConnect(true);
+    expect(await getAwaitingShareAfterConnect()).toBe(true);
+    await setAwaitingShareAfterConnect(false);
+    expect(await getAwaitingShareAfterConnect()).toBe(false);
+  });
+});
 
 describe('shouldShareOnSave', () => {
   test('uploads only when save succeeded and Share is on', () => {
@@ -60,6 +93,20 @@ describe('shareSavedWorkout', () => {
         samples: [],
       })
     );
+  });
+});
+
+describe('shouldOfferShareRetry', () => {
+  test('offers retry only after a saved share-on workout that has not uploaded', () => {
+    expect(shouldOfferShareRetry(true, true, true, 'Upload error: boom')).toBe(true);
+    expect(shouldOfferShareRetry(true, true, true, 'Connected to Strava')).toBe(true);
+    expect(shouldOfferShareRetry(true, true, true, null)).toBe(true);
+    expect(shouldOfferShareRetry(true, true, true, 'Uploading to Strava…')).toBe(false);
+    expect(shouldOfferShareRetry(true, true, true, 'Uploaded activity #9')).toBe(false);
+    expect(shouldOfferShareRetry(true, true, false, 'Upload error: boom')).toBe(false);
+    expect(shouldOfferShareRetry(true, false, true, 'Upload error: boom')).toBe(false);
+    expect(shouldOfferShareRetry(false, true, true, 'Upload error: boom')).toBe(false);
+    expect(shareUploadSucceeded('Uploaded activity #9')).toBe(true);
   });
 });
 

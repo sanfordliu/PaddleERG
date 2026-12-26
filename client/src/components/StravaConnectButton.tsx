@@ -9,8 +9,16 @@ function isErrorStatus(status: string): boolean {
   return /missing|error|fail|mismatch/i.test(status) || status.startsWith('Upload error');
 }
 
+function isUploadStatus(status: string): boolean {
+  return (
+    status === 'Uploading to Strava…' ||
+    status.startsWith('Upload ') ||
+    /^Uploaded activity #/.test(status)
+  );
+}
+
 /** Shared Strava OAuth connect control + inline config/status notices. */
-export function StravaConnectButton() {
+export function StravaConnectButton({ showNotice = true }: { showNotice?: boolean }) {
   const beginOAuth = useStravaStore((s) => s.beginOAuth);
   const status = useStravaStore((s) => s.status);
   const clearStatus = useStravaStore((s) => s.clearStatus);
@@ -35,7 +43,7 @@ export function StravaConnectButton() {
         onPress={onPress}>
         Connect Strava
       </Button>
-      {status ? (
+      {showNotice && status && !isUploadStatus(status) ? (
         <Notice
           tone={isErrorStatus(status) ? 'error' : 'info'}
           message={status}

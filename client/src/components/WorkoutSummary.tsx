@@ -1,8 +1,13 @@
 import { StyleSheet, View } from 'react-native';
 import { Button, Switch, Text, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
+import { StravaConnectButton } from '@/src/components/StravaConnectButton';
 import { formatDuration, formatPace } from '@/src/metrics/catalog';
-import { friendlyShareStatus, shareStatusTone } from '@/src/store/saveShare';
+import {
+  friendlyShareStatus,
+  shareStatusTone,
+  shouldOfferShareRetry,
+} from '@/src/store/saveShare';
 import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { space } from '@/src/theme';
@@ -18,6 +23,7 @@ interface Props {
   saved: boolean;
   canResume: boolean;
   onSave: () => void;
+  onRetryShare: () => void;
   onDiscard: () => void;
   onResume: () => void;
   onDone: () => void;
@@ -43,6 +49,7 @@ export function WorkoutSummary({
   saved,
   canResume,
   onSave,
+  onRetryShare,
   onDiscard,
   onResume,
   onDone,
@@ -50,8 +57,10 @@ export function WorkoutSummary({
   const theme = useTheme();
   const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
   const setShareOnSave = useSharePreferenceStore((s) => s.setShareOnSave);
+  const tokens = useStravaStore((s) => s.tokens);
   const shareStatus = useStravaStore((s) => s.status);
   const clearShareStatus = useStravaStore((s) => s.clearStatus);
+  const canRetryShare = shouldOfferShareRetry(saved, shareOnSave, !!tokens, shareStatus);
   const elapsed =
     workout.metrics.elapsedSeconds ??
     Math.max(1, Math.round((workout.endedAt - workout.startedAt) / 1000));
@@ -126,6 +135,17 @@ export function WorkoutSummary({
           message={friendlyShareStatus(shareStatus)}
           onDismiss={shareStatus === 'Uploading to Strava…' ? undefined : clearShareStatus}
         />
+      ) : null}
+
+      {saved && shareOnSave && !tokens ? <StravaConnectButton showNotice={false} /> : null}
+
+      {canRetryShare ? (
+        <Button
+          mode="contained"
+          onPress={onRetryShare}
+          accessibilityLabel="Retry Strava upload">
+          Retry upload
+        </Button>
       ) : null}
 
       <View style={styles.actions}>
