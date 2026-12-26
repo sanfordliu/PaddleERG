@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconButton, Text, useTheme } from 'react-native-paper';
@@ -25,12 +25,10 @@ import { useWorkoutEffects } from '@/src/workouts/useWorkoutEffects';
 
 /** Below this width, brand and actions stack on separate rows. */
 const HEADER_STACK_BREAKPOINT = 560;
-/** Below this height, or on a phone, the summary needs the room the tiles would take. */
-const SUMMARY_SCROLL_HEIGHT = 640;
 
 export default function WorkoutScreen() {
   const theme = useTheme();
-  const { width, height } = useWindowDimensions();
+  const { width } = useWindowDimensions();
   const stackHeader = width < HEADER_STACK_BREAKPOINT;
   const coachVisible = useCoachVisible();
   useWorkoutEffects();
@@ -44,7 +42,11 @@ export default function WorkoutScreen() {
   const sessionSaved = useWorkoutStore((s) => s.sessionSaved);
   const startWorkout = useWorkoutStore((s) => s.startWorkout);
   const pauseWorkout = useWorkoutStore((s) => s.pauseWorkout);
-  const resumeWorkout = useWorkoutStore((s) => s.resumeWorkout);
+  const resumeSession = useWorkoutStore((s) => s.resumeWorkout);
+  const resumeWorkout = () => {
+    primeCues();
+    resumeSession();
+  };
   const finishWorkout = useWorkoutStore((s) => s.finishWorkout);
   const saveWorkout = useWorkoutStore((s) => s.saveWorkout);
   const discardWorkout = useWorkoutStore((s) => s.discardWorkout);
@@ -85,11 +87,6 @@ export default function WorkoutScreen() {
   useEffect(() => {
     beginAutoReconnect();
   }, [beginAutoReconnect]);
-
-  const resume = () => {
-    primeCues();
-    resumeWorkout();
-  };
 
   const uploadSavedWorkout = () => {
     const saved = useWorkoutStore.getState();
@@ -135,33 +132,6 @@ export default function WorkoutScreen() {
   // On a phone the two Connect buttons and Settings already fill their row.
   const workoutsInBrandRow = stackHeader && !connected;
 
-  const summary =
-    workoutFinished && lastSavedSummary ? (
-      <WorkoutSummary
-        workout={lastSavedSummary}
-        saved={sessionSaved}
-        canResume={canResume}
-        onSave={() => {
-          clearShareStatus();
-          saveWorkout();
-          const saved = useWorkoutStore.getState();
-          if (shouldShareOnSave(saved.sessionSaved, useSharePreferenceStore.getState().shareOnSave)) {
-            uploadSavedWorkout();
-          }
-        }}
-        onRetryShare={uploadSavedWorkout}
-        onDiscard={() => setDiscardOpen(true)}
-        onResume={resume}
-        onDone={() => {
-          pendingShareAfterConnect.current = false;
-          void setAwaitingShareAfterConnect(false);
-          clearShareStatus();
-          closeSavedSummary();
-        }}
-      />
-    ) : null;
-  const summaryScrolls = summary != null && (stackHeader || height < SUMMARY_SCROLL_HEIGHT);
-
   return (
     <SafeAreaView
       style={[styles.safe, { backgroundColor: theme.colors.background }]}
@@ -196,7 +166,7 @@ export default function WorkoutScreen() {
                 containerColor={theme.colors.tertiary}
                 iconColor={theme.colors.onTertiary}
                 accessibilityLabel="Resume workout"
-                onPress={resume}
+                onPress={resumeWorkout}
               />
             ) : null}
             {connected && !workoutInProgress && !workoutFinished ? (
@@ -254,21 +224,34 @@ export default function WorkoutScreen() {
 
         {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
 
-        {summaryScrolls ? (
-          <ScrollView contentContainerStyle={styles.summaryScroll}>
-            {summary}
-            <View style={{ height: Math.max(420, height * 0.7) }}>
-              <MetricGrid metrics={metrics} />
-            </View>
-          </ScrollView>
-        ) : (
-          <>
-            <View style={styles.board}>
-              <MetricGrid metrics={metrics} />
-            </View>
-            {summary}
-          </>
-        )}
+        <View style={styles.board}>
+          <MetricGrid metrics={metrics} />
+        </View>
+
+        {workoutFinished && lastSavedSummary ? (
+          <WorkoutSummary
+            workout={lastSavedSummary}
+            saved={sessionSaved}
+            canResume={canResume}
+            onSave={() => {
+              clearShareStatus();
+              saveWorkout();
+              const saved = useWorkoutStore.getState();
+              if (shouldShareOnSave(saved.sessionSaved, useSharePreferenceStore.getState().shareOnSave)) {
+                uploadSavedWorkout();
+              }
+            }}
+            onRetryShare={uploadSavedWorkout}
+            onDiscard={() => setDiscardOpen(true)}
+            onResume={resumeWorkout}
+            onDone={() => {
+              pendingShareAfterConnect.current = false;
+              void setAwaitingShareAfterConnect(false);
+              clearShareStatus();
+              closeSavedSummary();
+            }}
+          />
+        ) : null}
 
         <DiscardWorkoutModal
           visible={discardOpen}
@@ -329,5 +312,4 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   board: { flex: 1, minHeight: 0 },
-  summaryScroll: { gap: space.md },
 });
