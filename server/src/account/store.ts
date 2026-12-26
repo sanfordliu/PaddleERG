@@ -210,11 +210,18 @@ export class AccountStore {
       }
       if (failed) continue;
 
+      const { missing, replaced } = await this.checkParts(userId, item);
+      if (replaced.length > 0) {
+        // Removed now, not when the upload completes, because usage no longer counts them.
+        const now = await this.getItem(userId, id);
+        if (now?.uploadId !== uploadId) throw staleUpload();
+        await this.deleteKeys(userId, replaced);
+      }
       return {
         status: 'pending',
         uploadId,
         samplesPerChunk: SAMPLES_PER_CHUNK,
-        missingChunks: (await this.checkParts(userId, item)).missing,
+        missingChunks: missing,
       };
     }
     throw busy();
@@ -440,23 +447,26 @@ export class AccountStore {
     };
   }
 
-  /** Everything stored for the user, one record at a time so memory use stays small. */
+  /** Everything stored for the user. Samples are separate records so memory use stays small. */
   async *exportAll(userId: string): AsyncGenerator<Record<string, unknown>> {
     for await (const item of this.queryAll(userId, { prefix: 'WORKOUT#' })) {
       const workout = item as unknown as WorkoutItem;
       if (workout.state === 'deleting') continue;
-      const samples: SampleChunk[] = [];
-      const prefix = `SAMPLES#${workout.id}#${workout.uploadId}#`;
-      for await (const chunk of this.queryAll(userId, { prefix })) {
-        samples.push(decodeSamples(chunk.data as Uint8Array));
-      }
       yield {
         type: 'workout',
         complete: workout.state === 'complete',
         ...toSummary(workout),
         detail: await this.getDetail(userId, workout),
-        samples,
       };
+      const prefix = `SAMPLES#${workout.id}#${workout.uploadId}#`;
+      for await (const chunk of this.queryAll(userId, { prefix })) {
+        yield {
+          type: 'samples',
+          workoutId: workout.id,
+          index: Number((chunk.sk as string).slice(prefix.length)),
+          samples: decodeSamples(chunk.data as Uint8Array),
+        };
+      }
     }
     for await (const { pk: _pk, ...item } of this.queryAll(userId, {})) {
       if (!/^(WORKOUT|DETAIL|SAMPLES)#/.test(item.sk as string)) yield { type: 'other', ...item };

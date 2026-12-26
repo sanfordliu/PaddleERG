@@ -6,7 +6,7 @@ Stores a signed-in user's workouts. Every route except `/api/config` needs `Auth
 |---|---|
 | `GET /api/config` | `{storage}`: whether account storage is set up |
 | `GET /api/account` | Usage and limits |
-| `GET /api/account/export` | Downloads everything stored for the user as JSON |
+| `GET /api/account/export` | Downloads everything stored for the user as JSON. The samples of a workout follow it as separate records |
 | `DELETE /api/account/data` | Deletes everything. Body: `{"confirm": "delete-all-my-data"}` |
 | `PUT /api/workouts/:id` | Starts or continues an upload |
 | `PUT /api/workouts/:id/samples/:index` | Stores one chunk of samples |
@@ -53,6 +53,10 @@ Errors are `{error, code}`. `error` can be shown to the user.
 | 503 | `storage_unconfigured` | Storage is off. Keep workouts on the device |
 
 `DELETE /api/account/data` returns 200 with `{"done": true}`, or 202 with `{"done": false}` when there is more to delete. Repeat it until it is done.
+
+## Limits
+
+Per user and minute: 300 requests, of which 60 can be lists or new uploads and 120 can be sample chunks. Exports and full deletes: 20 an hour, and one export at a time. A workout can be 24 hours long, and an account can hold 10,000 workouts.
 
 ## Adding more kinds of data
 

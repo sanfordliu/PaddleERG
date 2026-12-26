@@ -20,11 +20,21 @@ export interface AccountRateLimits {
   address: number;
   /** Per user and minute. */
   user: number;
+  /** Lists and new uploads, which use the most of the table's shared capacity, per user and minute. */
+  costly: number;
+  /** Sample chunks, per user and minute. */
+  samples: number;
   /** Exports and full deletes, per user and hour. */
   wholeAccount: number;
 }
 
-const DEFAULT_RATE_LIMITS: AccountRateLimits = { address: 600, user: 300, wholeAccount: 20 };
+const DEFAULT_RATE_LIMITS: AccountRateLimits = {
+  address: 600,
+  user: 300,
+  costly: 60,
+  samples: 120,
+  wholeAccount: 20,
+};
 
 const userOf = (res: Response) => res.locals.userId as string;
 
@@ -34,7 +44,7 @@ function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
   throw new AccountError(400, 'invalid_request', 'The request is not valid', {
     issues: result.error.issues
       .slice(0, 10)
-      .map(({ path, message }) => ({ path: path.join('.'), message })),
+      .map(({ path, message }) => ({ path: path.join('.'), message: message.slice(0, 200) })),
   });
 }
 
@@ -50,6 +60,41 @@ function chunkIndex(req: Request): number {
     throw new AccountError(400, 'invalid_request', 'Invalid sample chunk');
   }
   return Number(index);
+}
+
+const exporting = new Set<string>();
+
+/** Waits until the client has taken what was sent, and gives up on one that stopped reading. */
+async function drained(res: Response) {
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      res.off('drain', finish).off('close', finish);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      res.destroy();
+      finish();
+    }, ACCOUNT_LIMITS.exportStallMs);
+    res.once('drain', finish).once('close', finish);
+  });
+}
+
+async function sendExport(res: Response) {
+  const records = getAccountStore().exportAll(userOf(res));
+  // Read one record first, so a storage failure is still a normal error reply.
+  let next = await records.next();
+  res.set({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Disposition': 'attachment; filename="paddleerg-data.json"',
+  });
+  res.write(`{"version":1,"exportedAt":${Date.now()},"records":[`);
+  for (let first = true; !next.done && !res.destroyed; first = false) {
+    if (!res.write((first ? '' : ',') + JSON.stringify(next.value))) await drained(res);
+    next = await records.next();
+  }
+  await records.return(undefined);
+  res.end(']}');
 }
 
 /** Never logs messages, bodies, IDs or stack traces: they can hold training data. */
@@ -107,6 +152,8 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     });
   const byUser = (_req: Request, res: Response) => userOf(res);
   const wholeAccount = limiter(rates.wholeAccount, 60, byUser);
+  const costly = limiter(rates.costly, 1, byUser);
+  const sampleWrites = limiter(rates.samples, 1, byUser);
   const body = (limit: string) => express.json({ limit });
 
   router.use((_req, res, next) => {
@@ -135,24 +182,16 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   });
 
   router.get('/account/export', wholeAccount, async (_req, res) => {
-    const records = getAccountStore().exportAll(userOf(res));
-    // Read one record first, so a storage failure is still a normal error reply.
-    let next = await records.next();
-    res.set({
-      'Content-Type': 'application/json; charset=utf-8',
-      'Content-Disposition': 'attachment; filename="paddleerg-data.json"',
-    });
-    res.write(`{"version":1,"exportedAt":${Date.now()},"records":[`);
-    for (let first = true; !next.done && !res.destroyed; first = false) {
-      if (!res.write((first ? '' : ',') + JSON.stringify(next.value))) {
-        await new Promise<void>((resolve) => {
-          res.once('drain', resolve);
-          res.once('close', resolve);
-        });
-      }
-      next = await records.next();
+    const userId = userOf(res);
+    if (exporting.has(userId) || exporting.size >= ACCOUNT_LIMITS.exports) {
+      throw new AccountError(429, 'busy', 'An export is already running. Try again soon');
     }
-    res.end(']}');
+    exporting.add(userId);
+    try {
+      await sendExport(res);
+    } finally {
+      exporting.delete(userId);
+    }
   });
 
   router.delete('/account/data', wholeAccount, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
@@ -161,12 +200,12 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     res.status(done ? 200 : 202).json({ done });
   });
 
-  router.get('/workouts', async (req, res) => {
+  router.get('/workouts', costly, async (req, res) => {
     const { limit, cursor } = parse(listQuery, req.query);
     res.json(await getAccountStore().listWorkouts(userOf(res), limit, cursor));
   });
 
-  router.put('/workouts/:id', body(ACCOUNT_LIMITS.recordBody), async (req, res) => {
+  router.put('/workouts/:id', costly, body(ACCOUNT_LIMITS.recordBody), async (req, res) => {
     const id = workoutId(req);
     const upload = parse(workoutUpload, req.body);
     const store = getAccountStore();
@@ -177,6 +216,7 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
 
   router.put(
     '/workouts/:id/samples/:index',
+    sampleWrites,
     body(ACCOUNT_LIMITS.samplesBody),
     async (req, res) => {
       const id = workoutId(req);

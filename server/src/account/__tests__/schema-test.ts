@@ -41,6 +41,13 @@ test('rejects oversized and deeply nested results', () => {
   expect(accepts({ ...full, notes: 'x'.repeat(2001) })).toBe(false);
 });
 
+test('an oversized array is refused without checking its items', () => {
+  const full = workout(600);
+  const input = { ...full, detail: { ...full.detail, pauses: Array(200_000).fill(0) } };
+  const result = workoutUpload.safeParse(input);
+  expect(result.error?.issues.map((i) => i.message)).toEqual(['Must have 0 to 2000 items']);
+});
+
 test('sample columns must line up', () => {
   const uploadId = 'b3f0f1de-52a4-4a3c-9c53-0f6b7f0e6a11';
   const ok = (samples: unknown) => samplesUpload.safeParse({ uploadId, samples }).success;

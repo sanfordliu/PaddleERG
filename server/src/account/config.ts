@@ -33,6 +33,10 @@ export const ACCOUNT_LIMITS = {
   samples: 18_000_000,
   /** Unfinished uploads older than this are removed. The device still has its copy. */
   openUploadDays: 30,
+  /** Exports running at once on this server. Each user can have one. */
+  exports: 3,
+  /** An export is dropped when the download makes no progress for this long. */
+  exportStallMs: 30_000,
   recordBody: '512kb',
   samplesBody: '150kb',
   smallBody: '32kb',

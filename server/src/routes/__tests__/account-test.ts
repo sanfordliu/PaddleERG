@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { connect, type AddressInfo } from 'net';
 import { DynamoDBClient } from '@aws-sdk/client-dynamodb';
 import { DynamoDBDocumentClient, QueryCommand, UpdateCommand } from '@aws-sdk/lib-dynamodb';
 import type { Express } from 'express';
@@ -12,6 +13,7 @@ import {
   trustTestKeys,
   workout,
 } from '../../account/__tests__/fixtures';
+import { ACCOUNT_LIMITS } from '../../account/config';
 import { AccountStore, getAccountStore } from '../../account/store';
 import { createApp } from '../../app';
 
@@ -123,7 +125,7 @@ describe('before the store is reached', () => {
   test('limits are per user, with a tighter one for whole-account requests', async () => {
     jest.spyOn(AccountStore.prototype, 'usage').mockResolvedValue({ workouts: 0, samples: 0, deleting: false });
     jest.spyOn(AccountStore.prototype, 'deleteEverything').mockResolvedValue(true);
-    const app = createApp({ address: 6, user: 3, wholeAccount: 1 });
+    const app = createApp({ address: 6, user: 3, costly: 9, samples: 9, wholeAccount: 1 });
     const a = client(app, 'user-a');
     const confirm = { confirm: 'delete-all-my-data' };
     await a.send('delete', '/account/data', confirm).expect(200);
@@ -133,6 +135,67 @@ describe('before the store is reached', () => {
     await client(app, 'user-b').send('get', '/account').expect(200);
     await client(app, 'user-b').send('get', '/account').expect(200);
     await client(app, 'user-c').send('get', '/account').expect(429);
+  });
+
+  test('lists and new uploads have their own lower limit', async () => {
+    jest.spyOn(AccountStore.prototype, 'listWorkouts').mockResolvedValue({ workouts: [], cursor: null });
+    const app = createApp({ address: 99, user: 99, costly: 2, samples: 1, wholeAccount: 9 });
+    const a = client(app, 'user-a');
+    await a.send('get', '/workouts').expect(200);
+    await a.send('put', '/workouts/workout-1', {}).expect(400);
+    await a.send('get', '/workouts').expect(429);
+    await a.send('put', '/workouts/workout-1/samples/0', {}).expect(400);
+    await a.send('put', '/workouts/workout-1/samples/0', {}).expect(429);
+  });
+
+  test('a user can run only one export at a time', async () => {
+    let finish = () => {};
+    const waiting = new Promise<void>((resolve) => (finish = resolve));
+    const started = new Promise<void>((resolve) => {
+      jest.spyOn(AccountStore.prototype, 'exportAll').mockImplementation(async function* () {
+        resolve();
+        await waiting;
+        yield { type: 'other' };
+      });
+    });
+    const { send } = client(createApp(), 'user-a');
+    const first = send('get', '/account/export').then((res) => res);
+    await started;
+    await send('get', '/account/export').expect(429);
+    finish();
+    expect((await first).body.records).toEqual([{ type: 'other' }]);
+    await send('get', '/account/export').expect(200);
+  });
+
+  test('an export that is no longer being read is dropped', async () => {
+    const limits = ACCOUNT_LIMITS as { exportStallMs: number };
+    const normal = limits.exportStallMs;
+    limits.exportStallMs = 100;
+    let sent = 0;
+    let closed = false;
+    jest.spyOn(AccountStore.prototype, 'exportAll').mockImplementation(async function* () {
+      try {
+        for (; sent < 1000; sent++) yield { type: 'other', text: 'x'.repeat(1_000_000) };
+      } finally {
+        closed = true;
+      }
+    });
+    const server = createApp().listen(0);
+    try {
+      const { port } = server.address() as AddressInfo;
+      const socket = connect(port, '127.0.0.1').on('error', () => {});
+      socket.pause();
+      socket.write(
+        `GET /api/account/export HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer ${token('user-a')}\r\n\r\n`
+      );
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(closed).toBe(true);
+      expect(sent).toBeLessThan(100);
+      socket.destroy();
+    } finally {
+      limits.exportStallMs = normal;
+      server.close();
+    }
   });
 
   test('failures are logged without personal data', async () => {
@@ -195,7 +258,13 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     trustTestKeys();
     await createLocalTable(endpoint!, table);
     db = DynamoDBDocumentClient.from(new DynamoDBClient({ region: 'us-east-1', endpoint }));
-    app = createApp({ address: 10_000, user: 10_000, wholeAccount: 100 });
+    app = createApp({
+      address: 10_000,
+      user: 10_000,
+      costly: 10_000,
+      samples: 10_000,
+      wholeAccount: 100,
+    });
   });
 
   beforeEach(() => {
@@ -319,6 +388,9 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
   test('a corrected upload replaces an unfinished one and leaves nothing behind', async () => {
     const old = (await a.send('put', `/workouts/${id}`, workout(1300))).body.uploadId;
     await a.send('put', `/workouts/${id}/samples/0`, { uploadId: old, samples: samples(600) });
+    await a.send('put', `/workouts/${id}`, workout(700)).expect(200);
+    // Summary, detail and usage: the old chunk is gone before the new upload is finished.
+    expect(await itemsOf(userA)).toHaveLength(3);
     await a.save(id, 700);
     const late = { uploadId: old, samples: samples(600) };
     expect((await a.send('put', `/workouts/${id}/samples/0`, late).expect(409)).body.code).toBe('stale_upload');
@@ -441,7 +513,10 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     const { records } = res.body;
     const saved = records.find((r: { id?: string }) => r.id === id);
     expect(saved).toMatchObject({ complete: true, notes: 'private note', detail: workout(700).detail });
-    expect(saved.samples).toEqual([samples(600), samples(100, 600)]);
+    expect(records.filter((r: { type: string }) => r.type === 'samples')).toEqual([
+      { type: 'samples', workoutId: id, index: 0, samples: samples(600) },
+      { type: 'samples', workoutId: id, index: 1, samples: samples(100, 600) },
+    ]);
     expect(records.find((r: { id?: string }) => r.id === open)).toMatchObject({ complete: false });
     expect(records).toContainEqual({ type: 'other', sk: 'USAGE', workouts: 2, samples: 705 });
   });

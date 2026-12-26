@@ -19,6 +19,14 @@ const amount = z
   .max(1e9)
   .transform((v) => Math.round(v * 1000) / 1000);
 const reading = amount.nullable();
+/** Checks the length first. A plain array schema would check every item of an oversized one. */
+const list = <T extends z.ZodType>(item: T, min: number, max: number) =>
+  z
+    .custom<z.input<T>[]>(
+      (v) => Array.isArray(v) && v.length >= min && v.length <= max,
+      `Must have ${min} to ${max} items`
+    )
+    .pipe(z.array(item));
 const text = (max: number) => z.string().max(max);
 const sport = z.string().regex(/^[A-Za-z]{1,40}$/);
 const effort = z.number().min(0).max(10).multipleOf(0.5);
@@ -92,18 +100,18 @@ export const structuredWorkout = z.strictObject({
   version: z.literal(1),
   id: text(64),
   name: text(60),
-  blocks: z
-    .array(
-      z.strictObject({
-        repeat: count(1, 99),
-        steps: z
-          .array(z.strictObject({ kind: stepKind, end: stepEnd, target: stepTarget.nullable() }))
-          .min(1)
-          .max(20),
-      })
-    )
-    .min(1)
-    .max(50),
+  blocks: list(
+    z.strictObject({
+      repeat: count(1, 99),
+      steps: list(
+        z.strictObject({ kind: stepKind, end: stepEnd, target: stepTarget.nullable() }),
+        1,
+        20
+      ),
+    }),
+    1,
+    50
+  ),
   skipLastRest: z.boolean(),
 });
 
@@ -123,9 +131,9 @@ const stepResult = z.strictObject({
 });
 
 const detail = z.strictObject({
-  pauses: z.array(z.strictObject({ startedAt: time, endedAt: time })).max(2000),
+  pauses: list(z.strictObject({ startedAt: time, endedAt: time }), 0, 2000),
   structured: z
-    .strictObject({ workout: structuredWorkout, steps: z.array(stepResult).max(500) })
+    .strictObject({ workout: structuredWorkout, steps: list(stepResult, 0, 500) })
     .nullable(),
   /** Heart rate zones and targets in use at the time. */
   bands: versionedJson(8192).nullable(),
@@ -155,7 +163,7 @@ export const workoutChanges = z
   .partial()
   .refine((v) => Object.keys(v).length > 0, 'Must change at least one field');
 
-const column = z.array(reading).max(SAMPLES_PER_CHUNK);
+const column = list(reading, 1, SAMPLES_PER_CHUNK);
 const readingColumns = Object.fromEntries(
   Object.keys(SAMPLE_COLUMNS)
     .filter((name) => name !== 't')
@@ -167,7 +175,7 @@ const uploadId = z.uuid();
 export const samplesUpload = z.strictObject({
   uploadId,
   samples: z
-    .strictObject({ t: z.array(time).min(1).max(SAMPLES_PER_CHUNK), ...readingColumns })
+    .strictObject({ t: list(time, 1, SAMPLES_PER_CHUNK), ...readingColumns })
     .refine(
       (s) => Object.values(s).every((values) => !values || values.length === s.t.length),
       'Every column must have the same length'
@@ -178,7 +186,7 @@ export const completeUpload = z.strictObject({ uploadId });
 export const deleteEverything = z.strictObject({ confirm: z.literal('delete-all-my-data') });
 
 export const listQuery = z.object({
-  limit: z.coerce.number().int().min(1).max(100).default(50),
+  limit: z.coerce.number().int().min(1).max(50).default(25),
   cursor: z
     .string()
     .regex(/^\d{13}\.[A-Za-z0-9_-]{8,64}$/)
