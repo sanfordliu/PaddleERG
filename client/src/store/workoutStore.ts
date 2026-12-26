@@ -3,6 +3,15 @@ import { create } from 'zustand';
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { getBleAdapter, getHrBleAdapter } from '@/src/ble/adapter';
 import { parseFtmsNotification, bytesToHex } from '@/src/ble/ftms';
+import {
+  readRecording,
+  readSavedWorkout,
+  toSavedWorkout,
+  trackRecording,
+  type SavedWorkout,
+  type SessionRecording,
+  type WorkoutDetails,
+} from '@/src/store/workoutRecord';
 import type {
   BleDeviceInfo,
   ConnectionState,
@@ -100,11 +109,13 @@ interface WorkoutState {
   countdown: number | null;
   gattServices: GattServiceInfo[];
   notificationLog: NotificationLogEntry[];
-  lastSavedSummary: WorkoutSummary | null;
+  /** Real start time, pauses and heart rate source. `startedAt` above moves on resume. */
+  recording: SessionRecording | null;
+  lastSavedSummary: WorkoutSummary | SavedWorkout | null;
   /** True after Save; Resume is unavailable until Discard or a new workout. */
   sessionSaved: boolean;
   /** Device-local workouts stored by Save for a later history feature. */
-  savedWorkouts: WorkoutSummary[];
+  savedWorkouts: SavedWorkout[];
 
   chooseFtmsDevice: () => Promise<void>;
   chooseHrDevice: () => Promise<void>;
@@ -125,7 +136,7 @@ interface WorkoutState {
   /** End the live session and open the summary without saving or sharing. */
   finishWorkout: () => void;
   /** Persist the finished summary on this device. */
-  saveWorkout: () => void;
+  saveWorkout: (details: WorkoutDetails) => void;
   /** Discard the live session after the user confirms. Keeps previously saved workouts. */
   discardWorkout: () => void;
   /** Leave a saved summary and return to idle without deleting saved workouts. */
@@ -536,6 +547,7 @@ export const useWorkoutStore = create<WorkoutState>()(
       countdown: null,
       gattServices: [],
       notificationLog: [],
+      recording: null,
       lastSavedSummary: null,
       sessionSaved: false,
       savedWorkouts: [],
@@ -729,12 +741,14 @@ export const useWorkoutStore = create<WorkoutState>()(
         set({ ...finished, sessionSaved: false, error: null });
       },
 
-      saveWorkout() {
-        const { phase, lastSavedSummary, sessionSaved, savedWorkouts } = get();
+      saveWorkout(details) {
+        const { phase, lastSavedSummary, sessionSaved, savedWorkouts, recording } = get();
         if (phase !== 'finished' || !lastSavedSummary || sessionSaved) return;
+        const saved = toSavedWorkout(lastSavedSummary, recording, details);
         set({
           sessionSaved: true,
-          savedWorkouts: [...savedWorkouts, lastSavedSummary],
+          lastSavedSummary: saved,
+          savedWorkouts: [...savedWorkouts, saved],
         });
       },
 
@@ -781,6 +795,7 @@ export const useWorkoutStore = create<WorkoutState>()(
         lastSavedSummary: s.lastSavedSummary,
         sessionSaved: s.sessionSaved,
         savedWorkouts: s.savedWorkouts,
+        recording: s.recording,
       }),
       merge: (persisted, current) => {
         const p = persisted as Partial<WorkoutState> | undefined;
@@ -794,8 +809,11 @@ export const useWorkoutStore = create<WorkoutState>()(
           frozenElapsedMs: p.frozenElapsedMs ?? current.frozenElapsedMs,
           intervalRun: p.intervalRun ?? current.intervalRun,
           lastSavedSummary: p.lastSavedSummary !== undefined ? p.lastSavedSummary : current.lastSavedSummary,
+          recording: readRecording(p),
           sessionSaved: p.sessionSaved ?? current.sessionSaved,
-          savedWorkouts: Array.isArray(p.savedWorkouts) ? p.savedWorkouts : current.savedWorkouts,
+          savedWorkouts: Array.isArray(p.savedWorkouts)
+            ? p.savedWorkouts.map(readSavedWorkout)
+            : current.savedWorkouts,
         };
       },
       onRehydrateStorage: () => (_state, error) => {
@@ -806,3 +824,8 @@ export const useWorkoutStore = create<WorkoutState>()(
     }
   )
 );
+
+useWorkoutStore.subscribe((next, prev) => {
+  const recording = trackRecording(prev, next);
+  if (recording !== next.recording) useWorkoutStore.setState({ recording });
+});

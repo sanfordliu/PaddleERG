@@ -4,6 +4,7 @@ import { Button, Text, TextInput, useTheme } from 'react-native-paper';
 import { SelectMenu } from '@/src/components/SelectMenu';
 import { HrZonesRow } from '@/src/components/settings/HrZonesRow';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
+import { TrainingBandsSection } from '@/src/components/settings/TrainingBandsSection';
 import { TargetRow } from '@/src/components/settings/TargetRow';
 import { ageFromBirthYear } from '@/src/metrics/bandDefaults';
 import { TARGET_METRIC_IDS, type BandableMetricId } from '@/src/metrics/bands';
@@ -126,6 +127,8 @@ export function AthleteTab() {
         </View>
       </SettingsSection>
 
+      <TrainingBandsSection />
+
       <SettingsSection
         title="Heart rate zones"
         hint="The heart-rate tile is colored by intensity zone, from gray (easy) to red (max).">
@@ -154,11 +157,11 @@ export function AthleteTab() {
           textColor={theme.colors.onSurface}
           onPress={() => applyDefaults(sportType, true)}
           style={styles.reset}>
-          Reset all zones and targets to profile defaults
+          Clear all my custom zones and targets
         </Button>
         <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-          Coaching heuristics, not medical advice. Zones and targets follow your profile until you
-          edit them.
+          Coaching heuristics, not medical advice. Zones and targets follow your profile and workouts
+          until you edit them.
         </Text>
       </View>
     </View>

@@ -9,6 +9,7 @@ module.exports = {
     'src/ble/constants.ts',
     'src/strava/config.ts',
     'src/strava/tcx.ts',
+    'src/auth/**/*.{ts,tsx}',
     'src/components/settings/numberInput.ts',
     'src/store/workoutSession.ts',
     'src/workouts/core/**/*.ts',

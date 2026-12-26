@@ -1,0 +1,154 @@
+import {
+  completePasskeySignIn,
+  completeWebAuthnRegistration,
+  confirmEmailOtp,
+  confirmForgotPassword,
+  confirmSignUp,
+  forgotPassword,
+  globalSignOut,
+  refreshTokens,
+  resendConfirmation,
+  signInWithPassword,
+  signUp,
+  startEmailOtp,
+  startPasskeySignIn,
+  startWebAuthnRegistration,
+} from '../idp';
+
+function jsonResponse(body: unknown, status = 200) {
+  return {
+    ok: status >= 200 && status < 300,
+    status,
+    json: async () => body,
+  } as Response;
+}
+
+describe('cognito idp client', () => {
+  const prev = { ...process.env };
+  const fetchMock = jest.fn();
+
+  beforeEach(() => {
+    process.env.COGNITO_REGION = 'us-east-1';
+    process.env.COGNITO_USER_POOL_ID = 'pool';
+    process.env.COGNITO_CLIENT_ID = 'cid';
+    process.env.COGNITO_CLIENT_SECRET = 'csecret';
+    process.env.COGNITO_DOMAIN = 'paddleerg.auth.us-east-1.amazoncognito.com';
+    global.fetch = fetchMock as unknown as typeof fetch;
+  });
+
+  afterEach(() => {
+    process.env = { ...prev };
+    fetchMock.mockReset();
+  });
+
+  test('signUp posts SecretHash and email', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ UserConfirmed: false }));
+    await expect(signUp('a@b.c', 'Abcdefg1')).resolves.toEqual({ userConfirmed: false });
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.Username).toBe('a@b.c');
+    expect(body.SecretHash).toBeTruthy();
+  });
+
+  test('password sign-in maps tokens', async () => {
+    const idToken = `h.${Buffer.from(JSON.stringify({ email: 'a@b.c', sub: 's', 'cognito:username': 'a@b.c' })).toString('base64url')}.s`;
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        AuthenticationResult: {
+          AccessToken: 'access',
+          IdToken: idToken,
+          RefreshToken: 'refresh',
+          ExpiresIn: 60,
+        },
+      })
+    );
+    const outcome = await signInWithPassword('a@b.c', 'Abcdefg1');
+    expect(outcome.kind).toBe('tokens');
+    if (outcome.kind === 'tokens') {
+      expect(outcome.tokens.email).toBe('a@b.c');
+      expect(outcome.tokens.accessToken).toBe('access');
+    }
+  });
+
+  test('email OTP returns a challenge', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        ChallengeName: 'EMAIL_OTP',
+        Session: 'sess',
+        ChallengeParameters: { CODE_DELIVERY_DESTINATION: 'a***@b.c' },
+      })
+    );
+    const outcome = await startEmailOtp('a@b.c');
+    expect(outcome).toMatchObject({
+      kind: 'challenge',
+      challenge: { challengeName: 'EMAIL_OTP', session: 'sess' },
+    });
+  });
+
+  test('confirm email OTP maps tokens', async () => {
+    const idToken = `h.${Buffer.from(JSON.stringify({ email: 'a@b.c' })).toString('base64url')}.s`;
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        AuthenticationResult: { AccessToken: 'a', IdToken: idToken, RefreshToken: 'r', ExpiresIn: 10 },
+      })
+    );
+    const outcome = await confirmEmailOtp('a@b.c', 'sess', '123456');
+    expect(outcome.kind).toBe('tokens');
+  });
+
+  test('passkey start and complete', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        ChallengeName: 'WEB_AUTHN',
+        Session: 'sess',
+        ChallengeParameters: { CREDENTIAL_REQUEST_OPTIONS: '{"challenge":"abc"}' },
+      })
+    );
+    const start = await startPasskeySignIn('a@b.c');
+    expect(start.kind).toBe('challenge');
+
+    const idToken = `h.${Buffer.from(JSON.stringify({ email: 'a@b.c' })).toString('base64url')}.s`;
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        AuthenticationResult: { AccessToken: 'a', IdToken: idToken, ExpiresIn: 10 },
+      })
+    );
+    const done = await completePasskeySignIn('a@b.c', 'sess', { id: 'cred' });
+    expect(done.kind).toBe('tokens');
+  });
+
+  test('maps Cognito API errors', async () => {
+    fetchMock.mockResolvedValue(
+      jsonResponse({ __type: 'NotAuthorizedException', message: 'Incorrect username or password.' }, 400)
+    );
+    await expect(signInWithPassword('a@b.c', 'bad')).rejects.toMatchObject({
+      code: 'NotAuthorizedException',
+    });
+  });
+
+  test('refresh keeps previous refresh token when omitted', async () => {
+    const idToken = `h.${Buffer.from(JSON.stringify({ email: 'a@b.c', sub: 's' })).toString('base64url')}.s`;
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        AuthenticationResult: { AccessToken: 'a2', IdToken: idToken, ExpiresIn: 10 },
+      })
+    );
+    const tokens = await refreshTokens('old-refresh', 'a@b.c');
+    expect(tokens.refreshToken).toBe('old-refresh');
+  });
+
+  test('startWebAuthnRegistration requires options', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({ CredentialCreationOptions: { challenge: 'x' } }));
+    await expect(startWebAuthnRegistration('access')).resolves.toEqual({ challenge: 'x' });
+  });
+
+  test('confirm, resend, forgot, register, and sign-out call Cognito', async () => {
+    fetchMock.mockResolvedValue(jsonResponse({}));
+    await confirmSignUp('a@b.c', '123456');
+    await resendConfirmation('a@b.c');
+    await forgotPassword('a@b.c');
+    await confirmForgotPassword('a@b.c', '123456', 'Abcdefg1');
+    await completeWebAuthnRegistration('access', { id: 'cred' });
+    await globalSignOut('access');
+    expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+});

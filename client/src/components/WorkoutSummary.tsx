@@ -1,4 +1,5 @@
-import { StyleSheet, View } from 'react-native';
+import { useState } from 'react';
+import { Pressable, StyleSheet, View } from 'react-native';
 import { Button, Switch, Text, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
 import { StravaConnectButton } from '@/src/components/StravaConnectButton';
@@ -10,6 +11,7 @@ import {
 } from '@/src/store/saveShare';
 import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
 import { useStravaStore } from '@/src/store/stravaStore';
+import { EFFORT_OPTIONS, effortLabel } from '@/src/store/workoutRecord';
 import { space } from '@/src/theme';
 import type { LiveMetrics, WorkoutSample } from '@/src/ble/types';
 
@@ -19,10 +21,13 @@ interface Props {
     endedAt: number;
     metrics: LiveMetrics;
     samples: WorkoutSample[];
+    effortRating?: number | null;
   };
+  /** Real start time. `workout.startedAt` moves when an unsaved workout is resumed. */
+  startedAt: number;
   saved: boolean;
   canResume: boolean;
-  onSave: () => void;
+  onSave: (effortRating: number | null) => void;
   onRetryShare: () => void;
   onDiscard: () => void;
   onResume: () => void;
@@ -43,9 +48,55 @@ function SummaryRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-/** Finished-workout summary. Metrics stay on the board behind this panel. */
+/** One optional tap. Tapping the chosen value again clears it. */
+function EffortPicker({
+  value,
+  onChange,
+}: {
+  value: number | null;
+  onChange: (value: number | null) => void;
+}) {
+  const theme = useTheme();
+  return (
+    <View style={styles.effort}>
+      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+        How hard was it? (optional)
+      </Text>
+      <View style={styles.effortRow} accessibilityRole="radiogroup">
+        {EFFORT_OPTIONS.map((o) => {
+          const selected = o.value === value;
+          return (
+            <Pressable
+              key={o.value}
+              onPress={() => onChange(selected ? null : o.value)}
+              accessibilityRole="radio"
+              accessibilityState={{ checked: selected }}
+              accessibilityLabel={`Effort: ${o.label}`}
+              style={[
+                styles.effortOption,
+                {
+                  backgroundColor: selected ? theme.colors.secondary : theme.colors.surfaceVariant,
+                  borderRadius: theme.roundness,
+                },
+              ]}>
+              <Text
+                variant="labelMedium"
+                numberOfLines={1}
+                style={{ color: selected ? theme.colors.onSecondary : theme.colors.onSurface }}>
+                {o.label}
+              </Text>
+            </Pressable>
+          );
+        })}
+      </View>
+    </View>
+  );
+}
+
+/** Finished-workout summary. On small screens it replaces the metric tiles. */
 export function WorkoutSummary({
   workout,
+  startedAt,
   saved,
   canResume,
   onSave,
@@ -55,6 +106,8 @@ export function WorkoutSummary({
   onDone,
 }: Props) {
   const theme = useTheme();
+  const [effort, setEffort] = useState<number | null>(null);
+  const savedEffort = saved ? effortLabel(workout.effortRating) : null;
   const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
   const setShareOnSave = useSharePreferenceStore((s) => s.setShareOnSave);
   const tokens = useStravaStore((s) => s.tokens);
@@ -69,7 +122,7 @@ export function WorkoutSummary({
       ? `${Math.round(workout.metrics.distanceMeters)} m`
       : '—';
   const pace = formatPace(workout.metrics.averagePaceSecondsPer500m);
-  const when = new Date(workout.startedAt).toLocaleString();
+  const when = new Date(startedAt).toLocaleString();
 
   return (
     <View
@@ -102,7 +155,10 @@ export function WorkoutSummary({
         <SummaryRow label="Duration" value={formatDuration(elapsed)} />
         <SummaryRow label="Distance" value={distance} />
         <SummaryRow label="Avg pace" value={pace === '—' ? '—' : `${pace} /500m`} />
+        {savedEffort ? <SummaryRow label="Effort" value={savedEffort} /> : null}
       </View>
+
+      {!saved ? <EffortPicker value={effort} onChange={setEffort} /> : null}
 
       {!saved ? (
         <View
@@ -152,7 +208,7 @@ export function WorkoutSummary({
         {!saved ? (
           <Button
             mode="contained"
-            onPress={onSave}
+            onPress={() => onSave(effort)}
             accessibilityLabel="Save workout">
             Save
           </Button>
@@ -196,6 +252,15 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     alignItems: 'baseline',
     gap: space.md,
+  },
+  effort: { gap: space.xs },
+  effortRow: { flexDirection: 'row', gap: space.xs },
+  effortOption: {
+    flexGrow: 1,
+    paddingHorizontal: space.xs,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   shareToggle: {
     flexDirection: 'row',
