@@ -25,7 +25,8 @@ Monorepo:
 - Workouts saved to the account once storage is set up: kept on the device until the server confirms them, retried after a lost connection, and shown in History with interval results. Until then, saving stays on the device
 - Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
-- Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate)
+- Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate). On the web, sign-in uses an httpOnly session cookie; native apps keep bearer tokens
+- Account-backed settings, athlete profile, tile layout, training bands, workout library, and Strava connection when storage is configured
 - Production deploy on AWS Lightsail (auto on push to `main`)
 
 ## What’s still left to do
@@ -75,6 +76,8 @@ STRAVA_REDIRECT_URI=http://localhost:8788/strava/callback
 CLIENT_RETURN_URL=http://localhost:8081
 CORS_ORIGINS=http://localhost:8081
 PORT=8788
+# Account storage: base64-encoded 32-byte key for encrypting Strava tokens at rest (see server/.env.example)
+# TOKEN_ENCRYPTION_KEY=
 ```
 
 ```bash
@@ -88,8 +91,15 @@ EXPO_PUBLIC_API_URL=http://localhost:8788
 2. Strava redirects to `GET {API}/strava/callback`
 3. Server exchanges the code (with client secret) and stores tokens under a one-time `sid`
 4. Browser returns to `{CLIENT_RETURN_URL}/strava-callback?sid=…`
-5. App calls `GET {API}/strava/session/:sid` once and saves athlete tokens locally
-6. Uploads go **client → Strava**; token refresh goes through the server
+5. With account storage and a signed-in user, the server saves Strava on the account; otherwise the app calls `GET {API}/strava/session/:sid` once and saves tokens locally
+6. Uploads go **client → Strava** when tokens are on the device, or **client → server → Strava** when the account holds the connection; token refresh goes through the server
+
+### Sign-in (web)
+
+1. `POST {API}/auth/signin/...` returns `{status: "signed_in", user}` and sets `paddleerg_sid` (not tokens in the browser)
+2. `GET {API}/auth/me` with credentials returns the current user
+3. Legacy bearer tokens in `localStorage` are migrated once via `POST {API}/auth/import`
+4. Social OAuth uses `POST {API}/auth/session/:sid/claim` instead of redeeming tokens in the page
 
 ## Deploy to AWS Lightsail
 

@@ -7,22 +7,36 @@ interface Stored {
   complete: boolean;
 }
 
+interface JsonDoc {
+  version: number;
+  updatedAt: number;
+  data: unknown;
+}
+
 const PER_CHUNK = 600;
 
 /** The account API in memory, with the real server's checks on what is sent. */
 export function createFakeServer() {
   let uploads = 0;
   const users = new Map<string, Map<string, Stored>>();
+  const docs = new Map<string, Map<string, JsonDoc>>();
   const server = {
     storage: true as boolean,
     offline: false,
-    /** Answers instead of the API when it returns something. */
     intercept: null as ((method: string, path: string) => [number, object] | 'drop' | null) | null,
     requests: [] as { user: string | null; method: string; path: string }[],
     workouts: (user: string) =>
       [...(users.get(user) ?? new Map<string, Stored>())].filter(([, w]) => w.complete),
     fetch,
   };
+
+  function docStore(user: string) {
+    const existing = docs.get(user);
+    if (existing) return existing;
+    const created = new Map<string, JsonDoc>();
+    docs.set(user, created);
+    return created;
+  }
 
   function answer(user: string, method: string, path: string, body: any): [number, object?] {
     const mine = users.get(user) ?? new Map<string, Stored>();
@@ -64,6 +78,39 @@ export function createFakeServer() {
     return [200, {}];
   }
 
+  function answerDocument(
+    user: string,
+    method: string,
+    key: string,
+    body: { version?: number | null; [k: string]: unknown } | null
+  ): [number, object?] {
+    const store = docStore(user);
+    if (method === 'GET') {
+      const item = store.get(key);
+      return [200, item ?? (null as unknown as object)];
+    }
+    if (method === 'DELETE') {
+      store.delete(key);
+      return [204];
+    }
+    const expected = body?.version ?? null;
+    const current = store.get(key);
+    if (expected != null && current && current.version !== expected) {
+      return [409, { error: 'conflict', code: 'document_conflict' }];
+    }
+    const next = {
+      version: (current?.version ?? 0) + 1,
+      updatedAt: Date.now(),
+      data: body && key === 'settings' ? { shareOnSave: body.shareOnSave, stravaSportType: body.stravaSportType }
+        : body && key === 'profile' ? { profile: body.profile, bands: body.bands, hrZones: body.hrZones }
+        : body && key === 'layout' ? { tileIds: body.tileIds }
+        : body && key === 'training' ? body
+        : body?.workout ?? body,
+    };
+    store.set(key, next);
+    return [200, { version: next.version, updatedAt: next.updatedAt }];
+  }
+
   async function fetch(url: string, init: RequestInit = {}): Promise<Response> {
     const { pathname, search } = new URL(url, 'http://localhost');
     const method = init.method ?? 'GET';
@@ -76,6 +123,13 @@ export function createFakeServer() {
     let reply: [number, object?];
     if (special) reply = special;
     else if (pathname === '/api/config') reply = [200, { storage: server.storage }];
+    else if (pathname === '/auth/me') reply = user ? [200, { user: { userId: user, email: null } }] : [401, { error: 'Sign in', code: 'unauthorized' }];
+    else if (pathname === '/api/settings') reply = user ? answerDocument(user, method, 'settings', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
+    else if (pathname === '/api/profile') reply = user ? answerDocument(user, method, 'profile', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
+    else if (pathname === '/api/layout') reply = user ? answerDocument(user, method, 'layout', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
+    else if (pathname === '/api/training') reply = user ? answerDocument(user, method, 'training', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
+    else if (pathname === '/api/library') reply = user ? [200, { workouts: [] }] : [401, { error: 'Sign in', code: 'unauthorized' }];
+    else if (pathname === '/api/strava') reply = user ? (method === 'DELETE' ? [204] : [200, { connected: false, athleteId: null }]) : [401, { error: 'Sign in', code: 'unauthorized' }];
     else if (!pathname.startsWith('/api/workouts')) reply = [200, { configured: true, methods: {} }];
     else if (!user) reply = [401, { error: 'Sign in', code: 'unauthorized' }];
     else {
@@ -88,7 +142,7 @@ export function createFakeServer() {
       ok: status < 400,
       headers: new Headers(),
       text: async () => (body === undefined ? '' : JSON.stringify(body)),
-      json: async () => JSON.parse(JSON.stringify(body)),
+      json: async () => (body === undefined ? null : JSON.parse(JSON.stringify(body))),
     } as Response;
   }
 

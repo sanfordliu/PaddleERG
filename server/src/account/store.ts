@@ -8,6 +8,7 @@ import {
 import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
 import {
   BatchWriteCommand,
+  DeleteCommand,
   DynamoDBDocumentClient,
   GetCommand,
   QueryCommand,
@@ -26,6 +27,8 @@ import {
   SAMPLES_PER_CHUNK,
   type SampleChunk,
 } from './samples';
+import { openUserPayload, sealUserPayload } from './crypto';
+import { getTableBudget, withTableBudget } from './tableBudget';
 import type { WorkoutChanges, WorkoutUpload } from './schema';
 
 /**
@@ -57,6 +60,17 @@ const detailKey = (id: string, uploadId: string) => `DETAIL#${id}#${uploadId}`;
 const samplesKey = (id: string, uploadId: string, index: number) =>
   `SAMPLES#${id}#${uploadId}#${String(index).padStart(4, '0')}`;
 const partsKey = (id: string, uploadId: string) => `PARTS#${id}#${uploadId}`;
+export const SETTINGS_KEY = 'SETTINGS#prefs';
+export const PROFILE_KEY = 'PROFILE#athlete';
+export const LAYOUT_KEY = 'LAYOUT#tiles';
+export const TRAINING_KEY = 'TRAINING#state';
+export const STRAVA_KEY = 'STRAVA#tokens';
+export const SESSION_GSI_PK = (sid: string) => `SESS#${sid}`;
+export const SESSION_GSI_SK = 'v1';
+export const sessionUserKey = (sid: string) => `SESSION#${sid}`;
+export const libraryKey = (id: string) => `LIBRARY#${id}`;
+export const bandChangeKey = (kind: string, at: number) =>
+  `BANDCHG#${kind}#${String(at).padStart(13, '0')}`;
 const listKey = (state: string, time: number, id: string) =>
   `${state}${String(time).padStart(13, '0')}#${id}`;
 
@@ -482,6 +496,32 @@ export class AccountStore {
       } else if (kind === 'SAMPLES') {
         const samples = decodeSamples(item.data as Uint8Array);
         yield { type: 'samples', workoutId, uploadId, index: Number(index), samples };
+      } else if (kind === 'STRAVA') {
+        continue;
+      } else if (kind === 'SETTINGS' || kind === 'PROFILE' || kind === 'LAYOUT' || kind === 'TRAINING') {
+        yield {
+          type: kind.toLowerCase(),
+          key: sk,
+          version: item.version,
+          updatedAt: item.updatedAt,
+          data: unpack(item.data as Uint8Array),
+        };
+      } else if (kind === 'LIBRARY') {
+        yield {
+          type: 'library',
+          workoutId: workoutId,
+          version: item.version,
+          updatedAt: item.updatedAt,
+          data: unpack(item.data as Uint8Array),
+        };
+      } else if (kind === 'BANDCHG') {
+        yield {
+          type: 'band_change',
+          kind: workoutId,
+          at: Number(uploadId),
+          version: item.version,
+          data: unpack(item.data as Uint8Array),
+        };
       } else {
         yield { type: 'other', key: sk, ...item };
       }
@@ -505,17 +545,28 @@ export class AccountStore {
     );
     // Checked with every batch. If another request finishes the delete first, this one stops
     // instead of removing workouts saved afterwards.
-    const stillDeleting = {
-      ConditionExpression: 'deletingAt = :marker',
-      ExpressionAttributeValues: { ':marker': Attributes?.deletingAt },
+    const marker = Attributes?.deletingAt as number | undefined;
+    const stillDeleting = async (): Promise<boolean> => {
+      if (marker == null) return false;
+      const { Item } = await this.db.send(
+        new GetCommand({
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: USAGE },
+          ConsistentRead: true,
+        })
+      );
+      return Item?.deletingAt === marker;
     };
-    const remove = (keys: string[]) =>
-      this.transact([
-        { ConditionCheck: { ...key, ...stillDeleting } },
-        ...keys.map((sk) => ({
-          Delete: { TableName: this.table, Key: { pk: userKey(userId), sk } },
-        })),
-      ]);
+    const remove = async (keys: string[]) => {
+      if (!(await stillDeleting())) return true;
+      for (const sk of keys) {
+        if (sk.startsWith('SESSION#')) {
+          await this.deleteSessionToken(sk.slice('SESSION#'.length));
+        }
+      }
+      await this.deleteKeys(userId, keys);
+      return false;
+    };
 
     // Workouts go first, so none is ever visible with some of its samples missing.
     for (const prefix of ['WORKOUT#', '']) {
@@ -528,9 +579,24 @@ export class AccountStore {
         batch = [];
         if (Date.now() > deadline) return false;
       }
-      if (batch.length > 0 && (await remove(batch))) return true;
+      if (batch.length > 0) {
+        if (await remove(batch)) return true;
+        if (Date.now() > deadline) return false;
+      }
     }
-    await this.transact([{ Delete: { ...key, ...stillDeleting } }]);
+    if (!(await stillDeleting())) return true;
+    try {
+      await this.db.send(
+        new DeleteCommand({
+          ...key,
+          ConditionExpression: 'deletingAt = :marker',
+          ExpressionAttributeValues: { ':marker': marker },
+        })
+      );
+    } catch (e) {
+      if ((e as { name?: string }).name === 'ConditionalCheckFailedException') return true;
+      throw e;
+    }
     return true;
   }
 
@@ -699,6 +765,205 @@ export class AccountStore {
     }
   }
 
+  private async ensureWritable(userId: string): Promise<void> {
+    const usage = await this.usage(userId);
+    if (usage.deleting) {
+      throw new AccountError(409, 'account_deleting', 'Your account is being deleted. Try again soon');
+    }
+  }
+
+  async getJsonDocument(
+    userId: string,
+    sk: string,
+  ): Promise<{ version: number; updatedAt: number; data: unknown } | null> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk },
+        ConsistentRead: true,
+      })
+    );
+    if (!Item?.data) return null;
+    return {
+      version: Number(Item.version ?? 1),
+      updatedAt: Number(Item.updatedAt ?? 0),
+      data: unpack(Item.data as Uint8Array),
+    };
+  }
+
+  async listJsonDocuments(userId: string, prefix: string) {
+    const items: { sk: string; version: number; updatedAt: number; data: unknown }[] = [];
+    for await (const row of this.queryAll(userId, { prefix })) {
+      if (!row.data) continue;
+      items.push({
+        sk: row.sk as string,
+        version: Number(row.version ?? 1),
+        updatedAt: Number(row.updatedAt ?? 0),
+        data: unpack(row.data as Uint8Array),
+      });
+    }
+    return items;
+  }
+
+  async putJsonDocument(
+    userId: string,
+    sk: string,
+    data: unknown,
+    expectedVersion: number | null,
+  ): Promise<{ version: number; updatedAt: number }> {
+    await this.ensureWritable(userId);
+    const now = Date.now();
+    const nextVersion = (expectedVersion ?? 0) + 1;
+    const item = {
+      TableName: this.table,
+      Key: { pk: userKey(userId), sk },
+      UpdateExpression: 'SET #data = :data, updatedAt = :now, version = :version',
+      ExpressionAttributeNames: { '#data': 'data' },
+      ExpressionAttributeValues: {
+        ':data': pack(data),
+        ':now': now,
+        ':version': nextVersion,
+        ...(expectedVersion != null && { ':expected': expectedVersion }),
+      },
+      ...(expectedVersion != null && {
+        ConditionExpression: 'attribute_not_exists(version) OR version = :expected',
+      }),
+    };
+    try {
+      await this.db.send(new UpdateCommand(item));
+    } catch (e) {
+      if ((e as { name?: string }).name === 'ConditionalCheckFailedException') {
+        throw new AccountError(409, 'document_conflict', 'Someone else changed this. Reload and try again');
+      }
+      throw e;
+    }
+    return { version: nextVersion, updatedAt: now };
+  }
+
+  async deleteDocument(userId: string, sk: string): Promise<void> {
+    await this.ensureWritable(userId);
+    await this.deleteKeys(userId, [sk]);
+  }
+
+  async saveStravaTokens(userId: string, tokens: unknown): Promise<void> {
+    await this.ensureWritable(userId);
+    const sealed = sealUserPayload(userId, tokens);
+    await this.db.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: STRAVA_KEY },
+        UpdateExpression: 'SET sealed = :sealed, updatedAt = :now',
+        ExpressionAttributeValues: { ':sealed': sealed, ':now': Date.now() },
+      })
+    );
+  }
+
+  async readStravaTokens<T>(userId: string): Promise<T | null> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: STRAVA_KEY },
+        ConsistentRead: true,
+      })
+    );
+    if (!Item?.sealed || typeof Item.sealed !== 'string') return null;
+    return openUserPayload<T>(userId, Item.sealed);
+  }
+
+  private async deleteSessionToken(sid: string): Promise<void> {
+    await this.db.send(
+      new DeleteCommand({
+        TableName: this.table,
+        Key: { pk: SESSION_GSI_PK(sid), sk: SESSION_GSI_SK },
+      })
+    );
+  }
+
+  async saveBrowserSession(
+    sid: string,
+    userId: string,
+    email: string | null,
+    tokens: unknown,
+    expiresAt: number,
+  ): Promise<void> {
+    await this.ensureWritable(userId);
+    const sealed = sealUserPayload(userId, tokens);
+    await this.transact([
+      {
+        Put: {
+          TableName: this.table,
+          Item: {
+            pk: SESSION_GSI_PK(sid),
+            sk: SESSION_GSI_SK,
+            userId,
+            email,
+            sealed,
+            expiresAt,
+          },
+        },
+      },
+      {
+        Put: {
+          TableName: this.table,
+          Item: { pk: userKey(userId), sk: sessionUserKey(sid), expiresAt },
+        },
+      },
+    ]);
+  }
+
+  async loadBrowserSession(sid: string): Promise<{
+    userId: string;
+    email: string | null;
+    tokens: unknown;
+    expiresAt: number;
+  } | null> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: SESSION_GSI_PK(sid), sk: SESSION_GSI_SK },
+        ConsistentRead: true,
+      })
+    );
+    if (!Item?.sealed || typeof Item.sealed !== 'string') return null;
+    const userId = Item.userId as string;
+  const expiresAt = Number(Item.expiresAt ?? 0);
+    if (!userId || expiresAt <= Date.now()) {
+      await this.removeBrowserSession(sid).catch(() => {});
+      return null;
+    }
+    return {
+      userId,
+      email: typeof Item.email === 'string' ? Item.email : null,
+      tokens: openUserPayload(userId, Item.sealed),
+      expiresAt,
+    };
+  }
+
+  async removeBrowserSession(sid: string): Promise<void> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: SESSION_GSI_PK(sid), sk: SESSION_GSI_SK },
+        ConsistentRead: true,
+      })
+    );
+    const userId = Item?.userId as string | undefined;
+    await this.deleteSessionToken(sid);
+    if (userId) await this.deleteKeys(userId, [sessionUserKey(sid)]);
+  }
+
+  async clearStravaTokens(userId: string): Promise<void> {
+    await this.ensureWritable(userId);
+    await this.db.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: STRAVA_KEY },
+        UpdateExpression: 'REMOVE sealed SET updatedAt = :now',
+        ExpressionAttributeValues: { ':now': Date.now() },
+      })
+    );
+  }
+
   /** Returns null on success, or which items' conditions failed. Retries write conflicts. */
   private async transact(items: TransactItem[]): Promise<boolean[] | null> {
     for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
@@ -733,7 +998,7 @@ function createStore({ tableName, region, roleArn, endpoint }: DataConfig): Acco
       }),
     }),
   });
-  return new AccountStore(DynamoDBDocumentClient.from(client), tableName);
+  return new AccountStore(withTableBudget(DynamoDBDocumentClient.from(client)), tableName);
 }
 
 let cached: { key: string; store: AccountStore } | null = null;
@@ -743,4 +1008,9 @@ export function getAccountStore(): AccountStore {
   const key = JSON.stringify(config);
   if (cached?.key !== key) cached = { key, store: createStore(config) };
   return cached.store;
+}
+
+/** Tests that replace the table budget or env must drop the cached client. */
+export function resetAccountStoreCache(): void {
+  cached = null;
 }

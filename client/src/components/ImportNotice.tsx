@@ -3,14 +3,14 @@ import { useAccountStore } from '@/src/account/accountStore';
 import { usePendingStore } from '@/src/account/pendingStore';
 import { importDeviceWorkouts, unclaimedCount } from '@/src/account/session';
 import { Notice } from '@/src/components/Notice';
-import { useAuthStore } from '@/src/store/authStore';
+import { selectAuthEmail, selectAuthUserId, useAuthStore } from '@/src/store/authStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 
 /** Offers to move this device's workouts to the account. Asks, because they can be someone else's. */
 export function ImportNotice({ always = false }: { always?: boolean }) {
   const [state, setState] = useState<'idle' | 'busy' | { error: string }>('idle');
-  const user = useAuthStore((s) => s.tokens?.sub);
-  const email = useAuthStore((s) => s.tokens?.email);
+  const user = useAuthStore(selectAuthUserId);
+  const email = useAuthStore(selectAuthEmail);
   const live = useAccountStore((s) => s.live);
   const dismissed = useAccountStore((s) => !!user && s.importDismissedBy.includes(user));
   const dismissImport = useAccountStore((s) => s.dismissImport);

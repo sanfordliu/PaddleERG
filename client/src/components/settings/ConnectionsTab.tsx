@@ -128,12 +128,15 @@ export function ConnectionsTab() {
   const theme = useTheme();
   const error = useWorkoutStore((s) => s.error);
   const clearError = useWorkoutStore((s) => s.clearError);
-  const tokens = useStravaStore((s) => s.tokens);
+  const stravaConnected = useStravaStore((s) => s.serverConnected || Boolean(s.tokens));
   const logout = useStravaStore((s) => s.logout);
-  const authTokens = useAuthStore((s) => s.tokens);
   const authConfig = useAuthStore((s) => s.config);
   const authLogout = useAuthStore((s) => s.logout);
-  const showAccount = signInAvailable(authConfig) || Boolean(authTokens);
+  const accountSignedIn = useAuthStore((s) => Boolean(s.sessionUser?.userId || s.tokens?.sub));
+  const email = useAuthStore((s) =>
+    s.sessionUser?.email ?? s.tokens?.email ?? null
+  );
+  const showAccount = signInAvailable(authConfig) || accountSignedIn;
 
   return (
     <View>
@@ -152,13 +155,13 @@ export function ConnectionsTab() {
               icon={<Icon source="account-outline" size={28} color={theme.colors.secondary} />}
               title="PaddleERG account"
               subtitle={
-                authTokens
-                  ? `Signed in${authTokens.email ? ` as ${authTokens.email}` : ''}`
+                accountSignedIn
+                  ? `Signed in${email ? ` as ${email}` : ''}`
                   : 'Not signed in'
               }
               note="Sign in to prepare for saved workout history."
               action={
-                authTokens ? (
+                accountSignedIn ? (
                   <Button
                     mode="outlined"
                     textColor={theme.colors.error}
@@ -182,13 +185,11 @@ export function ConnectionsTab() {
             icon={<FontAwesome5 name="strava" size={26} color={accents.strava} />}
             title="Strava"
             subtitle={
-              tokens
-                ? `Connected${tokens.athlete?.firstname ? ` as ${tokens.athlete.firstname}` : ''}`
-                : 'Not connected'
+              stravaConnected ? 'Connected' : 'Not connected'
             }
             note="Upload finished workouts when Share is on at Save."
             action={
-              tokens ? (
+              stravaConnected ? (
                 <Button
                   mode="outlined"
                   textColor={theme.colors.error}
@@ -198,7 +199,7 @@ export function ConnectionsTab() {
               ) : null
             }
           />
-          {!tokens ? <StravaConnectButton /> : null}
+          {!stravaConnected ? <StravaConnectButton /> : null}
         </View>
       </SettingsSection>
     </View>

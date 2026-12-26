@@ -14,7 +14,7 @@ import { Notice } from '@/src/components/Notice';
 import { PendingNotice } from '@/src/components/SaveStatusNotice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { ConfirmModal } from '@/src/components/workouts/ConfirmModal';
-import { useAuthStore } from '@/src/store/authStore';
+import { selectSignedIn, useAuthStore } from '@/src/store/authStore';
 import { space } from '@/src/theme';
 
 const TABLE_BREAKPOINT = 900;
@@ -31,7 +31,7 @@ export default function WorkoutDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const theme = useTheme();
   const wide = useWindowDimensions().width >= TABLE_BREAKPOINT;
-  const signedOut = useAuthStore((s) => s.tokensLoaded && !s.tokens);
+  const signedOut = useAuthStore((s) => s.tokensLoaded && !selectSignedIn(s));
   const user = useHistoryStore((s) => s.user);
   const loaded = usePendingStore((s) => s.loaded);
   const pending = usePendingStore((s) =>

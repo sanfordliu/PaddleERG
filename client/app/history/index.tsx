@@ -10,7 +10,7 @@ import { ImportNotice } from '@/src/components/ImportNotice';
 import { Notice } from '@/src/components/Notice';
 import { PendingNotice } from '@/src/components/SaveStatusNotice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
-import { useAuthStore } from '@/src/store/authStore';
+import { selectSignedIn, useAuthStore } from '@/src/store/authStore';
 import { space } from '@/src/theme';
 
 const TABLE_BREAKPOINT = 900;
@@ -20,7 +20,7 @@ export default function HistoryScreen() {
   const live = useAccountStore((s) => s.live);
   const checked = useAccountStore((s) => s.checked);
   const tokensLoaded = useAuthStore((s) => s.tokensLoaded);
-  const signedIn = useAuthStore((s) => !!s.tokens);
+  const signedIn = useAuthStore(selectSignedIn);
 
   const close = () => {
     if (router.canGoBack()) router.back();

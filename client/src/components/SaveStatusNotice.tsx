@@ -2,12 +2,12 @@ import { router } from 'expo-router';
 import { retryPending, usePendingStore, type PendingWorkout } from '@/src/account/pendingStore';
 import { pendingStatus } from '@/src/account/saveStatus';
 import { Notice } from '@/src/components/Notice';
-import { useAuthStore } from '@/src/store/authStore';
+import { selectSignedIn, useAuthStore } from '@/src/store/authStore';
 
 /** Progress or problem of one workout that is not in the account yet. */
 export function PendingNotice({ pending }: { pending: PendingWorkout }) {
   const blocked = usePendingStore((s) => s.blocked);
-  const signedIn = useAuthStore((s) => !!s.tokens);
+  const signedIn = useAuthStore(selectSignedIn);
   const { tone, message, action } = pendingStatus(pending, { signedIn, blocked });
   const actions = {
     'sign-in': { label: 'Sign in', onPress: () => router.push('/sign-in') },

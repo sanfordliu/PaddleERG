@@ -202,3 +202,46 @@ export const listQuery = z.object({
 
 export type WorkoutUpload = z.infer<typeof workoutUpload>;
 export type WorkoutChanges = z.infer<typeof workoutChanges>;
+
+const versioned = z.strictObject({
+  version: z.number().int().nonnegative().nullable().optional(),
+});
+
+export const settingsBody = versioned.extend({
+  shareOnSave: z.boolean().optional(),
+  stravaSportType: z.string().min(1).max(64).optional(),
+});
+
+export const profileBody = versioned.extend({
+  profile: z.unknown(),
+  bands: z.unknown().optional(),
+  hrZones: z.unknown().optional(),
+});
+
+export const layoutBody = versioned.extend({
+  tileIds: z.array(z.string().min(1).max(64)),
+});
+
+export const trainingBody = versioned.extend({
+  bands: z.unknown(),
+  since: z.unknown().optional(),
+  applied: z.unknown().optional(),
+  asking: z.unknown().optional(),
+  owner: z.string().nullable().optional(),
+  others: z.unknown().optional(),
+});
+
+export const bandChangeBody = versioned.extend({
+  kind: z.string().min(1).max(32),
+  at: z.number().int().positive(),
+  change: z.unknown(),
+});
+
+export const libraryWorkoutBody = versioned.extend({
+  workout: z.unknown(),
+});
+
+export const stravaUploadBody = z.strictObject({
+  tcx: z.string().min(1).max(5_000_000),
+  name: z.string().min(1).max(256).optional(),
+});

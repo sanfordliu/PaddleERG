@@ -4,7 +4,7 @@ import { Button, Divider, Text, TextInput, useTheme } from 'react-native-paper';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Notice } from '@/src/components/Notice';
 import { isValidEmail, passwordMeetsPolicy, visibleAuthMethods } from '@/src/auth/config';
-import { useAuthStore } from '@/src/store/authStore';
+import { selectAuthEmail, selectSignedIn, useAuthStore } from '@/src/store/authStore';
 import { space } from '@/src/theme';
 
 type Mode = 'signin' | 'signup' | 'confirm' | 'otp' | 'reset';
@@ -16,7 +16,8 @@ function openUrl(url: string) {
 
 export function SignInPanel() {
   const theme = useTheme();
-  const tokens = useAuthStore((s) => s.tokens);
+  const signedIn = useAuthStore(selectSignedIn);
+  const signedInEmail = useAuthStore(selectAuthEmail);
   const config = useAuthStore((s) => s.config);
   const status = useAuthStore((s) => s.status);
   const error = useAuthStore((s) => s.error);
@@ -78,11 +79,11 @@ export function SignInPanel() {
     setMode(next);
   };
 
-  if (tokens) {
+  if (signedIn) {
     return (
       <View style={styles.wrap}>
         <Text variant="titleMedium" style={{ color: theme.colors.onSurface }}>
-          Signed in{tokens.email ? ` as ${tokens.email}` : ''}
+          Signed in{signedInEmail ? ` as ${signedInEmail}` : ''}
         </Text>
         <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
           Your saved workouts go to this account.

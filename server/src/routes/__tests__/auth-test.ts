@@ -4,6 +4,11 @@ import * as idp from '../../cognito/idp';
 import * as oauth from '../../cognito/oauth';
 import { createAuthSession } from '../../cognito/sessions';
 
+function accessToken(sub = 'user-1') {
+  const payload = Buffer.from(JSON.stringify({ sub, exp: 4_000_000_000 })).toString('base64url');
+  return `e30.${payload}.sig`;
+}
+
 function configureCognito() {
   process.env.COGNITO_REGION = 'us-east-1';
   process.env.COGNITO_USER_POOL_ID = 'pool';
@@ -55,7 +60,7 @@ describe('auth routes', () => {
     jest.spyOn(idp, 'signInWithPassword').mockResolvedValue({
       kind: 'tokens',
       tokens: {
-        accessToken: 'a',
+        accessToken: accessToken(),
         idToken: 'i',
         refreshToken: 'r',
         expiresAt: 1,
@@ -66,6 +71,7 @@ describe('auth routes', () => {
       .post('/auth/signin/password')
       .send({ email: 'a@b.c', password: 'Abcdefg1' });
     expect(signin.body.status).toBe('signed_in');
+    expect(signin.body.user?.userId).toBeTruthy();
 
     jest.spyOn(idp, 'startEmailOtp').mockResolvedValue({
       kind: 'challenge',
@@ -90,7 +96,7 @@ describe('auth routes', () => {
     configureCognito();
     jest.spyOn(oauth, 'takePkceVerifier').mockReturnValue('verifier');
     jest.spyOn(oauth, 'exchangeAuthorizationCode').mockResolvedValue({
-      accessToken: 'a',
+      accessToken: accessToken('oauth'),
       idToken: 'i',
       refreshToken: 'r',
       expiresAt: 1,
@@ -99,15 +105,27 @@ describe('auth routes', () => {
     expect(cb.status).toBe(302);
     expect(cb.headers.location).toMatch(/^http:\/\/app\.test\/auth-callback\?sid=/);
 
-    const sid = createAuthSession({
-      accessToken: 'a',
+    const app = createApp();
+    const nativeSid = createAuthSession({
+      accessToken: accessToken('native'),
       idToken: 'i',
       refreshToken: 'r',
       expiresAt: 1,
     });
-    const app = createApp();
-    expect((await request(app).get(`/auth/session/${sid}`)).status).toBe(200);
-    expect((await request(app).get(`/auth/session/${sid}`)).status).toBe(404);
+    expect(
+      (await request(app).get(`/auth/session/${nativeSid}`).set('x-paddleerg-native', '1')).status
+    ).toBe(200);
+
+    const cookieSid = createAuthSession({
+      accessToken: accessToken('cookie'),
+      idToken: 'i',
+      refreshToken: 'r',
+      expiresAt: 1,
+    });
+    expect((await request(app).post(`/auth/session/${cookieSid}/claim`)).body.status).toBe(
+      'signed_in'
+    );
+    expect((await request(app).get(`/auth/session/${cookieSid}`)).status).toBe(404);
   });
 
   test('callback maps missing code and invalid state', async () => {

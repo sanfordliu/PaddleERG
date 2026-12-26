@@ -76,16 +76,16 @@ export default function WorkoutScreen() {
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const hydrate = useStravaStore((s) => s.hydrate);
-  const tokens = useStravaStore((s) => s.tokens);
+  const stravaConnected = useStravaStore((s) => s.serverConnected || Boolean(s.tokens));
   const sportType = useStravaStore((s) => s.sportType);
   const shareWorkout = useStravaStore((s) => s.shareWorkout);
   const clearShareStatus = useStravaStore((s) => s.clearStatus);
   const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
   const pendingShareAfterConnect = useRef(false);
   const [awaitingShareReady, setAwaitingShareReady] = useState(false);
-  const authTokens = useAuthStore((s) => s.tokens);
+  const signedIn = useAuthStore((s) => Boolean(s.sessionUser?.userId || s.tokens?.sub));
   const authConfig = useAuthStore((s) => s.config);
-  const showAuthEntry = signInAvailable(authConfig) || Boolean(authTokens);
+  const showAuthEntry = signInAvailable(authConfig) || signedIn;
   const beginAutoReconnect = useWorkoutStore((s) => s.beginAutoReconnect);
 
   const connected = connection === 'connected';
@@ -113,7 +113,8 @@ export default function WorkoutScreen() {
     const saved = useWorkoutStore.getState();
     if (!saved.sessionSaved || !saved.lastSavedSummary) return;
     if (!useSharePreferenceStore.getState().shareOnSave) return;
-    const connectedToStrava = !!useStravaStore.getState().tokens;
+    const connectedToStrava =
+      useStravaStore.getState().serverConnected || Boolean(useStravaStore.getState().tokens);
     pendingShareAfterConnect.current = !connectedToStrava;
     void setAwaitingShareAfterConnect(!connectedToStrava);
     const workout = saved.lastSavedSummary;
@@ -125,21 +126,23 @@ export default function WorkoutScreen() {
         void setAwaitingShareAfterConnect(false);
       })
       .catch(() => {
-        const stillDisconnected = !useStravaStore.getState().tokens;
+        const stillDisconnected = !(
+          useStravaStore.getState().serverConnected || useStravaStore.getState().tokens
+        );
         pendingShareAfterConnect.current = stillDisconnected;
         void setAwaitingShareAfterConnect(stillDisconnected);
       });
   };
 
   useEffect(() => {
-    if (!awaitingShareReady || !tokens || !sessionSaved || !shareOnSave) return;
+    if (!awaitingShareReady || !stravaConnected || !sessionSaved || !shareOnSave) return;
     if (!pendingShareAfterConnect.current) return;
     pendingShareAfterConnect.current = false;
     void setAwaitingShareAfterConnect(false);
     uploadSavedWorkout();
     // Upload helpers read the latest stores; this effect only starts the post-connect share.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [awaitingShareReady, tokens, sessionSaved, shareOnSave]);
+  }, [awaitingShareReady, stravaConnected, sessionSaved, shareOnSave]);
 
   if (coachVisible) return <CoachScreen />;
 
@@ -260,11 +263,11 @@ export default function WorkoutScreen() {
             ) : null}
             {showAuthEntry ? (
               <IconButton
-                icon={authTokens ? 'account-circle' : 'account-outline'}
+                icon={signedIn ? 'account-circle' : 'account-outline'}
                 mode="contained-tonal"
                 iconColor={theme.colors.onSurface}
-                accessibilityLabel={authTokens ? 'Account' : 'Sign in'}
-                onPress={() => router.push(authTokens ? '/account' : '/sign-in')}
+                accessibilityLabel={signedIn ? 'Account' : 'Sign in'}
+                onPress={() => router.push(signedIn ? '/account' : '/sign-in')}
               />
             ) : null}
             <IconButton
