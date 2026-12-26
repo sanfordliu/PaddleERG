@@ -81,6 +81,7 @@ jobs:
           DATA_ROLE_ARN: ${{ vars.DATA_ROLE_ARN }}
           DATA_AWS_ACCESS_KEY_ID: ${{ secrets.DATA_AWS_ACCESS_KEY_ID }}
           DATA_AWS_SECRET_ACCESS_KEY: ${{ secrets.DATA_AWS_SECRET_ACCESS_KEY }}
+          TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
           AWS_REGION: us-east-1
           LIGHTSAIL_SERVICE_NAME: paddleerg
         run: infra/lightsail/deploy-image.sh

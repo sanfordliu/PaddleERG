@@ -124,6 +124,7 @@ data_table = os.environ.get("DATA_TABLE_NAME", "").strip()
 data_role = os.environ.get("DATA_ROLE_ARN", "").strip()
 data_key = os.environ.get("DATA_AWS_ACCESS_KEY_ID", "").strip()
 data_secret = os.environ.get("DATA_AWS_SECRET_ACCESS_KEY", "").strip()
+token_key = os.environ.get("TOKEN_ENCRYPTION_KEY", "").strip()
 if data_table:
   env["DATA_TABLE_NAME"] = data_table
   env["DATA_REGION"] = "us-east-1"
@@ -133,6 +134,8 @@ if data_table:
     # Fallback only: a key that can reach this table and nothing else, never the deploy key.
     env["AWS_ACCESS_KEY_ID"] = data_key
     env["AWS_SECRET_ACCESS_KEY"] = data_secret
+  if token_key:
+    env["TOKEN_ENCRYPTION_KEY"] = token_key
 with open(path, "w", encoding="utf-8") as f:
   json.dump(doc, f)
 PY
