@@ -1,5 +1,5 @@
 import { expandWorkout, parseWorkout, workoutTotals } from '../format';
-import { suggestedName, totalsLabel, workoutDescription } from '../labels';
+import { suggestedName, totalsDetail, totalsLabel, workoutDescription } from '../labels';
 import { manual, meters, paddle, rest, seconds, strokes, workout } from './fixtures';
 
 const fiveByTwo = workout([{ repeat: 5, steps: [paddle(seconds(120)), rest(seconds(120))] }]);
@@ -150,6 +150,15 @@ describe('totals and labels', () => {
     });
     expect(totalsLabel(fourBy500)).toBe('About 14:30, 2,000 m paddling');
     expect(workoutDescription(fourBy500)).toBe('4 × 500 m at 2:30, 1:30 rest');
+  });
+
+  test('the builder total splits out paddling', () => {
+    expect(totalsDetail(fiveByTwo)).toBe('18:00, 10:00 paddling');
+    expect(totalsDetail(fourBy500)).toBe('About 14:30, 2,000 m');
+    expect(totalsDetail(workout([{ repeat: 1, steps: [paddle(seconds(60))] }]))).toBe('1:00');
+    expect(totalsDetail(workout([{ repeat: 1, steps: [paddle(manual)] }]))).toBe('1 step');
+    const paced = paddle(seconds(300), { type: 'pace', secondsPer500m: 150 });
+    expect(totalsDetail(workout([{ repeat: 1, steps: [paced] }]))).toBe('5:00, about 1,000 m');
   });
 
   test('open steps leave the length unknown', () => {

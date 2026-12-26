@@ -41,6 +41,8 @@ export default function RootLayout() {
               name="settings"
               options={{ presentation: 'modal', headerShown: false }}
             />
+            <Stack.Screen name="workouts/index" options={{ headerShown: false }} />
+            <Stack.Screen name="workouts/edit" options={{ headerShown: false }} />
             <Stack.Screen
               name="strava-callback"
               options={{

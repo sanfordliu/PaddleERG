@@ -137,8 +137,13 @@ function moveTo(run: IntervalRun, to: SessionTotals, heartRateBpm?: number): Int
   return { ...run, last: to, heartRate };
 }
 
+/** Slower than an hour per 500 m is drifting, not a pace. */
+const SLOWEST_PACE = 3600;
+
 export function averagePace(seconds: number, meters: number): number | null {
-  return seconds > 0 && meters > 0 ? (seconds / meters) * 500 : null;
+  if (seconds <= 0 || meters <= 0) return null;
+  const pace = (seconds / meters) * 500;
+  return pace <= SLOWEST_PACE ? pace : null;
 }
 
 const round1 = (n: number) => Math.round(n * 10) / 10;

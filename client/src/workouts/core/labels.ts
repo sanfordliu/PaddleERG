@@ -76,6 +76,19 @@ export function suggestedName(workout: Pick<StructuredWorkout, 'blocks'>): strin
     : name || 'Workout';
 }
 
+/** Planned length and paddling, such as "18:00, 10:00 paddling" or "About 14:30, 2,000 m". */
+export function totalsDetail(workout: Pick<StructuredWorkout, 'blocks' | 'skipLastRest'>): string {
+  const t = workoutTotals(workout);
+  if (t.seconds == null) return totalsLabel(workout);
+  const time = `${t.secondsEstimated ? 'About ' : ''}${formatClock(t.seconds)}`;
+  if (t.paddleMeters != null) {
+    return `${time}, ${t.paddleMetersEstimated ? 'about ' : ''}${formatMeters(t.paddleMeters)}`;
+  }
+  return t.paddleSeconds === t.seconds || t.paddleSeconds == null
+    ? time
+    : `${time}, ${formatClock(t.paddleSeconds)} paddling`;
+}
+
 /** Planned length, such as "18:00 total" or "About 14:30, 2,000 m paddling". */
 export function totalsLabel(workout: Pick<StructuredWorkout, 'blocks' | 'skipLastRest'>): string {
   const t = workoutTotals(workout);

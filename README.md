@@ -16,6 +16,7 @@ Monorepo:
 
 - Scan / connect to an FTMS machine; auto-reconnect when the device comes back online
 - Live metric tiles (reorder, add, remove) via Settings → Display
+- Structured workouts: build steps and repeats (time, distance, strokes or manual, with an optional target), then follow a full-screen coach with a 3-2-1 countdown and beeps
 - Heart-rate zones and directional targets on Settings → Athlete
 - Start / pause / finish session recording; save (with optional share), resume, or discard from the summary (TCX built on the client)
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
@@ -171,7 +172,7 @@ curl -sS "$(terraform -chdir=infra/lightsail output -raw service_url)/health"
 | `npm run deploy:lightsail` | First-time Terraform create + deploy |
 | `npm run deploy:lightsail:image` | Image-only Lightsail roll (CI path) |
 
-Coverage floors (enforced by Jest): **60%** global on collected logic files; **80%** on `client/src/metrics/**`, `client/src/ble/ftms.ts`, and `server/src/strava/**`.
+Coverage floors (enforced by Jest): **60%** global on collected logic files; **80%** on `client/src/metrics/**`, `client/src/workouts/core/**`, `client/src/ble/ftms.ts`, and `server/src/strava/**`.
 
 ## Layout
 
@@ -181,6 +182,12 @@ server/            Express API (src/app.ts) + Lambda entry (src/lambda.ts)
 infra/lightsail/   Terraform + deploy.sh for Lightsail Containers
 Dockerfile         Multi-stage web export + Express image
 ```
+
+### Structured workouts
+
+`client/src/workouts/core/` holds the versioned workout format, its validator and the step engine. It has no React Native or Expo imports, so keep it that way: it is meant to move to a package shared with the server. Workouts are saved on the device, and a finished session keeps a copy of its workout plus the result of each step.
+
+Session totals count only what the erg adds while a workout is active. Metres from before Start, while paused, or while disconnected are left out.
 
 ## License
 
