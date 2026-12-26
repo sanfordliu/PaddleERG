@@ -36,10 +36,10 @@ output "cognito_google_idp_redirect" {
 
 output "cognito_google_enabled" {
   description = "Whether Google federation is configured in Terraform."
-  value       = local.cognito_google_enabled
+  value       = nonsensitive(local.cognito_google_enabled)
 }
 
 output "cognito_apple_enabled" {
   description = "Whether Apple federation is configured in Terraform."
-  value       = local.cognito_apple_enabled
+  value       = nonsensitive(local.cognito_apple_enabled)
 }

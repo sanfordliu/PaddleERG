@@ -11,7 +11,7 @@ Until these steps are done, `GET /api/config` returns `{"storage": false}` and t
 - **Recovery.** Point-in-time recovery can restore the table to any second in the last 35 days. Data a user deletes also stays in those backups for up to 35 days.
 - **Accidents.** Deletion protection and Terraform's `prevent_destroy` both have to be turned off before the table can be deleted.
 - **Access.** The server's role can read and write items in this one table. It cannot scan it, change it or use anything else in the account.
-- **Cost.** The table stops at 500 read and 500 write units a second.
+- **Cost.** On-demand maximum throughput on the table caps burst spend. Production and Terraform both target **50 read** and **50 write** request units per second, with the server pacing deletes and imports to stay under that cap (see below). AWS Budgets can email when DynamoDB spend in this account passes 5 USD in a month.
 
 ### Encryption key
 
@@ -28,6 +28,20 @@ About 0.01 USD a month or less for one person who trains daily. An hour of paddl
 | Storage | First 25 GB free | 0 (7 MB a year) |
 | Point-in-time recovery | 0.20 USD per GB a month | 0.002 USD a month after a year |
 | Encryption requests | First 20,000 a month free | 0 |
+
+### Throughput maximums
+
+Open sign-up makes abuse possible. Lowering the table’s on-demand maximum is the main guardrail before application rate limits.
+
+**Planned production caps:** **50 read** and **50 write** request units per second (`max_read_request_units` and `max_write_request_units` in Terraform). That is enough for normal saves, multi-workout imports, export, and full account delete only after the server deletes in **smaller batches** and retries when DynamoDB is busy (tracked in the account-storage server work, including pull request #20).
+
+**Do not lower the live table to 50/50 until that server code is deployed.** A table already at 500/500 can stay there until production runs the smaller-batch server; then run `terraform apply` in this root to match Terraform’s defaults. Applying the cap before the deploy would throttle legitimate full deletes.
+
+Tune the caps in `terraform.tfvars` if needed. DynamoDB may briefly exceed a maximum using burst capacity; treat the cap as a target, not a hard ceiling.
+
+### DynamoDB cost budget
+
+With `budget_alert_email` set in `terraform.tfvars`, Terraform creates a **free** AWS Budgets monitor (email alerts only; budget reports cost extra and are not used here). It covers **DynamoDB spend in this AWS account** (`LinkedAccount` plus `Service` filters). That is the whole DynamoDB bill in the account, not one table name, unless you later activate a cost allocation tag on `app` and add a `TagKeyValue` filter. The budget emails when actual or forecasted spend exceeds **5 USD** in a month.
 
 ## Setup
 

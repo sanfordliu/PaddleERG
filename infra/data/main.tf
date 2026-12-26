@@ -33,10 +33,14 @@ resource "aws_dynamodb_table" "data" {
     projection_type = "ALL"
   }
 
-  # Limits what a bug or abuse can cost. One full-delete batch needs about 250 write units.
+  tags = {
+    app = "paddleerg"
+  }
+
+  # Limits what a bug or abuse can cost. See data-setup.md for safe caps with the current server.
   on_demand_throughput {
-    max_read_request_units  = 500
-    max_write_request_units = 500
+    max_read_request_units  = var.max_read_request_units
+    max_write_request_units = var.max_write_request_units
   }
 
   # With no key ARN this uses the AWS-managed key, aws/dynamodb.
