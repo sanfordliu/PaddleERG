@@ -551,11 +551,18 @@ function pauseAfterRehydrate() {
 /** True while the browser refuses to store workouts, normally because its storage is full. */
 export const useDeviceStorageStore = create<{ failing: boolean }>(() => ({ failing: false }));
 
+/**
+ * True while copying a change from another tab, which has stored it. Storing it here too would
+ * replace that tab's open session with the older one of this tab.
+ */
+let mirroring = false;
+
 /** A failed write is otherwise silent, and the workout is gone after a reload. */
 const reportingStorage: StateStorage = {
   getItem: (name) => AsyncStorage.getItem(name),
   removeItem: (name) => AsyncStorage.removeItem(name),
   async setItem(name, value) {
+    if (mirroring) return;
     let failing = false;
     try {
       await AsyncStorage.setItem(name, value);
@@ -910,9 +917,14 @@ export const useWorkoutStore = create<WorkoutState>()(
 if (removals) {
   removals.onmessage = ({ data }: MessageEvent<string[]>) => {
     const ids = new Set(data);
-    useWorkoutStore.setState((s) => ({
-      savedWorkouts: s.savedWorkouts.filter((w) => !ids.has(w.id)),
-    }));
+    mirroring = true;
+    try {
+      useWorkoutStore.setState((s) => ({
+        savedWorkouts: s.savedWorkouts.filter((w) => !ids.has(w.id)),
+      }));
+    } finally {
+      mirroring = false;
+    }
   };
 }
 

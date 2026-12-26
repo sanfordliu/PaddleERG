@@ -489,6 +489,7 @@ describe('with a second tab, or a device that is full', () => {
     expect(server.workouts('ben')).toEqual([]);
     expect(pending()).toMatchObject([{ id, owner: 'ann' }]);
     expect((await getEntry(id))?.owner).toBe('ann');
+    expect(useTrainingStore.getState()).toMatchObject({ owner: 'ben', efforts: [] });
   });
 
   test('importing leaves nothing in the bands of the device for the next user', async () => {
@@ -534,6 +535,26 @@ describe('deleting a workout that is still waiting', () => {
     expect(pending()).toEqual([]);
     expect(server.workouts('ann')).toEqual([]);
     expect(useTrainingStore.getState().efforts).toEqual([]);
+  });
+
+  test('is not sent again while the server deletes it', async () => {
+    const id = await saveWithoutConfirmation();
+    const { fetch } = server;
+    let release = () => {};
+    server.fetch = async (url, init) => {
+      const res = await fetch(url, init);
+      if (init?.method === 'DELETE') await new Promise<void>((resolve) => (release = resolve));
+      return res;
+    };
+    const deleted = deleteWorkout(id, 'ann');
+    await settle();
+    retryPending();
+    await settle();
+    release();
+    await deleted;
+    await settle();
+    expect(pending()).toEqual([]);
+    expect(server.workouts('ann')).toEqual([]);
   });
 
   test('is refused during the upload', async () => {

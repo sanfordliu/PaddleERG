@@ -47,6 +47,9 @@ const { getState, setState } = usePendingStore;
 /** Copies the device could not store. */
 const inMemory = new Map<string, OutboxEntry>();
 
+/** Being deleted on the server, so sending one now would bring it back. */
+const deleting = new Set<string>();
+
 const RETRY_MS = [5_000, 15_000, 60_000, 300_000];
 let failures = 0;
 let retryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -136,8 +139,9 @@ export async function storeUnsaved(): Promise<void> {
   }
 }
 
-/** Gives workouts saved while signed out to a user. */
-export async function claimPending(ids: readonly string[], owner: string): Promise<void> {
+/** Gives workouts saved while signed out to a user. Returns those that are now theirs. */
+export async function claimPending(ids: readonly string[], owner: string): Promise<string[]> {
+  const claimed: string[] = [];
   await withLock('paddleerg-claim', async () => {
     for (const id of ids) {
       if (find(id)?.owner !== null) continue;
@@ -146,13 +150,17 @@ export async function claimPending(ids: readonly string[], owner: string): Promi
         // Another tab sent it, deleted it, or gave it to someone.
         if (!entry) forget(id);
         else if (entry.owner !== null) patch(id, { owner: entry.owner });
-        else patch(id, { onDevice: await store({ ...entry, owner }), owner });
+        else {
+          patch(id, { onDevice: await store({ ...entry, owner }), owner });
+          claimed.push(id);
+        }
       } catch {
         // Not readable now. It stays unclaimed, so it can be added later.
       }
     }
   });
   void sendPending();
+  return claimed;
 }
 
 /** Forgets a workout for good. The user must have confirmed this. Rejects if it is not deleted. */
@@ -162,11 +170,21 @@ export async function deletePending(id: string): Promise<void> {
   if (pending.status === 'sending') {
     throw new AccountRequestError('retry', 'It is being sent right now. Try again in a moment.');
   }
-  // First, because all of it is on the server when only the confirmation was lost.
-  if (pending.owner) await accountApi.remove(pending.owner, id);
-  await removeEntry(id);
-  inMemory.delete(id);
-  forget(id);
+  deleting.add(id);
+  try {
+    // First, because all of it is on the server when only the confirmation was lost.
+    if (pending.owner) await accountApi.remove(pending.owner, id);
+    try {
+      await removeEntry(id);
+    } catch (e) {
+      // A device that could not store it can refuse this too.
+      if (!inMemory.has(id)) throw e;
+    }
+    inMemory.delete(id);
+    forget(id);
+  } finally {
+    deleting.delete(id);
+  }
 }
 
 function scheduleRetry(): void {
@@ -221,7 +239,8 @@ async function sendAll(): Promise<void> {
     const owner = currentUserId();
     if (!owner) break;
     const next = getState().pending.find(
-      (p) => p.owner === owner && p.status === 'waiting' && !tried.has(p.id)
+      (p) =>
+        p.owner === owner && p.status === 'waiting' && !tried.has(p.id) && !deleting.has(p.id)
     );
     if (!next) break;
     tried.add(next.id);

@@ -36,8 +36,8 @@ interface TrainingStore extends Bands {
   addEfforts: (efforts: readonly WorkoutEffort[], owner?: Owner) => void;
   addWorkouts: (workouts: readonly SavedWorkout[], owner?: Owner) => void;
   removeWorkouts: (ids: Iterable<string>, owner?: Owner) => void;
-  /** Moves the device's bands to a user who added the device's workouts to their account. */
-  adoptDeviceBands: (owner: string) => void;
+  /** Clears the device's bands, and gives a user what comes from the workouts they took over. */
+  adoptDeviceBands: (owner: string, workoutIds: ReadonlySet<string>) => void;
   accept: (kind: BandKind) => void;
   decline: (kind: BandKind) => void;
   undo: (kind: BandKind) => void;
@@ -109,13 +109,16 @@ export const useTrainingStore = create<TrainingStore>()(
         const removed = new Set(ids);
         set((s) => change(s, owner, (bands) => removeEfforts(bands, removed, trainingContext())));
       },
-      adoptDeviceBands(owner) {
+      adoptDeviceBands(owner, workoutIds) {
         const state = get();
         const device = state.owner === null ? bandsOf(state) : (state.others[DEVICE] ?? NO_BANDS);
         const own = state.owner === owner ? state : (state.others[owner] ?? NO_BANDS);
         const isNew = !own.efforts.length && !Object.keys(own.bands).length;
-        if (isNew) set((s) => change(s, owner, () => device));
-        else state.addEfforts(device.efforts, owner);
+        const theirs = device.efforts.filter((e) => workoutIds.has(e.id));
+        // Another tab can have given some of these workouts to someone else.
+        const allTheirs = theirs.length === device.efforts.length;
+        if (isNew && allTheirs) set((s) => change(s, owner, () => device));
+        else state.addEfforts(theirs, owner);
         set((s) => change(s, null, () => NO_BANDS));
       },
       accept: (kind) => set((s) => acceptChange(s, kind)),

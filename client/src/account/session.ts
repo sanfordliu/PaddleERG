@@ -160,18 +160,26 @@ export function unclaimedCount(
  */
 export async function importDeviceWorkouts(userId: string): Promise<void> {
   const unclaimed = usePendingStore.getState().pending.filter((p) => !p.owner);
-  useTrainingStore.getState().adoptDeviceBands(userId);
-  await claimPending(
-    unclaimed.map((p) => p.id),
-    userId
+  const moved = new Set(
+    await claimPending(
+      unclaimed.map((p) => p.id),
+      userId
+    )
   );
-  for (const workout of useWorkoutStore.getState().savedWorkouts) {
-    if (currentUserId() !== userId) return;
-    // Only in memory is not safe enough to delete the original.
-    if (!(await addToOutbox(workout, userId))) {
-      throw new Error('This device could not prepare the workouts. They are still on this device.');
+  try {
+    for (const workout of useWorkoutStore.getState().savedWorkouts) {
+      if (currentUserId() !== userId) return;
+      // Only in memory is not safe enough to delete the original.
+      if (!(await addToOutbox(workout, userId))) {
+        throw new Error('This device could not prepare the workouts. They are still on this device.');
+      }
+      moved.add(workout.id);
+      useWorkoutStore.getState().removeSavedWorkouts(new Set([workout.id]));
     }
-    useWorkoutStore.getState().removeSavedWorkouts(new Set([workout.id]));
+  } finally {
+    const training = useTrainingStore.getState();
+    training.adoptDeviceBands(userId, moved);
+    training.addWorkouts(useWorkoutStore.getState().savedWorkouts, null);
   }
 }
 

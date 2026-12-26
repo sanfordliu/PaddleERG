@@ -37,7 +37,8 @@ const channel =
 
 async function saveTokens(tokens: AuthTokens | null) {
   await storeTokens(tokens);
-  if (tokens?.sub !== useAuthStore.getState().tokens?.sub) channel?.postMessage(null);
+  const user = tokens?.sub ?? null;
+  if (user !== currentUserId()) channel?.postMessage(user);
 }
 
 async function storeTokens(tokens: AuthTokens | null) {
@@ -388,5 +389,9 @@ if (Platform.OS === 'web' && typeof window !== 'undefined') {
   window.addEventListener('storage', (event) => {
     if (event.key === TOKEN_KEY || event.key === null) reload();
   });
-  if (channel) channel.onmessage = reload;
+  if (channel) {
+    channel.onmessage = ({ data: user }: MessageEvent<string | null>) => {
+      if (user !== currentUserId()) reload();
+    };
+  }
 }

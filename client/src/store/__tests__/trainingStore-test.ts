@@ -151,12 +151,12 @@ describe('trainingStore', () => {
 
     training().switchTo('ann');
     expect(training()).toMatchObject({ efforts: [], bands: {} });
-    training().adoptDeviceBands('ann');
+    training().adoptDeviceBands('ann', new Set(['w0']));
     expect(training().bands.Rowing).toEqual(device);
 
     training().switchTo('ben');
     expect(training()).toMatchObject({ efforts: [], bands: {} });
-    training().adoptDeviceBands('ben');
+    training().adoptDeviceBands('ben', new Set());
     expect(training().efforts).toEqual([]);
 
     training().addWorkouts([saved(1, 3)], 'ann');
