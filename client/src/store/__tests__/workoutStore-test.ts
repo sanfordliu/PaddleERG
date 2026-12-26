@@ -300,7 +300,7 @@ describe('workoutStore recorded fields', () => {
 
     const [saved] = s().savedWorkouts;
     expect(saved).toMatchObject({
-      version: 1,
+      version: 2,
       sportType: 'Rowing',
       effortRating: 7,
       startedAt: START,
@@ -344,7 +344,11 @@ describe('workoutStore recorded fields', () => {
     s().resumeWorkout();
     s().discardWorkout();
     s().startWorkout();
-    expect(s().recording).toEqual({ startedAt: Date.now(), pauses: [], heartRateSource: null });
+    expect(s().recording).toMatchObject({
+      startedAt: Date.now(),
+      pauses: [],
+      heartRateSource: null,
+    });
   });
 
   test('upgrades workouts stored by an older version without losing any', async () => {

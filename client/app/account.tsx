@@ -1,11 +1,16 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { Button, Text, useTheme } from 'react-native-paper';
+import { useAccountStore } from '@/src/account/accountStore';
+import { usePendingStore, type PendingWorkout } from '@/src/account/pendingStore';
+import { ImportNotice } from '@/src/components/ImportNotice';
 import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
+import { ConfirmModal } from '@/src/components/workouts/ConfirmModal';
 import { signInAvailable, visibleAuthMethods } from '@/src/auth/config';
 import { useAuthStore } from '@/src/store/authStore';
+import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
 
 export default function AccountScreen() {
@@ -20,19 +25,32 @@ export default function AccountScreen() {
   const logout = useAuthStore((s) => s.logout);
   const clearMessages = useAuthStore((s) => s.clearMessages);
   const methods = visibleAuthMethods(config);
+  const live = useAccountStore((s) => s.live);
+  const unsaved = useWorkoutStore((s) => live && s.phase !== 'idle' && !s.sessionSaved);
+  const isWaiting = (p: PendingWorkout) => p.owner !== null && p.owner === tokens?.sub;
+  const waiting = usePendingStore((s) => s.pending.filter(isWaiting).length);
+  const inPageOnly = usePendingStore((s) => s.pending.some((p) => isWaiting(p) && !p.onDevice));
+  const [confirming, setConfirming] = useState(false);
+
+  const signOut = () => {
+    setConfirming(false);
+    void logout().then(() => router.replace(signInAvailable(config) ? '/sign-in' : '/'));
+  };
 
   useEffect(() => {
     void hydrate();
   }, [hydrate]);
 
+  // Signing out in another tab must not move a screen that is open on top of this one.
+  const focused = useIsFocused();
   useEffect(() => {
-    if (!hydrated) return;
+    if (!hydrated || !focused) return;
     if (!signInAvailable(config) && !tokens) {
       router.replace('/');
       return;
     }
     if (!tokens) router.replace('/sign-in');
-  }, [hydrated, tokens, config]);
+  }, [focused, hydrated, tokens, config]);
 
   const close = () => {
     if (router.canGoBack()) router.back();
@@ -46,9 +64,22 @@ export default function AccountScreen() {
           {tokens?.email ?? 'Signed in'}
         </Text>
         <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-          This account is the sign-in step for saving workout history. History storage is not
-          included yet.
+          {live
+            ? 'Workouts you save go to this account, so you can see them on any device.'
+            : 'Workouts are still saved on this device. Saving to your account is not available yet.'}
         </Text>
+        {live ? (
+          <Button mode="contained-tonal" icon="history" onPress={() => router.push('/history')}>
+            History
+          </Button>
+        ) : null}
+        <ImportNotice always />
+        {unsaved ? (
+          <Notice
+            tone="warning"
+            message="Your workout isn’t saved yet. Save or discard it before you sign out."
+          />
+        ) : null}
         {error ? <Notice tone="error" message={error} onDismiss={clearMessages} /> : null}
         {status ? <Notice tone="info" message={status} onDismiss={clearMessages} /> : null}
         {methods.passkey ? (
@@ -58,13 +89,23 @@ export default function AccountScreen() {
         ) : null}
         <Button
           mode="contained"
-          onPress={() => {
-            void logout().then(() =>
-              router.replace(signInAvailable(config) ? '/sign-in' : '/')
-            );
-          }}>
+          disabled={unsaved}
+          onPress={waiting > 0 ? () => setConfirming(true) : signOut}>
           Sign out
         </Button>
+        <ConfirmModal
+          visible={confirming}
+          title="Sign out"
+          message={`${waiting} ${waiting === 1 ? 'workout is' : 'workouts are'} not in your account yet. ${
+            inPageOnly
+              ? 'This device could not store everything, so workouts are lost if you close this page before you sign in again.'
+              : `${waiting === 1 ? 'It stays' : 'They stay'} hidden on this device and will be sent the next time you sign in here.`
+          }`}
+          keepLabel="Stay signed in"
+          confirmLabel="Sign out"
+          onCancel={() => setConfirming(false)}
+          onConfirm={signOut}
+        />
       </View>
     </ScreenPanel>
   );

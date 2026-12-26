@@ -4,6 +4,7 @@ import { useEffect } from 'react';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { PaperProvider } from 'react-native-paper';
 import 'react-native-reanimated';
+import { startAccount } from '@/src/account/session';
 import { paperTheme } from '@/src/theme';
 
 export { ErrorBoundary } from 'expo-router';
@@ -29,6 +30,7 @@ const navTheme = {
 export default function RootLayout() {
   useEffect(() => {
     void SplashScreen.hideAsync();
+    void startAccount();
   }, []);
 
   return (
@@ -43,6 +45,8 @@ export default function RootLayout() {
             />
             <Stack.Screen name="workouts/index" options={{ headerShown: false }} />
             <Stack.Screen name="workouts/edit" options={{ headerShown: false }} />
+            <Stack.Screen name="history/index" options={{ headerShown: false }} />
+            <Stack.Screen name="history/[id]" options={{ headerShown: false }} />
             <Stack.Screen
               name="strava-callback"
               options={{

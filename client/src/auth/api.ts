@@ -43,11 +43,27 @@ export function isChallengeResult(result: AuthApiResult): result is ChallengeRes
   return result.status === 'challenge' && 'session' in result;
 }
 
+export class AuthApiError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+    readonly code: string | null
+  ) {
+    super(message);
+    this.name = 'AuthApiError';
+  }
+
+  /** The saved sign-in was refused, so only signing in again can help. */
+  get signInEnded(): boolean {
+    return this.code === 'NotAuthorizedException' || this.code === 'UserNotFoundException';
+  }
+}
+
 async function parseJson(res: Response): Promise<Record<string, unknown>> {
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (!res.ok) {
     const message = typeof data.error === 'string' ? data.error : `Request failed (${res.status})`;
-    throw new Error(message);
+    throw new AuthApiError(message, res.status, typeof data.code === 'string' ? data.code : null);
   }
   return data;
 }

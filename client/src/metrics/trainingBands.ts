@@ -250,6 +250,21 @@ export function isSmallChange({ kind, from, next }: BandChange): boolean {
     : difference <= from * SMALL_PACE_CHANGE;
 }
 
+function settle(state: TrainingState, kind: BandKind, change: BandChange | null): TrainingState {
+  if (!change) return { ...state, asking: without(state.asking, kind) };
+  if (isSmallChange(change)) return apply(state, change);
+  return { ...state, asking: { ...state.asking, [kind]: change } };
+}
+
+function findChange(
+  state: TrainingState,
+  kind: BandKind,
+  ctx: TrainingContext,
+  now: number
+): BandChange | null {
+  return kind === 'maxHr' ? maxHrChange(state, ctx) : paceChange(state, kind, ctx, now);
+}
+
 /** Add one completed workout and recalculate the bands it can affect. */
 export function addEffort(
   state: TrainingState,
@@ -258,15 +273,43 @@ export function addEffort(
 ): TrainingState {
   if (state.efforts.some((e) => e.id === effort.id)) return state;
   let next: TrainingState = { ...state, efforts: [...state.efforts, effort] };
-  const settle = (kind: BandKind, change: BandChange | null) => {
-    if (!change) next = { ...next, asking: without(next.asking, kind) };
-    else if (isSmallChange(change)) next = apply(next, change);
-    else next = { ...next, asking: { ...next.asking, [kind]: change } };
-  };
   // Max HR first, because it decides which efforts were hard.
-  settle('maxHr', maxHrChange(next, ctx));
-  if (effort.sportType) {
-    settle(effort.sportType, paceChange(next, effort.sportType, ctx, effort.endedAt));
+  const kinds: BandKind[] = effort.sportType ? ['maxHr', effort.sportType] : ['maxHr'];
+  for (const kind of kinds) {
+    next = settle(next, kind, findChange(next, kind, ctx, effort.endedAt));
+  }
+  return next;
+}
+
+/**
+ * Forget deleted workouts. Open questions are asked again from what is left. The latest change of a
+ * band is worked out again too, so a band does not stay on a workout that no longer exists.
+ */
+export function removeEfforts(
+  state: TrainingState,
+  ids: ReadonlySet<string>,
+  ctx: TrainingContext
+): TrainingState {
+  const removed = state.efforts.filter((e) => ids.has(e.id));
+  if (!removed.length) return state;
+  let next: TrainingState = { ...state, efforts: state.efforts.filter((e) => !ids.has(e.id)) };
+  const kinds = new Set<BandKind>(['maxHr']);
+  for (const { sportType } of removed) if (sportType) kinds.add(sportType);
+  for (const kind of kinds) {
+    const applied = next.applied[kind];
+    // A lower band also moved the start of what counts, and what it was before is not known.
+    if (applied && applied.reason !== 'hard-efforts-lower') {
+      const { previous } = applied;
+      const before: TrainingState = {
+        ...next,
+        bands: previous ? { ...next.bands, [kind]: previous } : without(next.bands, kind),
+        applied: without(next.applied, kind),
+      };
+      const again = findChange(before, kind, ctx, applied.next.evidenceAt);
+      if (again?.next.value !== applied.next.value) next = settle(before, kind, again);
+    }
+    const asking = next.asking[kind];
+    if (asking) next = settle(next, kind, findChange(next, kind, ctx, asking.next.evidenceAt));
   }
   return next;
 }
