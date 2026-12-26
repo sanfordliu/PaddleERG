@@ -35,6 +35,8 @@ import { authAuthorizeUrl, HIDDEN_AUTH_METHODS, type SocialProvider } from '@/sr
 import { createPasskey, getPasskey, passkeyRequestFromChallenge } from '@/src/auth/webauthn';
 
 const TOKEN_KEY = 'paddleerg-auth-tokens';
+/** Set when this tab starts social sign-in so a foreign sid link cannot claim a session. */
+const OAUTH_PENDING = 'paddleerg-oauth-pending';
 const SESSION_USER_KEY = 'paddleerg-session-user';
 
 /** Tells other tabs that someone signed in or out, also when localStorage did not change. */
