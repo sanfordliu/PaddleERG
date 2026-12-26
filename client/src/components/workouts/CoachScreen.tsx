@@ -462,7 +462,8 @@ function StepView({ run }: { run: IntervalRun }) {
     : next.kind === 'rest'
       ? `Rest ${next.end.type === 'manual' ? '' : endLabel(next.end)}`.trim()
       : `Paddle ${next.end.type === 'manual' ? '' : endLabel(next.end)}`.trim();
-  const soon = countdown == null ? null : !next ? 'Finish' : next.kind === 'rest' ? 'Rest' : 'Paddle';
+  const soon =
+    countdown == null ? null : !next ? 'Finish' : next.kind === 'rest' ? 'Rest' : 'Paddle';
 
   const main = (
     <View style={[styles.column, { gap: size(8) }]}>
@@ -547,7 +548,7 @@ function StepView({ run }: { run: IntervalRun }) {
         {main}
         {side}
       </View>
-      {isRest && !soon ? null : (
+      {isRest ? null : (
         <View
           style={[
             styles.between,
