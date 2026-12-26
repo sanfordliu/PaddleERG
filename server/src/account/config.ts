@@ -34,7 +34,7 @@ export const ACCOUNT_LIMITS = {
   /** Unfinished uploads older than this are removed. The device still has its copy. */
   openUploadDays: 30,
   /** Exports running at once on this server. Each user can have one, and holds a few MB. */
-  exports: 10,
+  exports: 5,
   /** An export is dropped when the download makes no progress for this long. */
   exportStallMs: 30_000,
   /** Longest an export can take, so slow readers cannot hold every place. */

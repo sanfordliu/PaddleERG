@@ -95,6 +95,18 @@ export interface AccountUsage {
   deleting: boolean;
 }
 
+interface QueryOptions {
+  prefix?: string;
+  keysOnly?: boolean;
+  /** At most one page of 1 MB a second, at half price. May miss changes from the last second. */
+  slowly?: boolean;
+}
+
+interface UploadParts {
+  data: string[];
+  records: string[];
+}
+
 type TransactItem = NonNullable<TransactWriteCommandInput['TransactItems']>[number];
 
 const notFound = () => new AccountError(404, 'not_found', 'Workout not found');
@@ -452,29 +464,27 @@ export class AccountStore {
     };
   }
 
-  /** Everything stored for the user. Samples are separate records so memory use stays small. */
+  /**
+   * Everything stored for the user, read once in key order. Slowed down so that a large account
+   * leaves room for other users. Parts of one workout share its ID and upload ID.
+   */
   async *exportAll(userId: string): AsyncGenerator<Record<string, unknown>> {
-    for await (const item of this.queryAll(userId, { prefix: 'WORKOUT#' })) {
-      const workout = item as unknown as WorkoutItem;
-      if (workout.state === 'deleting') continue;
-      yield {
-        type: 'workout',
-        complete: workout.state === 'complete',
-        ...toSummary(workout),
-        detail: await this.getDetail(userId, workout),
-      };
-      const prefix = `SAMPLES#${workout.id}#${workout.uploadId}#`;
-      for await (const chunk of this.queryAll(userId, { prefix })) {
-        yield {
-          type: 'samples',
-          workoutId: workout.id,
-          index: Number((chunk.sk as string).slice(prefix.length)),
-          samples: decodeSamples(chunk.data as Uint8Array),
-        };
+    for await (const { pk: _pk, sk, ...item } of this.queryAll(userId, { slowly: true })) {
+      const [kind, workoutId, uploadId, index] = (sk as string).split('#');
+      if (kind === 'PARTS') continue;
+      if (kind === 'WORKOUT') {
+        const workout = item as unknown as WorkoutItem;
+        if (workout.state === 'deleting') continue;
+        const complete = workout.state === 'complete';
+        yield { type: 'workout', complete, uploadId: workout.uploadId, ...toSummary(workout) };
+      } else if (kind === 'DETAIL') {
+        yield { type: 'detail', workoutId, uploadId, detail: unpack(item.data as Uint8Array) };
+      } else if (kind === 'SAMPLES') {
+        const samples = decodeSamples(item.data as Uint8Array);
+        yield { type: 'samples', workoutId, uploadId, index: Number(index), samples };
+      } else {
+        yield { type: 'other', key: sk, ...item };
       }
-    }
-    for await (const { pk: _pk, ...item } of this.queryAll(userId, {})) {
-      if (!/^(WORKOUT|DETAIL|SAMPLES|PARTS)#/.test(item.sk as string)) yield { type: 'other', ...item };
     }
   }
 
@@ -572,20 +582,34 @@ export class AccountStore {
     );
   }
 
+  /** Removes what is left of uploads this one replaced. */
   private async deleteOtherUploads(userId: string, id: string, uploadId: string): Promise<void> {
-    const others = (await this.partKeys(userId, id)).filter((sk) => sk.split('#')[2] !== uploadId);
-    if (others.length === 0) return;
+    const parts = await this.uploadParts(userId, id, uploadId);
+    if (parts.data.length + parts.records.length === 0) return;
     // Everything listed is older only if this upload is still the current one.
     if ((await this.getItem(userId, id))?.uploadId !== uploadId) return;
-    await this.deleteKeys(userId, others);
+    await this.deleteParts(userId, parts);
   }
 
-  private async partKeys(userId: string, id: string): Promise<string[]> {
-    const keys: string[] = [];
-    for (const kind of ['DETAIL', 'SAMPLES', 'PARTS']) {
-      for await (const sk of this.queryKeys(userId, `${kind}#${id}#`)) keys.push(sk);
+  /** Sample keys come from the records, because listing them would cost as much as reading them. */
+  private async uploadParts(userId: string, id: string, except?: string): Promise<UploadParts> {
+    const parts: UploadParts = { data: [], records: [] };
+    for await (const sk of this.queryKeys(userId, `DETAIL#${id}#`)) {
+      if (sk.split('#')[2] !== except) parts.data.push(sk);
     }
-    return keys;
+    for await (const { sk, chunks } of this.queryAll(userId, { prefix: `PARTS#${id}#` })) {
+      const uploadId = (sk as string).split('#')[2];
+      if (uploadId === except) continue;
+      parts.records.push(sk as string);
+      for (const index of chunks as Set<number>) parts.data.push(samplesKey(id, uploadId, index));
+    }
+    return parts;
+  }
+
+  /** Records go last, or an interrupted delete would leave samples that nothing lists. */
+  private async deleteParts(userId: string, { data, records }: UploadParts): Promise<void> {
+    await this.deleteKeys(userId, data);
+    await this.deleteKeys(userId, records);
   }
 
   private async markDeleting(userId: string, item: WorkoutItem): Promise<boolean> {
@@ -610,11 +634,11 @@ export class AccountStore {
   }
 
   private async finishDelete(userId: string, item: WorkoutItem): Promise<void> {
-    const keys = await this.partKeys(userId, item.id);
+    const parts = await this.uploadParts(userId, item.id);
     // Another request may have finished this delete, and a new upload may have begun since.
     const now = await this.getItem(userId, item.id);
     if (now?.state !== 'deleting' || now.uploadId !== item.uploadId) return;
-    await this.deleteKeys(userId, keys);
+    await this.deleteParts(userId, parts);
     await this.transact([
       {
         Delete: {
@@ -642,19 +666,20 @@ export class AccountStore {
 
   private async *queryAll(
     userId: string,
-    { prefix = '', keysOnly = false }: { prefix?: string; keysOnly?: boolean }
+    { prefix = '', keysOnly = false, slowly = false }: QueryOptions
   ): AsyncGenerator<Record<string, unknown>> {
     const input: QueryCommandInput = {
       TableName: this.table,
       KeyConditionExpression: prefix ? 'pk = :pk AND begins_with(sk, :prefix)' : 'pk = :pk',
       ExpressionAttributeValues: { ':pk': userKey(userId), ...(prefix && { ':prefix': prefix }) },
       ...(keysOnly && { ProjectionExpression: 'sk' }),
-      ConsistentRead: true,
+      ConsistentRead: !slowly,
     };
     do {
       const page = await this.db.send(new QueryCommand(input));
       yield* page.Items ?? [];
       input.ExclusiveStartKey = page.LastEvaluatedKey;
+      if (slowly && input.ExclusiveStartKey) await wait(1000);
     } while (input.ExclusiveStartKey);
   }
 

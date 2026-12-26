@@ -20,7 +20,7 @@ export interface AccountRateLimits {
   address: number;
   /** Per user and minute. */
   user: number;
-  /** Lists, new uploads and edits, which use the most of the table's shared capacity, per user and minute. */
+  /** Lists, new uploads, edits and deletes, which use the most of the table's shared capacity, per user and minute. */
   costly: number;
   /** Sample chunks, per user and minute. */
   samples: number;
@@ -251,7 +251,7 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     res.json(await getAccountStore().updateWorkout(userOf(res), id, changes));
   });
 
-  router.delete('/workouts/:id', async (req, res) => {
+  router.delete('/workouts/:id', costly, async (req, res) => {
     await getAccountStore().deleteWorkout(userOf(res), workoutId(req));
     res.status(204).end();
   });

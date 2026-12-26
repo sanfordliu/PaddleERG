@@ -475,17 +475,32 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
   test('a slow delete cannot remove a newer upload with the same ID', async () => {
     await a.save(id, 700);
     const store = getAccountStore();
-    const partKeys = AccountStore.prototype['partKeys'];
-    jest.spyOn(store as never, 'partKeys').mockImplementationOnce((async () => {
-      const keys = await partKeys.call(store, userA, id);
+    const uploadParts = AccountStore.prototype['uploadParts'];
+    jest.spyOn(store as never, 'uploadParts').mockImplementationOnce((async () => {
+      const parts = await uploadParts.call(store, userA, id);
       await store.deleteWorkout(userA, id);
       await a.save(id, 700);
-      return keys;
+      return parts;
     }) as never);
     await store.deleteWorkout(userA, id);
     await a.send('get', `/workouts/${id}`).expect(200);
     await a.send('get', `/workouts/${id}/samples/1`).expect(200);
     expect(await store.usage(userA)).toMatchObject({ workouts: 1, samples: 700 });
+  });
+
+  test('a delete interrupted before its last step can still find every sample', async () => {
+    await a.save(id, 1300);
+    const store = getAccountStore();
+    const deleteKeys = AccountStore.prototype['deleteKeys'];
+    const spy = jest.spyOn(store as never, 'deleteKeys') as jest.SpyInstance;
+    spy.mockImplementationOnce(async (user: string, keys: string[]) => {
+      await deleteKeys.call(store, user, keys.slice(0, 2));
+      throw new Error('stopped');
+    });
+    await expect(store.deleteWorkout(userA, id)).rejects.toThrow('stopped');
+    await a.send('get', `/workouts/${id}`).expect(404);
+    await store.deleteWorkout(userA, id);
+    expect((await itemsOf(userA)).map((item) => item.sk)).toEqual(['USAGE']);
   });
 
   test('old unfinished uploads and interrupted deletes are cleaned up; recent ones stay', async () => {
@@ -542,13 +557,20 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(res.headers['content-disposition']).toContain('attachment');
     const { records } = res.body;
     const saved = records.find((r: { id?: string }) => r.id === id);
-    expect(saved).toMatchObject({ complete: true, notes: 'private note', detail: workout(700).detail });
+    expect(saved).toMatchObject({ complete: true, notes: 'private note', sampleCount: 700 });
+    const { uploadId } = saved;
+    expect(records).toContainEqual({
+      type: 'detail',
+      workoutId: id,
+      uploadId,
+      detail: workout(700).detail,
+    });
     expect(records.filter((r: { type: string }) => r.type === 'samples')).toEqual([
-      { type: 'samples', workoutId: id, index: 0, samples: samples(600) },
-      { type: 'samples', workoutId: id, index: 1, samples: samples(100, 600) },
+      { type: 'samples', workoutId: id, uploadId, index: 0, samples: samples(600) },
+      { type: 'samples', workoutId: id, uploadId, index: 1, samples: samples(100, 600) },
     ]);
     expect(records.find((r: { id?: string }) => r.id === open)).toMatchObject({ complete: false });
-    expect(records).toContainEqual({ type: 'other', sk: 'USAGE', workouts: 2, samples: 705 });
+    expect(records).toContainEqual({ type: 'other', key: 'USAGE', workouts: 2, samples: 705 });
   });
 
   test('full delete leaves nothing, for that user only', async () => {
