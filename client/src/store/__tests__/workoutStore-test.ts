@@ -183,7 +183,7 @@ describe('workoutStore pause / finish / save / discard', () => {
     }));
     useWorkoutStore.getState().pauseWorkout();
     useWorkoutStore.getState().finishWorkout();
-    useWorkoutStore.getState().saveWorkout();
+    useWorkoutStore.getState().saveWorkout({ sportType: 'Kayaking', effortRating: null });
 
     const saved = useWorkoutStore.getState();
     expect(saved.phase).toBe('finished');
@@ -211,7 +211,7 @@ describe('workoutStore pause / finish / save / discard', () => {
     }));
     useWorkoutStore.getState().pauseWorkout();
     useWorkoutStore.getState().finishWorkout();
-    useWorkoutStore.getState().saveWorkout();
+    useWorkoutStore.getState().saveWorkout({ sportType: 'Kayaking', effortRating: null });
     useWorkoutStore.getState().closeSavedSummary();
 
     useWorkoutStore.getState().startWorkout();
@@ -260,5 +260,138 @@ describe('workoutStore pause / finish / save / discard', () => {
     expect(finished.lastSavedSummary?.metrics.distanceMeters).toBe(400);
     expect(finished.lastSavedSummary?.samples).toHaveLength(1);
     expect(finished.metrics.elapsedSeconds).toBe(5);
+  });
+});
+
+describe('workoutStore recorded fields', () => {
+  const START = Date.parse('2026-01-01T12:00:00.000Z');
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.setSystemTime(START);
+    mockMemory.clear();
+    resetStore();
+  });
+
+  afterEach(() => {
+    resetStore();
+    jest.useRealTimers();
+  });
+
+  test('keeps the real start and end times and every pause across resumes', () => {
+    const s = () => useWorkoutStore.getState();
+    s().startWorkout();
+    jest.advanceTimersByTime(10_000);
+    s().pauseWorkout();
+    jest.advanceTimersByTime(30_000);
+    s().resumeWorkout();
+    expect(s().phase).toBe('active');
+    jest.advanceTimersByTime(5000);
+    s().pauseWorkout();
+    jest.advanceTimersByTime(2000);
+    s().finishWorkout();
+    jest.advanceTimersByTime(8000);
+    s().resumeWorkout();
+    jest.advanceTimersByTime(5000);
+    s().pauseWorkout();
+    jest.advanceTimersByTime(60_000);
+    s().finishWorkout();
+    s().saveWorkout({ sportType: 'Rowing', effortRating: 7 });
+
+    const [saved] = s().savedWorkouts;
+    expect(saved).toMatchObject({
+      version: 1,
+      sportType: 'Rowing',
+      effortRating: 7,
+      startedAt: START,
+      endedAt: START + 60_000,
+      pauses: [
+        { startedAt: START + 10_000, endedAt: START + 40_000 },
+        { startedAt: START + 45_000, endedAt: START + 55_000 },
+      ],
+    });
+    expect(saved.id).toBeTruthy();
+    expect(saved.metrics.elapsedSeconds).toBe(20);
+    expect(s().lastSavedSummary).toBe(saved);
+  });
+
+  test('records which device supplied heart rate, and ignores zero readings', () => {
+    const s = () => useWorkoutStore.getState();
+    const sample = (heartRateBpm: number, strap: boolean) =>
+      useWorkoutStore.setState((state) => ({
+        hrConnection: strap ? 'connected' : 'disconnected',
+        hrBpm: strap ? heartRateBpm : null,
+        samples: [...state.samples, { t: Date.now(), metrics: { heartRateBpm } }],
+      }));
+    s().startWorkout();
+    sample(0, false);
+    expect(s().recording?.heartRateSource).toBeNull();
+    sample(130, false);
+    expect(s().recording?.heartRateSource).toBe('erg');
+    sample(131, true);
+    expect(s().recording?.heartRateSource).toBe('mixed');
+    s().discardWorkout();
+    s().startWorkout();
+    sample(131, true);
+    expect(s().recording?.heartRateSource).toBe('strap');
+  });
+
+  test('does not carry pauses into the next workout', () => {
+    const s = () => useWorkoutStore.getState();
+    s().startWorkout();
+    s().pauseWorkout();
+    jest.advanceTimersByTime(5000);
+    s().resumeWorkout();
+    s().discardWorkout();
+    s().startWorkout();
+    expect(s().recording).toEqual({ startedAt: Date.now(), pauses: [], heartRateSource: null });
+  });
+
+  test('upgrades workouts stored by an older version without losing any', async () => {
+    const old = (n: number) => ({
+      startedAt: START + n * 1000,
+      endedAt: START + n * 1000 + 500,
+      metrics: { distanceMeters: n, elapsedSeconds: 1 },
+      samples: [{ t: START + n * 1000, metrics: { distanceMeters: n, elapsedSeconds: 0 } }],
+    });
+    const all = [1, 2, 3].map(old);
+    mockMemory.set(
+      'paddleerg-workout',
+      JSON.stringify({
+        state: { phase: 'finished', sessionSaved: true, lastSavedSummary: all[2], savedWorkouts: all },
+        version: 0,
+      })
+    );
+    await useWorkoutStore.persist.rehydrate();
+    const { savedWorkouts } = useWorkoutStore.getState();
+    expect(savedWorkouts.map((w) => w.metrics.distanceMeters)).toEqual([1, 2, 3]);
+    expect(savedWorkouts.map((w) => w.samples)).toEqual(all.map((w) => w.samples));
+    expect(savedWorkouts.every((w) => w.id && w.version === 1)).toBe(true);
+  });
+
+  test('a session left paused by an older version resumes with its pause recorded', async () => {
+    mockMemory.set(
+      'paddleerg-workout',
+      JSON.stringify({
+        state: {
+          phase: 'paused',
+          startedAt: START,
+          metrics: { elapsedSeconds: 20 },
+          samples: [],
+          savedWorkouts: [],
+        },
+        version: 0,
+      })
+    );
+    await useWorkoutStore.persist.rehydrate();
+    jest.setSystemTime(START + 50_000);
+    useWorkoutStore.getState().resumeWorkout();
+    expect(useWorkoutStore.getState()).toMatchObject({
+      phase: 'active',
+      recording: {
+        startedAt: START,
+        pauses: [{ startedAt: START + 20_000, endedAt: START + 50_000 }],
+      },
+    });
   });
 });

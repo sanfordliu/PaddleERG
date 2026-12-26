@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, useWindowDimensions, View } from 'react-native';
+import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconButton, Text, useTheme } from 'react-native-paper';
@@ -24,10 +24,15 @@ import { space } from '@/src/theme';
 
 /** Below this width, brand and actions stack on separate rows. */
 const HEADER_STACK_BREAKPOINT = 560;
+/**
+ * Window heights below which the finished-workout summary squeezes tile values smaller than their
+ * labels. Measured with six tiles: three columns from 900 wide, two columns and one more row below.
+ */
+const SUMMARY_WITH_TILES_MIN_HEIGHT = { threeColumns: 860, twoColumns: 960 };
 
 export default function WorkoutScreen() {
   const theme = useTheme();
-  const { width } = useWindowDimensions();
+  const { width, height } = useWindowDimensions();
   const stackHeader = width < HEADER_STACK_BREAKPOINT;
   const connection = useWorkoutStore((s) => s.connection);
   const hrConnection = useWorkoutStore((s) => s.hrConnection);
@@ -36,6 +41,7 @@ export default function WorkoutScreen() {
   const metrics = useWorkoutStore((s) => s.metrics);
   const phase = useWorkoutStore((s) => s.phase);
   const lastSavedSummary = useWorkoutStore((s) => s.lastSavedSummary);
+  const sessionStartedAt = useWorkoutStore((s) => s.recording?.startedAt);
   const sessionSaved = useWorkoutStore((s) => s.sessionSaved);
   const startWorkout = useWorkoutStore((s) => s.startWorkout);
   const pauseWorkout = useWorkoutStore((s) => s.pauseWorkout);
@@ -48,6 +54,9 @@ export default function WorkoutScreen() {
   const workoutPaused = phase === 'paused';
   const workoutFinished = phase === 'finished';
   const workoutInProgress = workoutActive || workoutPaused;
+  const { threeColumns, twoColumns } = SUMMARY_WITH_TILES_MIN_HEIGHT;
+  const summaryOnly =
+    workoutFinished && (stackHeader || height < (width < 900 ? twoColumns : threeColumns));
   const [discardOpen, setDiscardOpen] = useState(false);
 
   const hydrate = useStravaStore((s) => s.hydrate);
@@ -93,7 +102,10 @@ export default function WorkoutScreen() {
     const connectedToStrava = !!useStravaStore.getState().tokens;
     pendingShareAfterConnect.current = !connectedToStrava;
     void setAwaitingShareAfterConnect(!connectedToStrava);
-    void shareSavedWorkout(saved.lastSavedSummary, sportType, shareWorkout)
+    const workout = saved.lastSavedSummary;
+    // The sport menu stays usable after Save, so share what was saved.
+    const savedSport = 'sportType' in workout ? workout.sportType : null;
+    void shareSavedWorkout(workout, savedSport ?? sportType, shareWorkout)
       .then(() => {
         pendingShareAfterConnect.current = false;
         void setAwaitingShareAfterConnect(false);
@@ -212,33 +224,38 @@ export default function WorkoutScreen() {
 
         {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
 
-        <View style={styles.board}>
-          <MetricGrid metrics={metrics} />
-        </View>
+        {summaryOnly ? null : (
+          <View style={styles.board}>
+            <MetricGrid metrics={metrics} />
+          </View>
+        )}
 
         {workoutFinished && lastSavedSummary ? (
-          <WorkoutSummary
-            workout={lastSavedSummary}
-            saved={sessionSaved}
-            canResume={canResume}
-            onSave={() => {
-              clearShareStatus();
-              saveWorkout();
-              const saved = useWorkoutStore.getState();
-              if (shouldShareOnSave(saved.sessionSaved, useSharePreferenceStore.getState().shareOnSave)) {
-                uploadSavedWorkout();
-              }
-            }}
-            onRetryShare={uploadSavedWorkout}
-            onDiscard={() => setDiscardOpen(true)}
-            onResume={resumeWorkout}
-            onDone={() => {
-              pendingShareAfterConnect.current = false;
-              void setAwaitingShareAfterConnect(false);
-              clearShareStatus();
-              closeSavedSummary();
-            }}
-          />
+          <ScrollView style={styles.summary}>
+            <WorkoutSummary
+              workout={lastSavedSummary}
+              startedAt={sessionStartedAt ?? lastSavedSummary.startedAt}
+              saved={sessionSaved}
+              canResume={canResume}
+              onSave={(effortRating) => {
+                clearShareStatus();
+                saveWorkout({ sportType, effortRating });
+                const saved = useWorkoutStore.getState();
+                if (shouldShareOnSave(saved.sessionSaved, useSharePreferenceStore.getState().shareOnSave)) {
+                  uploadSavedWorkout();
+                }
+              }}
+              onRetryShare={uploadSavedWorkout}
+              onDiscard={() => setDiscardOpen(true)}
+              onResume={resumeWorkout}
+              onDone={() => {
+                pendingShareAfterConnect.current = false;
+                void setAwaitingShareAfterConnect(false);
+                clearShareStatus();
+                closeSavedSummary();
+              }}
+            />
+          </ScrollView>
         ) : null}
 
         <DiscardWorkoutModal
@@ -299,4 +316,5 @@ const styles = StyleSheet.create({
     justifyContent: 'flex-start',
   },
   board: { flex: 1, minHeight: 0 },
+  summary: { flexGrow: 0, flexShrink: 1 },
 });
