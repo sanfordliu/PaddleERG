@@ -1,4 +1,10 @@
-import { authAuthorizeUrl, isValidEmail, passwordMeetsPolicy } from '@/src/auth/config';
+import {
+  authAuthorizeUrl,
+  isValidEmail,
+  passwordMeetsPolicy,
+  signInAvailable,
+  visibleAuthMethods,
+} from '@/src/auth/config';
 import { API_URL } from '@/src/strava/config';
 
 describe('auth client config', () => {
@@ -12,5 +18,35 @@ describe('auth client config', () => {
   test('social authorize URL stays on the API origin', () => {
     expect(authAuthorizeUrl('Google')).toBe(`${API_URL}/auth/authorize?provider=Google`);
     expect(authAuthorizeUrl('SignInWithApple')).toContain('provider=SignInWithApple');
+  });
+
+  test('hides sign-in when Cognito is unconfigured', () => {
+    const unconfigured = {
+      configured: false,
+      methods: { email: true, google: true, apple: true, passkey: true },
+    };
+    expect(signInAvailable(null)).toBe(false);
+    expect(signInAvailable(unconfigured)).toBe(false);
+    expect(visibleAuthMethods(unconfigured)).toEqual({
+      email: false,
+      google: false,
+      apple: false,
+      passkey: false,
+    });
+  });
+
+  test('shows only methods the server enables', () => {
+    const cognitoOnly = {
+      configured: true,
+      methods: { email: true, google: false, apple: false, passkey: true },
+    };
+    expect(signInAvailable(cognitoOnly)).toBe(true);
+    expect(visibleAuthMethods(cognitoOnly)).toEqual(cognitoOnly.methods);
+
+    const everything = {
+      configured: true,
+      methods: { email: true, google: true, apple: true, passkey: true },
+    };
+    expect(visibleAuthMethods(everything)).toEqual(everything.methods);
   });
 });

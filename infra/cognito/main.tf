@@ -1,22 +1,24 @@
 locals {
+  production_app_url = trimsuffix(var.production_app_url, "/")
+  production_host = replace(
+    replace(local.production_app_url, "https://", ""),
+    "http://",
+    "",
+  )
   cognito_callback_urls = distinct(concat(
-    [
-      "http://localhost:8788/auth/callback",
-      "${local.service_url}/auth/callback",
-    ],
+    ["http://localhost:8788/auth/callback"],
+    local.production_app_url != "" ? ["${local.production_app_url}/auth/callback"] : [],
     var.cognito_extra_callback_urls,
   ))
   cognito_logout_urls = distinct(concat(
-    [
-      "http://localhost:8081",
-      local.service_url,
-    ],
+    ["http://localhost:8081"],
+    local.production_app_url != "" ? [local.production_app_url] : [],
     var.cognito_extra_logout_urls,
   ))
   cognito_passkey_rp_id = (
     var.cognito_passkey_rp_id != ""
     ? var.cognito_passkey_rp_id
-    : replace(local.service_url, "https://", "")
+    : local.production_host != "" ? local.production_host : "localhost"
   )
   cognito_google_enabled = var.google_client_id != "" && var.google_client_secret != ""
   cognito_apple_enabled = (

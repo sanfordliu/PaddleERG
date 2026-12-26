@@ -71,7 +71,7 @@ authRouter.get('/auth/config', (_req, res) => {
   if (!isCognitoConfigured()) {
     res.json({
       configured: false,
-      methods: { email: true, google: true, apple: true, passkey: true },
+      methods: { email: false, google: false, apple: false, passkey: false },
     });
     return;
   }

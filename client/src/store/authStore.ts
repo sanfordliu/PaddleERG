@@ -23,7 +23,7 @@ import {
   type AuthConfig,
   type AuthTokens,
 } from '@/src/auth/api';
-import { authAuthorizeUrl, type SocialProvider } from '@/src/auth/config';
+import { authAuthorizeUrl, HIDDEN_AUTH_METHODS, type SocialProvider } from '@/src/auth/config';
 import { createPasskey, getPasskey, passkeyRequestFromChallenge } from '@/src/auth/webauthn';
 
 const TOKEN_KEY = 'paddleerg-auth-tokens';
@@ -92,7 +92,13 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   async hydrate() {
     const tokens = await loadTokens();
-    set({ tokens, hydrated: true });
+    let config = get().config;
+    try {
+      config = await fetchAuthConfig();
+    } catch {
+      config = { configured: false, methods: HIDDEN_AUTH_METHODS };
+    }
+    set({ tokens, config, hydrated: true });
   },
 
   async loadConfig() {

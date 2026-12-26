@@ -9,6 +9,7 @@ Monorepo:
 | [`client/`](client/) | Expo / React Native app (web today; iOS/Android later) |
 | [`server/`](server/) | Strava OAuth, Cognito sign-in, and secrets (Express; serves the web export in production) |
 | [`infra/lightsail/`](infra/lightsail/) | Terraform + deploy script for AWS Lightsail Containers |
+| [`infra/cognito/`](infra/cognito/) | Separate Terraform root for the Cognito user pool |
 
 **Primary client target today:** Mac **Chrome** / **Edge** via [Web Bluetooth](https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API).
 
@@ -159,7 +160,7 @@ curl -sS "$(terraform -chdir=infra/lightsail output -raw service_url)/health"
 
 **Secrets:** never put `STRAVA_CLIENT_SECRET` or Cognito client secrets in the client or any `EXPO_PUBLIC_*` variable. Production builds use an empty `EXPO_PUBLIC_API_URL` so API calls stay same-origin.
 
-Cognito user-pool setup, Google/Apple developer credentials, and passkey relying-party notes: [`infra/lightsail/cognito-setup.md`](infra/lightsail/cognito-setup.md).
+Cognito user-pool setup, Google/Apple developer credentials, and passkey relying-party notes: [`infra/cognito/cognito-setup.md`](infra/cognito/cognito-setup.md). Apply that root only; do not apply Cognito from `infra/lightsail`.
 
 ## Scripts
 
@@ -183,6 +184,7 @@ Coverage floors (enforced by Jest): **60%** global on collected logic files; **8
 client/            Expo Router, BLE, UI, TCX builder
 server/            Express API (src/app.ts) + Lambda entry (src/lambda.ts)
 infra/lightsail/   Terraform + deploy.sh for Lightsail Containers
+infra/cognito/     Terraform for the Cognito user pool (separate state)
 Dockerfile         Multi-stage web export + Express image
 ```
 

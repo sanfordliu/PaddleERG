@@ -3,7 +3,7 @@ import { Linking, Platform, StyleSheet, View } from 'react-native';
 import { Button, Divider, Text, TextInput, useTheme } from 'react-native-paper';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Notice } from '@/src/components/Notice';
-import { isValidEmail, passwordMeetsPolicy } from '@/src/auth/config';
+import { isValidEmail, passwordMeetsPolicy, visibleAuthMethods } from '@/src/auth/config';
 import { useAuthStore } from '@/src/store/authStore';
 import { space } from '@/src/theme';
 
@@ -45,16 +45,22 @@ export function SignInPanel() {
     void loadConfig().catch(() => undefined);
   }, [clearMessages, loadConfig]);
 
-  const methods = config?.methods ?? { email: true, google: true, apple: true, passkey: true };
-  const configured = config?.configured ?? false;
+  const methods = visibleAuthMethods(config);
   const emailOk = isValidEmail(email);
-
-  const setupNote = useMemo(() => {
-    if (config && !config.configured) {
-      return 'Sign-in is ready in the app. Finish Cognito setup on the server to complete a live sign-in.';
+  const methodHint = useMemo(() => {
+    const labels: string[] = [];
+    if (methods.email) labels.push('email');
+    if (methods.google) labels.push('Google');
+    if (methods.apple) labels.push('Apple');
+    if (methods.passkey) labels.push('a passkey');
+    if (labels.length === 0) return 'History needs a sign-in first.';
+    if (labels.length === 1) return `History needs a sign-in first. Use ${labels[0]}.`;
+    if (labels.length === 2) {
+      return `History needs a sign-in first. Use ${labels[0]} or ${labels[1]}.`;
     }
-    return null;
-  }, [config]);
+    const last = labels[labels.length - 1];
+    return `History needs a sign-in first. Use ${labels.slice(0, -1).join(', ')}, or ${last}.`;
+  }, [methods.apple, methods.email, methods.google, methods.passkey]);
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);
@@ -91,10 +97,9 @@ export function SignInPanel() {
         {mode === 'signup' ? 'Create an account' : mode === 'reset' ? 'Reset password' : 'Sign in'}
       </Text>
       <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-        History needs a sign-in first. Use email, Google, Apple, or a passkey.
+        {methodHint}
       </Text>
 
-      {setupNote ? <Notice tone="info" message={setupNote} /> : null}
       {error ? <Notice tone="error" message={error} onDismiss={clearMessages} /> : null}
       {status ? <Notice tone="info" message={status} onDismiss={clearMessages} /> : null}
 
@@ -143,7 +148,7 @@ export function SignInPanel() {
         />
       ) : null}
 
-      {mode === 'signin' ? (
+      {mode === 'signin' && methods.email ? (
         <Button
           mode="contained"
           disabled={busy || !emailOk || !password}
@@ -241,7 +246,7 @@ export function SignInPanel() {
         </Button>
       ) : null}
 
-      {mode === 'signin' ? (
+      {mode === 'signin' && (methods.google || methods.apple) ? (
         <>
           <Divider style={styles.divider} />
           {methods.google ? (
@@ -250,13 +255,6 @@ export function SignInPanel() {
               icon={({ size, color }) => <FontAwesome5 name="google" size={size} color={color} />}
               disabled={busy}
               onPress={() => {
-                if (!configured) {
-                  useAuthStore.setState({
-                    error:
-                      'Google sign-in needs Cognito plus Google OAuth credentials on the server.',
-                  });
-                  return;
-                }
                 try {
                   openUrl(beginSocial('Google'));
                 } catch (e) {
@@ -267,25 +265,13 @@ export function SignInPanel() {
               }}>
               Continue with Google
             </Button>
-          ) : (
-            <Notice
-              tone="warning"
-              message="Google sign-in is supported by Cognito. Add Google developer credentials to enable it."
-            />
-          )}
+          ) : null}
           {methods.apple ? (
             <Button
               mode="outlined"
               icon={({ size, color }) => <FontAwesome5 name="apple" size={size} color={color} />}
               disabled={busy}
               onPress={() => {
-                if (!configured) {
-                  useAuthStore.setState({
-                    error:
-                      'Apple sign-in needs Cognito plus Apple Sign In credentials on the server.',
-                  });
-                  return;
-                }
                 try {
                   openUrl(beginSocial('SignInWithApple'));
                 } catch (e) {
@@ -296,12 +282,7 @@ export function SignInPanel() {
               }}>
               Continue with Apple
             </Button>
-          ) : (
-            <Notice
-              tone="warning"
-              message="Apple sign-in is supported by Cognito. Add Apple Sign In credentials to enable it."
-            />
-          )}
+          ) : null}
         </>
       ) : null}
 

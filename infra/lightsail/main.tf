@@ -22,21 +22,13 @@ resource "aws_lightsail_container_service_deployment_version" "app" {
     image          = var.container_image
 
     environment = {
-      PORT                   = tostring(var.container_port)
-      STATIC_DIR             = "/app/server/public"
-      STRAVA_CLIENT_ID       = var.strava_client_id
-      STRAVA_CLIENT_SECRET   = var.strava_client_secret
-      STRAVA_REDIRECT_URI    = "${local.service_url}/strava/callback"
-      CLIENT_RETURN_URL      = local.service_url
-      CORS_ORIGINS           = local.service_url
-      COGNITO_REGION         = var.aws_region
-      COGNITO_USER_POOL_ID   = aws_cognito_user_pool.main.id
-      COGNITO_CLIENT_ID      = aws_cognito_user_pool_client.app.id
-      COGNITO_CLIENT_SECRET  = aws_cognito_user_pool_client.app.client_secret
-      COGNITO_DOMAIN         = "${aws_cognito_user_pool_domain.main.domain}.auth.${var.aws_region}.amazoncognito.com"
-      COGNITO_REDIRECT_URI   = "${local.service_url}/auth/callback"
-      COGNITO_GOOGLE_ENABLED = local.cognito_google_enabled ? "true" : "false"
-      COGNITO_APPLE_ENABLED  = local.cognito_apple_enabled ? "true" : "false"
+      PORT                 = tostring(var.container_port)
+      STATIC_DIR           = "/app/server/public"
+      STRAVA_CLIENT_ID     = var.strava_client_id
+      STRAVA_CLIENT_SECRET = var.strava_client_secret
+      STRAVA_REDIRECT_URI  = "${local.service_url}/strava/callback"
+      CLIENT_RETURN_URL    = local.service_url
+      CORS_ORIGINS         = local.service_url
     }
 
     ports = {

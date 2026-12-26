@@ -23,13 +23,14 @@ describe('auth routes', () => {
     jest.restoreAllMocks();
   });
 
-  test('GET /auth/config reports unconfigured methods', async () => {
+  test('GET /auth/config hides every method when Cognito is unconfigured', async () => {
     delete process.env.COGNITO_CLIENT_SECRET;
     const res = await request(createApp()).get('/auth/config');
     expect(res.status).toBe(200);
-    expect(res.body.configured).toBe(false);
-    expect(res.body.methods.email).toBe(true);
-    expect(res.body.methods.passkey).toBe(true);
+    expect(res.body).toEqual({
+      configured: false,
+      methods: { email: false, google: false, apple: false, passkey: false },
+    });
   });
 
   test('POST /auth/signup rejects bad input and unconfigured server', async () => {
@@ -119,10 +120,30 @@ describe('auth routes', () => {
 
   test('configured /auth/config reports social flags', async () => {
     configureCognito();
-    const res = await request(createApp()).get('/auth/config');
-    expect(res.body).toEqual({
+    process.env.COGNITO_GOOGLE_ENABLED = 'false';
+    process.env.COGNITO_APPLE_ENABLED = 'false';
+    const cognitoOnly = await request(createApp()).get('/auth/config');
+    expect(cognitoOnly.body).toEqual({
       configured: true,
-      methods: { email: true, google: true, apple: false, passkey: true },
+      methods: { email: true, google: false, apple: false, passkey: true },
+    });
+
+    process.env.COGNITO_GOOGLE_ENABLED = 'true';
+    process.env.COGNITO_APPLE_ENABLED = 'false';
+    const googleOnly = await request(createApp()).get('/auth/config');
+    expect(googleOnly.body.methods).toEqual({
+      email: true,
+      google: true,
+      apple: false,
+      passkey: true,
+    });
+
+    process.env.COGNITO_GOOGLE_ENABLED = 'true';
+    process.env.COGNITO_APPLE_ENABLED = 'true';
+    const everything = await request(createApp()).get('/auth/config');
+    expect(everything.body).toEqual({
+      configured: true,
+      methods: { email: true, google: true, apple: true, passkey: true },
     });
   });
 

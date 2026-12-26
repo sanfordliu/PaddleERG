@@ -58,3 +58,11 @@ infra/lightsail/*.tfstate.*
 infra/lightsail/terraform.tfvars
 infra/lightsail/tfplan
 infra/lightsail/crash.log
+
+# Terraform / Cognito (separate root; never share Lightsail state)
+infra/cognito/.terraform/
+infra/cognito/*.tfstate
+infra/cognito/*.tfstate.*
+infra/cognito/terraform.tfvars
+infra/cognito/tfplan
+infra/cognito/crash.log

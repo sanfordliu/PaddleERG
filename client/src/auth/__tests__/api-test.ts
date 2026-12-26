@@ -38,7 +38,7 @@ describe('auth api', () => {
 
   test('reads config and maps errors', async () => {
     fetchMock.mockResolvedValueOnce(
-      jsonResponse({ configured: false, methods: { email: true, google: true, apple: true, passkey: true } })
+      jsonResponse({ configured: false, methods: { email: false, google: false, apple: false, passkey: false } })
     );
     await expect(fetchAuthConfig()).resolves.toMatchObject({ configured: false });
 
