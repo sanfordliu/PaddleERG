@@ -18,6 +18,7 @@ Monorepo:
 - Live metric tiles (reorder, add, remove) via Settings → Display
 - Heart-rate zones and directional targets on Settings → Athlete
 - Start / pause / finish session recording; save (with optional share), resume, or discard from the summary (TCX built on the client)
+- Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating on the device
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Production deploy on AWS Lightsail (auto on push to `main`)
 
