@@ -3,13 +3,13 @@ import { router, useIsFocused, useLocalSearchParams } from 'expo-router';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { SignInPanel } from '@/src/components/auth/SignInPanel';
 import { signInAvailable } from '@/src/auth/config';
-import { useAuthStore } from '@/src/store/authStore';
+import { selectSignedIn, useAuthStore } from '@/src/store/authStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 
 export default function SignInScreen() {
   const { from } = useLocalSearchParams<{ from?: string }>();
   const hydrate = useAuthStore((s) => s.hydrate);
-  const tokens = useAuthStore((s) => s.tokens);
+  const signedIn = useAuthStore(selectSignedIn);
   const hydrated = useAuthStore((s) => s.hydrated);
   const config = useAuthStore((s) => s.config);
 
@@ -20,7 +20,7 @@ export default function SignInScreen() {
   const focused = useIsFocused();
   useEffect(() => {
     if (!focused) return;
-    if (tokens) {
+    if (signedIn) {
       // Go back to the screen that asked, so it is not open twice.
       if (from === 'history') router.dismissTo('/history');
       // An open workout is waiting to be saved.
@@ -29,7 +29,7 @@ export default function SignInScreen() {
       return;
     }
     if (hydrated && !signInAvailable(config)) router.replace('/');
-  }, [focused, tokens, hydrated, config, from]);
+  }, [focused, signedIn, hydrated, config, from]);
 
   const close = () => {
     if (router.canGoBack()) router.back();

@@ -231,6 +231,18 @@ interface AuthState {
   logout: () => Promise<void>;
 }
 
+export function selectAuthUserId(s: Pick<AuthState, 'sessionUser' | 'tokens'>): string | null {
+  return s.sessionUser?.userId ?? s.tokens?.sub ?? null;
+}
+
+export function selectSignedIn(s: Pick<AuthState, 'sessionUser' | 'tokens'>): boolean {
+  return Boolean(selectAuthUserId(s));
+}
+
+export function selectAuthEmail(s: Pick<AuthState, 'sessionUser' | 'tokens'>): string | null {
+  return s.sessionUser?.email ?? s.tokens?.email ?? null;
+}
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   tokens: null,
   sessionUser: null,

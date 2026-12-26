@@ -9,14 +9,16 @@ import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { ConfirmModal } from '@/src/components/workouts/ConfirmModal';
 import { signInAvailable, visibleAuthMethods } from '@/src/auth/config';
-import { useAuthStore } from '@/src/store/authStore';
+import { selectAuthEmail, selectAuthUserId, selectSignedIn, useAuthStore } from '@/src/store/authStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
 
 export default function AccountScreen() {
   const theme = useTheme();
   const hydrate = useAuthStore((s) => s.hydrate);
-  const tokens = useAuthStore((s) => s.tokens);
+  const userId = useAuthStore(selectAuthUserId);
+  const email = useAuthStore(selectAuthEmail);
+  const signedIn = useAuthStore(selectSignedIn);
   const hydrated = useAuthStore((s) => s.hydrated);
   const config = useAuthStore((s) => s.config);
   const status = useAuthStore((s) => s.status);
@@ -27,7 +29,7 @@ export default function AccountScreen() {
   const methods = visibleAuthMethods(config);
   const live = useAccountStore((s) => s.live);
   const unsaved = useWorkoutStore((s) => live && s.phase !== 'idle' && !s.sessionSaved);
-  const isWaiting = (p: PendingWorkout) => p.owner !== null && p.owner === tokens?.sub;
+  const isWaiting = (p: PendingWorkout) => p.owner !== null && p.owner === userId;
   const waiting = usePendingStore((s) => s.pending.filter(isWaiting).length);
   const inPageOnly = usePendingStore((s) => s.pending.some((p) => isWaiting(p) && !p.onDevice));
   const [confirming, setConfirming] = useState(false);
@@ -45,12 +47,12 @@ export default function AccountScreen() {
   const focused = useIsFocused();
   useEffect(() => {
     if (!hydrated || !focused) return;
-    if (!signInAvailable(config) && !tokens) {
+    if (!signInAvailable(config) && !signedIn) {
       router.replace('/');
       return;
     }
-    if (!tokens) router.replace('/sign-in');
-  }, [focused, hydrated, tokens, config]);
+    if (!signedIn) router.replace('/sign-in');
+  }, [focused, hydrated, signedIn, config]);
 
   const close = () => {
     if (router.canGoBack()) router.back();
@@ -61,7 +63,7 @@ export default function AccountScreen() {
     <ScreenPanel title="Account" onClose={close} closeAccessibilityLabel="Close account">
       <View style={styles.wrap}>
         <Text variant="titleMedium" style={{ color: theme.colors.onSurface }}>
-          {tokens?.email ?? 'Signed in'}
+          {email ?? 'Signed in'}
         </Text>
         <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
           {live
