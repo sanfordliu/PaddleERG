@@ -32,5 +32,18 @@ describe('SPA static fallback', () => {
     expect(res.body).toEqual({ error: 'Session not found or already used' });
     expect(res.text).not.toContain('<title>spa</title>');
   });
+
+  test('serves index.html for /auth-callback (client Cognito return)', async () => {
+    const res = await request(createApp()).get('/auth-callback').query({ sid: 'abc' });
+    expect(res.status).toBe(200);
+    expect(res.text).toContain('<title>spa</title>');
+  });
+
+  test('does not SPA-fallback API paths under /auth/', async () => {
+    const res = await request(createApp()).get('/auth/session/missing');
+    expect(res.status).toBe(404);
+    expect(res.body).toEqual({ error: 'Session not found or already used' });
+    expect(res.text).not.toContain('<title>spa</title>');
+  });
 });
 

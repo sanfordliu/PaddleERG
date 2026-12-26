@@ -3,6 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { getCorsOrigins } from './strava/config';
+import { authRouter } from './routes/auth';
 import { healthRouter } from './routes/health';
 import { stravaRouter } from './routes/strava';
 
@@ -26,6 +27,7 @@ export function createApp() {
   app.use(express.json());
   app.use(healthRouter);
   app.use(stravaRouter);
+  app.use(authRouter);
 
   const staticDir = resolveStaticDir();
   if (staticDir) {
@@ -36,7 +38,11 @@ export function createApp() {
         return;
       }
       // API routes only — do not match SPA paths like /strava-callback.
-      if (req.path === '/health' || req.path.startsWith('/strava/')) {
+      if (
+        req.path === '/health' ||
+        req.path.startsWith('/strava/') ||
+        req.path.startsWith('/auth/')
+      ) {
         next();
         return;
       }

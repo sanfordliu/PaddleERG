@@ -7,7 +7,7 @@ Monorepo:
 | Package | Role |
 |---|---|
 | [`client/`](client/) | Expo / React Native app (web today; iOS/Android later) |
-| [`server/`](server/) | Strava OAuth + secrets (Express; serves the web export in production) |
+| [`server/`](server/) | Strava OAuth, Cognito sign-in, and secrets (Express; serves the web export in production) |
 | [`infra/lightsail/`](infra/lightsail/) | Terraform + deploy script for AWS Lightsail Containers |
 
 **Primary client target today:** Mac **Chrome** / **Edge** via [Web Bluetooth](https://developer.mozilla.org/en-US/docs/Web/API/Web_Bluetooth_API).
@@ -19,12 +19,14 @@ Monorepo:
 - Heart-rate zones and directional targets on Settings → Athlete
 - Start / pause / finish session recording; save (with optional share), resume, or discard from the summary (TCX built on the client)
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
+- Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate)
 - Production deploy on AWS Lightsail (auto on push to `main`)
 
 ## What’s still left to do
 
 - Native BLE + Expo development builds for iPhone / Android
 - Full-viewport responsive metric board polish
+- Saved workout activity history (needs the Cognito sign-in from this repo)
 
 ## Quick start (local)
 
@@ -155,7 +157,9 @@ Health check:
 curl -sS "$(terraform -chdir=infra/lightsail output -raw service_url)/health"
 ```
 
-**Secrets:** never put `STRAVA_CLIENT_SECRET` in the client or any `EXPO_PUBLIC_*` variable. Production builds use an empty `EXPO_PUBLIC_API_URL` so API calls stay same-origin.
+**Secrets:** never put `STRAVA_CLIENT_SECRET` or Cognito client secrets in the client or any `EXPO_PUBLIC_*` variable. Production builds use an empty `EXPO_PUBLIC_API_URL` so API calls stay same-origin.
+
+Cognito user-pool setup, Google/Apple developer credentials, and passkey relying-party notes: [`infra/lightsail/cognito-setup.md`](infra/lightsail/cognito-setup.md).
 
 ## Scripts
 

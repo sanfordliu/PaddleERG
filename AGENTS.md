@@ -13,4 +13,4 @@ npm run deploy:lightsail # first-time service create
 # Pushes to main auto-deploy via .github/workflows/deploy.yml
 ```
 
-Never put `STRAVA_CLIENT_SECRET` in the client or any `EXPO_PUBLIC_*` variable.
+Never put `STRAVA_CLIENT_SECRET` or Cognito client secrets in the client or any `EXPO_PUBLIC_*` variable. Cognito setup notes: [`infra/lightsail/cognito-setup.md`](infra/lightsail/cognito-setup.md).

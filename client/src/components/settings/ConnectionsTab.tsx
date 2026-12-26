@@ -1,11 +1,13 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Button, Icon, Text, useTheme } from 'react-native-paper';
 import { ConnectButton } from '@/src/components/ConnectButton';
 import { Notice } from '@/src/components/Notice';
 import { StravaConnectButton } from '@/src/components/StravaConnectButton';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
+import { useAuthStore } from '@/src/store/authStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { accents, space } from '@/src/theme';
@@ -127,6 +129,8 @@ export function ConnectionsTab() {
   const clearError = useWorkoutStore((s) => s.clearError);
   const tokens = useStravaStore((s) => s.tokens);
   const logout = useStravaStore((s) => s.logout);
+  const authTokens = useAuthStore((s) => s.tokens);
+  const authLogout = useAuthStore((s) => s.logout);
 
   return (
     <View>
@@ -135,6 +139,35 @@ export function ConnectionsTab() {
           <DeviceCard kind="erg" />
           <DeviceCard kind="hr" />
           {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
+        </View>
+      </SettingsSection>
+
+      <SettingsSection title="Account">
+        <View style={styles.cards}>
+          <ConnectionCard
+            icon={<Icon source="account-outline" size={28} color={theme.colors.secondary} />}
+            title="PaddleERG account"
+            subtitle={
+              authTokens
+                ? `Signed in${authTokens.email ? ` as ${authTokens.email}` : ''}`
+                : 'Not signed in'
+            }
+            note="Sign in to prepare for saved workout history."
+            action={
+              authTokens ? (
+                <Button
+                  mode="outlined"
+                  textColor={theme.colors.error}
+                  onPress={() => void authLogout()}>
+                  Sign out
+                </Button>
+              ) : (
+                <Button mode="contained" onPress={() => router.push('/sign-in')}>
+                  Sign in
+                </Button>
+              )
+            }
+          />
         </View>
       </SettingsSection>
 

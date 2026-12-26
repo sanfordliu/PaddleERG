@@ -7,5 +7,18 @@
 strava_client_id     = "YOUR_STRAVA_CLIENT_ID"
 strava_client_secret = "YOUR_STRAVA_CLIENT_SECRET"
 
+# Cognito hosted domain prefix must be globally unique.
+# cognito_domain_prefix = "paddleerg"
+# For local web passkeys, set the relying party to localhost:
+# cognito_passkey_rp_id = "localhost"
+
+# Google / Apple stay disabled until these are filled in.
+# google_client_id     = ""
+# google_client_secret = ""
+# apple_services_id    = ""
+# apple_team_id        = ""
+# apple_key_id         = ""
+# apple_private_key    = ""
+
 # Set by deploy.sh after `aws lightsail push-container-image`:
 # container_image = ":paddleerg.app.1"

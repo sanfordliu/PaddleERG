@@ -98,6 +98,14 @@ doc = {
       "STRAVA_REDIRECT_URI": f"{os.environ['SERVICE_URL']}/strava/callback",
       "CLIENT_RETURN_URL": os.environ["SERVICE_URL"],
       "CORS_ORIGINS": os.environ["SERVICE_URL"],
+      "COGNITO_REGION": os.environ.get("COGNITO_REGION", "us-east-1"),
+      "COGNITO_USER_POOL_ID": os.environ.get("COGNITO_USER_POOL_ID", ""),
+      "COGNITO_CLIENT_ID": os.environ.get("COGNITO_CLIENT_ID", ""),
+      "COGNITO_CLIENT_SECRET": os.environ.get("COGNITO_CLIENT_SECRET", ""),
+      "COGNITO_DOMAIN": os.environ.get("COGNITO_DOMAIN", ""),
+      "COGNITO_REDIRECT_URI": f"{os.environ['SERVICE_URL']}/auth/callback",
+      "COGNITO_GOOGLE_ENABLED": os.environ.get("COGNITO_GOOGLE_ENABLED", "false"),
+      "COGNITO_APPLE_ENABLED": os.environ.get("COGNITO_APPLE_ENABLED", "false"),
     },
   }
 }
