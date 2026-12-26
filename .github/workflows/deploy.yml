@@ -16,6 +16,11 @@ jobs:
   test:
     name: Test
     runs-on: ubuntu-latest
+    services:
+      dynamodb:
+        image: amazon/dynamodb-local:3.1.0
+        ports:
+          - 8000:8000
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -34,6 +39,8 @@ jobs:
 
       - name: Test
         run: npm run test
+        env:
+          DATA_TEST_ENDPOINT: http://localhost:8000
 
   deploy:
     name: Deploy Lightsail
