@@ -93,7 +93,53 @@ describe('summarizeEffort', () => {
       id: 'p', sportType: 'Rowing', endedAt: START, effortRating: null, samples, pauses: [pause],
     });
     expect(e.bestSpeed[60]).toBeCloseTo(3);
-    expect(e.bestSpeed[600]).toBeCloseTo((598 * 3) / 600);
+    expect(e.bestSpeed[600]).toBeCloseTo((597 * 3) / 600);
+  });
+
+  describe('metres that were not paddled during the workout', () => {
+    const parts = [{ seconds: 300, speed: 2.5 }, { seconds: 600, speed: 3.36 }, { seconds: 60, speed: 2.5 }];
+    const summarize = (samples: WorkoutSample[], pauses: { startedAt: number; endedAt: number }[] = []) =>
+      summarizeEffort({
+        id: 'x', sportType: 'Rowing', endedAt: START, effortRating: 10, samples, pauses,
+      });
+    /** Add metres to every reading from an index on. */
+    const addFrom = (samples: WorkoutSample[], index: number, metres: number) =>
+      samples.map((s, i) => ({
+        ...s,
+        metrics: { ...s.metrics, distanceMeters: s.metrics.distanceMeters! + (i >= index ? metres : 0) },
+      }));
+    const clean = summarize(record(parts));
+
+    test.each([
+      ['already in the first reading', 0],
+      ['arriving just after the first reading', 1],
+    ])('metres from before Start, %s, change nothing', (_, index) => {
+      const inflated = summarize(addFrom(record(parts), index, 10_600));
+      expect(inflated.bestSpeed[600]).toBeCloseTo(3.36, 6);
+      expect(inflated.bestSpeed[900]).toBeCloseTo(clean.bestSpeed[900]!, 1);
+      const pace = (e: WorkoutEffort) => run([e]).asking.Rowing?.next.value;
+      expect(pace(inflated)).toBeCloseTo(pace(clean)!, 6);
+    });
+
+    /** Pause at 600 s for 60 s while the ERG keeps counting. */
+    const pause = { startedAt: START + 600_500, endedAt: START + 660_500 };
+    const paused = (metres: number) =>
+      addFrom(record(parts), 601, metres).map((s, i) => (i > 600 ? { ...s, t: s.t + 60_000 } : s));
+
+    test.each([3, 150])('%i metres gained across a pause are never counted', (metres) => {
+      const e = summarize(paused(metres), [pause]);
+      expect(e.bestSpeed[600]).toBeLessThanOrEqual(3.36 + 1e-9);
+      expect(e.bestSpeed[600]).toBeGreaterThan(3.36 * 0.99);
+      for (const best of Object.values(e.bestSpeed)) expect(best).toBeLessThanOrEqual(3.36 + 1e-9);
+    });
+
+    test('nor when the first reading after the pause still has the old distance', () => {
+      // A strap reading comes first, then the ERG reports 40 s later: (150 + 134) / 40 looks real.
+      const samples = paused(150).filter((_, i) => i <= 601 || i > 640);
+      samples[601].metrics.distanceMeters = samples[600].metrics.distanceMeters;
+      const e = summarize(samples, [pause]);
+      for (const best of Object.values(e.bestSpeed)) expect(best).toBeLessThanOrEqual(3.36 + 1e-9);
+    });
   });
 
   test('intervals with rests are not an even effort', () => {

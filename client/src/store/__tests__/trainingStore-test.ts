@@ -1,7 +1,7 @@
 import type { WorkoutSample } from '@/src/ble/types';
 import { useAthleteStore } from '@/src/store/athleteStore';
 import { useTrainingStore } from '@/src/store/trainingStore';
-import type { SavedWorkout } from '@/src/store/workoutRecord';
+import { readSavedWorkout, type SavedWorkout } from '@/src/store/workoutRecord';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 
 const mockMemory = new Map<string, string>();
@@ -99,6 +99,38 @@ describe('trainingStore', () => {
     setHrZones({ ...hrZones, maxHr: null });
     save(saved(1, 3, 150, null));
     expect(training().bands.maxHr?.value).toBe(187);
+  });
+
+  test('an inflated session total and average pace do not affect the bands', () => {
+    const inflated = saved(0, 3.36);
+    inflated.metrics = { elapsedSeconds: 600, distanceMeters: 12_815, averagePaceSecondsPer500m: 23 };
+    save(inflated);
+    expect(training().efforts[0].bestSpeed[600]).toBeCloseTo(3.36);
+    expect(training().asking.Rowing?.next.value).toBeCloseTo(500 / (3.36 / (1 + 40 / 600)));
+  });
+
+  test('a workout from an older version keeps its paused metres out of best efforts', () => {
+    const start = START;
+    const old = samples(start, 3, 150).map((s, i) =>
+      i > 300
+        ? { t: s.t + 60_000, metrics: { ...s.metrics, distanceMeters: s.metrics.distanceMeters! + 180 } }
+        : s
+    );
+    // Older versions moved startedAt forward by the pause and kept the metres in the total.
+    save(
+      readSavedWorkout(
+        {
+          startedAt: start + 60_000,
+          endedAt: start + 660_000,
+          metrics: { elapsedSeconds: 600, distanceMeters: 1980 },
+          samples: old,
+        },
+        0
+      )
+    );
+    const { bestSpeed } = training().efforts[0];
+    expect(bestSpeed[600]).toBeLessThanOrEqual(3);
+    expect(bestSpeed[600]).toBeGreaterThan(2.97);
   });
 
   test('declining and dismissing are remembered', () => {

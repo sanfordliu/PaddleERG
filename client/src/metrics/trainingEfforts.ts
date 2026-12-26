@@ -46,11 +46,16 @@ const PEAK_HR_SECONDS = 10;
 /** Slowest minute as a share of the average. Rests between intervals fall well below it. */
 const EVEN_SHARE = 0.8;
 
-/** Distance covered by each second of active time, without metres added during a pause. */
+/**
+ * Distance covered by each second of active time, from changes between readings only. The session
+ * total is never used, because it can include metres from before Start or during a pause.
+ */
 function distanceBySecond({ samples, pauses }: EffortSource): number[] {
   const out = [0];
   let last: { t: number; second: number; distance: number } | null = null;
   let total = 0;
+  /** After a pause, the first reading can still hold the old distance, so skip the first change. */
+  let resuming = false;
   for (const { t, metrics } of samples) {
     const { elapsedSeconds, distanceMeters } = metrics;
     if (elapsedSeconds == null || distanceMeters == null) continue;
@@ -61,7 +66,10 @@ function distanceBySecond({ samples, pauses }: EffortSource): number[] {
       const gained = distanceMeters - from.distance;
       const seconds = second - from.second;
       const paused = pauses.some((p) => p.endedAt > from.t && p.startedAt < t);
-      const real = !paused && gained > 0 && gained / seconds <= MAX_SPEED ? gained : 0;
+      const valid = !paused && !resuming && gained > 0 && gained / seconds <= MAX_SPEED;
+      const real = valid ? gained : 0;
+      if (paused) resuming = true;
+      else if (gained !== 0) resuming = false;
       for (let i = 1; i <= seconds; i++) out[from.second + i] = total + (real * i) / seconds;
       total += real;
     } else {
