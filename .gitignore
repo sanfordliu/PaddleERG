@@ -66,3 +66,11 @@ infra/cognito/*.tfstate.*
 infra/cognito/terraform.tfvars
 infra/cognito/tfplan
 infra/cognito/crash.log
+
+# Terraform / account storage (separate root)
+infra/data/.terraform/
+infra/data/*.tfstate
+infra/data/*.tfstate.*
+infra/data/terraform.tfvars
+infra/data/tfplan
+infra/data/crash.log

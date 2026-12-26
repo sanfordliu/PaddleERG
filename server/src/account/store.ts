@@ -1,0 +1,746 @@
+import { randomUUID } from 'crypto';
+import { gunzipSync, gzipSync } from 'zlib';
+import {
+  DynamoDBClient,
+  TransactionCanceledException,
+  TransactionConflictException,
+} from '@aws-sdk/client-dynamodb';
+import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
+import {
+  BatchWriteCommand,
+  DynamoDBDocumentClient,
+  GetCommand,
+  QueryCommand,
+  TransactWriteCommand,
+  UpdateCommand,
+  type QueryCommandInput,
+  type TransactWriteCommandInput,
+} from '@aws-sdk/lib-dynamodb';
+import { ACCOUNT_LIMITS, getDataConfig, type DataConfig } from './config';
+import { AccountError } from './errors';
+import {
+  chunkCount,
+  chunkLength,
+  decodeSamples,
+  encodeSamples,
+  SAMPLES_PER_CHUNK,
+  type SampleChunk,
+} from './samples';
+import type { WorkoutChanges, WorkoutUpload } from './schema';
+
+/**
+ * One table. Every item belongs to one user: `pk` is `USER#<Cognito user ID>`.
+ *
+ *   sk                        item
+ *   WORKOUT#<id>              Summary, editable fields and upload state. Small, so lists are cheap.
+ *   DETAIL#<id>#<upload>      Planned workout, step results, pauses and bands. Compressed.
+ *   SAMPLES#<id>#<upload>#<n> 10 minutes of samples. Compressed.
+ *   PARTS#<id>#<upload>       Which chunks are stored, so checking an upload never reads them.
+ *   USAGE                     Totals for the per-user limits, and the marker for a full delete.
+ *
+ * Keys hold the upload ID so that a slow delete of old data can never remove a newer upload.
+ *
+ * `listKey` orders the byListKey index. It is `DONE#<start>#<id>` once a workout is complete and
+ * `OPEN#<time>#<id>` before that, so an unfinished upload cannot appear in history.
+ *
+ * New kinds of item need only a new `sk` prefix. Export and full delete cover them already, but
+ * their writes must also fail while `USAGE.deletingAt` is set.
+ */
+const INDEX = 'byListKey';
+const USAGE = 'USAGE';
+const DONE = 'DONE#';
+const OPEN = 'OPEN#';
+
+const userKey = (userId: string) => `USER#${userId}`;
+const workoutKey = (id: string) => `WORKOUT#${id}`;
+const detailKey = (id: string, uploadId: string) => `DETAIL#${id}#${uploadId}`;
+const samplesKey = (id: string, uploadId: string, index: number) =>
+  `SAMPLES#${id}#${uploadId}#${String(index).padStart(4, '0')}`;
+const partsKey = (id: string, uploadId: string) => `PARTS#${id}#${uploadId}`;
+const listKey = (state: string, time: number, id: string) =>
+  `${state}${String(time).padStart(13, '0')}#${id}`;
+
+const pack = (value: unknown) => gzipSync(JSON.stringify(value));
+const unpack = (data: Uint8Array): unknown => JSON.parse(gunzipSync(data).toString('utf8'));
+
+type State = 'pending' | 'complete' | 'deleting';
+
+interface WorkoutItem {
+  id: string;
+  state: State;
+  uploadId: string;
+  sampleCount: number;
+  summary: WorkoutUpload['summary'];
+  effortRating: number | null;
+  notes: string | null;
+  excludedFromBands: boolean;
+  /** JSON text, because DynamoDB numbers cannot hold every value JavaScript can. */
+  calculated: string | null;
+  savedAt?: number;
+}
+
+export interface SavedWorkoutSummary extends Omit<WorkoutUpload, 'detail'> {
+  id: string;
+  savedAt: number | null;
+  sampleChunks: number;
+}
+
+export type UploadStatus =
+  | { status: 'complete' }
+  | { status: 'pending'; uploadId: string; samplesPerChunk: number; missingChunks: number[] };
+
+export interface AccountUsage {
+  workouts: number;
+  samples: number;
+  deleting: boolean;
+}
+
+interface QueryOptions {
+  prefix?: string;
+  keysOnly?: boolean;
+  /** At most one page of 1 MB a second, at half price. May miss changes from the last second. */
+  slowly?: boolean;
+}
+
+interface UploadParts {
+  data: string[];
+  records: string[];
+}
+
+type TransactItem = NonNullable<TransactWriteCommandInput['TransactItems']>[number];
+
+const notFound = () => new AccountError(404, 'not_found', 'Workout not found');
+const staleUpload = () =>
+  new AccountError(409, 'stale_upload', 'This upload was replaced. Start saving the workout again');
+const busy = () => new AccountError(503, 'busy', 'Storage is busy. Try again soon');
+const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const RETRY_REASONS = new Set([
+  'TransactionConflict',
+  'ThrottlingError',
+  'ProvisionedThroughputExceeded',
+]);
+const ATTEMPTS = 6;
+const backoff = (attempt: number) => wait(2 ** attempt * 25 * (0.5 + Math.random() / 2));
+
+function toSummary(item: WorkoutItem): SavedWorkoutSummary {
+  const { id, sampleCount, summary, effortRating, notes, excludedFromBands, calculated } = item;
+  return {
+    id,
+    summary,
+    effortRating,
+    notes,
+    excludedFromBands,
+    calculated: calculated == null ? null : JSON.parse(calculated),
+    sampleCount,
+    sampleChunks: chunkCount(sampleCount),
+    savedAt: item.savedAt ?? null,
+  };
+}
+
+/** Every method takes the verified user ID first and can reach only that user's items. */
+export class AccountStore {
+  constructor(
+    private readonly db: DynamoDBDocumentClient,
+    private readonly table: string
+  ) {}
+
+  /** Creates or continues an upload. Repeating it with the same ID never makes a second workout. */
+  async startUpload(userId: string, id: string, upload: WorkoutUpload): Promise<UploadStatus> {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      const existing = await this.getItem(userId, id);
+      if (existing?.state === 'deleting') {
+        await this.finishDelete(userId, existing);
+        continue;
+      }
+      const sameWorkout =
+        existing?.summary.startedAt === upload.summary.startedAt &&
+        existing.summary.endedAt === upload.summary.endedAt &&
+        existing.sampleCount === upload.sampleCount;
+      if (existing?.state === 'complete') {
+        if (sameWorkout) return { status: 'complete' };
+        throw new AccountError(409, 'workout_conflict', 'A different workout already has this ID');
+      }
+
+      const uploadId = existing && sameWorkout ? existing.uploadId : randomUUID();
+      const { detail, calculated, ...fields } = upload;
+      const item: WorkoutItem = {
+        id,
+        state: 'pending',
+        uploadId,
+        ...fields,
+        calculated: calculated && JSON.stringify(calculated),
+      };
+      const addedSamples = upload.sampleCount - (existing?.sampleCount ?? 0);
+      const failed = await this.transact([
+        {
+          Put: {
+            TableName: this.table,
+            Item: {
+              ...item,
+              pk: userKey(userId),
+              sk: workoutKey(id),
+              listKey: listKey(OPEN, Date.now(), id),
+            },
+            ...(existing
+              ? {
+                  ConditionExpression: '#state = :pending AND uploadId = :previous',
+                  ExpressionAttributeNames: { '#state': 'state' },
+                  ExpressionAttributeValues: {
+                    ':pending': 'pending',
+                    ':previous': existing.uploadId,
+                  },
+                }
+              : { ConditionExpression: 'attribute_not_exists(pk)' }),
+          },
+        },
+        {
+          Update: {
+            TableName: this.table,
+            Key: { pk: userKey(userId), sk: USAGE },
+            UpdateExpression: 'ADD workouts :workouts, samples :samples',
+            ConditionExpression:
+              'attribute_not_exists(deletingAt) AND (attribute_not_exists(workouts) OR (workouts <= :maxWorkouts AND samples <= :maxSamples))',
+            ExpressionAttributeValues: {
+              ':workouts': existing ? 0 : 1,
+              ':samples': addedSamples,
+              ':maxWorkouts': ACCOUNT_LIMITS.workouts - (existing ? 0 : 1),
+              ':maxSamples': ACCOUNT_LIMITS.samples - addedSamples,
+            },
+          },
+        },
+        {
+          Put: {
+            TableName: this.table,
+            Item: { pk: userKey(userId), sk: detailKey(id, uploadId), data: pack(detail) },
+          },
+        },
+      ]);
+      if (failed?.[1]) {
+        if ((await this.usage(userId)).deleting) {
+          throw new AccountError(409, 'account_deleting', 'Your data is still being deleted');
+        }
+        throw new AccountError(409, 'quota_exceeded', 'Your account has reached its storage limit');
+      }
+      if (failed) continue;
+
+      // Done now, not when the upload completes, because usage no longer counts the old one.
+      if (existing && !sameWorkout) await this.deleteOtherUploads(userId, id, uploadId);
+      return {
+        status: 'pending',
+        uploadId,
+        samplesPerChunk: SAMPLES_PER_CHUNK,
+        missingChunks: await this.missingChunks(userId, item),
+      };
+    }
+    throw busy();
+  }
+
+  async putSamples(
+    userId: string,
+    id: string,
+    uploadId: string,
+    index: number,
+    samples: SampleChunk
+  ): Promise<void> {
+    const item = await this.getItem(userId, id);
+    if (!item || item.state === 'deleting') throw notFound();
+    if (item.uploadId !== uploadId) throw staleUpload();
+    if (item.state === 'complete') return;
+    if (index >= chunkCount(item.sampleCount)) {
+      throw new AccountError(400, 'invalid_request', 'No such sample chunk');
+    }
+    const expected = chunkLength(item.sampleCount, index);
+    if (samples.t.length !== expected) {
+      throw new AccountError(400, 'invalid_request', `This chunk must have ${expected} samples`);
+    }
+    const failed = await this.transact([
+      {
+        // Ties the chunk to a live upload, so none can be left behind by a delete.
+        ConditionCheck: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: workoutKey(id) },
+          ConditionExpression: '#state = :pending AND uploadId = :uploadId',
+          ExpressionAttributeNames: { '#state': 'state' },
+          ExpressionAttributeValues: { ':pending': 'pending', ':uploadId': uploadId },
+        },
+      },
+      {
+        Put: {
+          TableName: this.table,
+          Item: {
+            pk: userKey(userId),
+            sk: samplesKey(id, uploadId, index),
+            data: encodeSamples(samples),
+          },
+        },
+      },
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: partsKey(id, uploadId) },
+          UpdateExpression: 'ADD chunks :index',
+          ExpressionAttributeValues: { ':index': new Set([index]) },
+        },
+      },
+    ]);
+    if (!failed) return;
+    const now = await this.getItem(userId, id);
+    if (now?.state !== 'complete' || now.uploadId !== uploadId) throw staleUpload();
+  }
+
+  /** The only step that makes a workout visible, and only when every chunk is stored. */
+  async completeUpload(userId: string, id: string, uploadId: string): Promise<void> {
+    const item = await this.getItem(userId, id);
+    if (!item || item.state === 'deleting') throw notFound();
+    if (item.uploadId !== uploadId) throw staleUpload();
+    if (item.state === 'complete') return;
+
+    const missing = await this.missingChunks(userId, item);
+    if (missing.length > 0) {
+      throw new AccountError(409, 'missing_samples', 'Some samples have not been saved yet', {
+        missingChunks: missing,
+      });
+    }
+    const failed = await this.transact([
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: workoutKey(id) },
+          UpdateExpression: 'SET #state = :complete, listKey = :listKey, savedAt = :now',
+          ConditionExpression: '#state = :pending AND uploadId = :uploadId',
+          ExpressionAttributeNames: { '#state': 'state' },
+          ExpressionAttributeValues: {
+            ':pending': 'pending',
+            ':complete': 'complete',
+            ':uploadId': uploadId,
+            ':listKey': listKey(DONE, item.summary.startedAt, id),
+            ':now': Date.now(),
+          },
+        },
+      },
+    ]);
+    if (!failed) {
+      await this.deleteOtherUploads(userId, id, uploadId);
+      return;
+    }
+    const now = await this.getItem(userId, id);
+    if (now?.state !== 'complete' || now.uploadId !== uploadId) throw staleUpload();
+  }
+
+  /** Newest first. The cursor holds no user ID, so it is useless on another account. */
+  async listWorkouts(
+    userId: string,
+    limit: number,
+    cursor?: string
+  ): Promise<{ workouts: SavedWorkoutSummary[]; cursor: string | null }> {
+    const [time, cursorId] = cursor?.split('.') ?? [];
+    const page = await this.db.send(
+      new QueryCommand({
+        TableName: this.table,
+        IndexName: INDEX,
+        KeyConditionExpression: 'pk = :pk AND begins_with(listKey, :done)',
+        ExpressionAttributeValues: { ':pk': userKey(userId), ':done': DONE },
+        ConsistentRead: true,
+        ScanIndexForward: false,
+        Limit: limit,
+        ...(cursorId && {
+          ExclusiveStartKey: {
+            pk: userKey(userId),
+            sk: workoutKey(cursorId),
+            listKey: listKey(DONE, Number(time), cursorId),
+          },
+        }),
+      })
+    );
+    const items = (page.Items ?? []) as (WorkoutItem & { listKey: string })[];
+    const last = page.LastEvaluatedKey?.listKey as string | undefined;
+    return {
+      workouts: items.map(toSummary),
+      cursor: last ? last.slice(DONE.length).replace('#', '.') : null,
+    };
+  }
+
+  async getWorkout(userId: string, id: string) {
+    const item = await this.requireComplete(userId, id);
+    return { ...toSummary(item), detail: await this.getDetail(userId, item) };
+  }
+
+  async getSamples(userId: string, id: string, index: number): Promise<SampleChunk> {
+    const item = await this.requireComplete(userId, id);
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: samplesKey(id, item.uploadId, index) },
+        ConsistentRead: true,
+      })
+    );
+    if (!Item) throw new AccountError(404, 'not_found', 'No such sample chunk');
+    return decodeSamples(Item.data as Uint8Array);
+  }
+
+  async updateWorkout(
+    userId: string,
+    id: string,
+    changes: WorkoutChanges
+  ): Promise<SavedWorkoutSummary> {
+    const { sportType, ...rest } = changes;
+    const sets: string[] = [];
+    const names: Record<string, string> = { '#state': 'state' };
+    const values: Record<string, unknown> = { ':complete': 'complete' };
+    for (const [name, value] of Object.entries(rest)) {
+      sets.push(`${name} = :${name}`);
+      values[`:${name}`] = name === 'calculated' && value ? JSON.stringify(value) : value;
+    }
+    if (sportType !== undefined) {
+      sets.push('#summary.sportType = :sportType');
+      names['#summary'] = 'summary';
+      values[':sportType'] = sportType;
+    }
+    const failed = await this.transact([
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: workoutKey(id) },
+          UpdateExpression: `SET ${sets.join(', ')}`,
+          ConditionExpression: '#state = :complete',
+          ExpressionAttributeNames: names,
+          ExpressionAttributeValues: values,
+        },
+      },
+    ]);
+    if (failed) throw notFound();
+    return toSummary(await this.requireComplete(userId, id));
+  }
+
+  /** Safe to repeat. A workout stops being visible before any of its data is removed. */
+  async deleteWorkout(userId: string, id: string): Promise<void> {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      const item = await this.getItem(userId, id);
+      if (!item) return;
+      if (item.state === 'deleting' || (await this.markDeleting(userId, item))) {
+        await this.finishDelete(userId, item);
+        return;
+      }
+    }
+    throw busy();
+  }
+
+  /** Removes a few uploads that were never finished, and deletes that were interrupted. */
+  async cleanUpOpenUploads(userId: string, now = Date.now()): Promise<void> {
+    const cutoff = now - ACCOUNT_LIMITS.openUploadDays * 86_400_000;
+    const { Items = [] } = await this.db.send(
+      new QueryCommand({
+        TableName: this.table,
+        IndexName: INDEX,
+        KeyConditionExpression: 'pk = :pk AND listKey BETWEEN :from AND :to',
+        ExpressionAttributeValues: {
+          ':pk': userKey(userId),
+          ':from': OPEN,
+          ':to': listKey(OPEN, cutoff, ''),
+        },
+        Limit: 3,
+      })
+    );
+    for (const item of Items as WorkoutItem[]) {
+      if (item.state === 'deleting' || (await this.markDeleting(userId, item))) {
+        await this.finishDelete(userId, item);
+      }
+    }
+  }
+
+  async usage(userId: string): Promise<AccountUsage> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: USAGE },
+        ConsistentRead: true,
+      })
+    );
+    return {
+      workouts: Item?.workouts ?? 0,
+      samples: Item?.samples ?? 0,
+      deleting: Item?.deletingAt != null,
+    };
+  }
+
+  /**
+   * Everything stored for the user, read once in key order. Slowed down so that a large account
+   * leaves room for other users. Parts of one workout share its ID and upload ID.
+   */
+  async *exportAll(userId: string): AsyncGenerator<Record<string, unknown>> {
+    for await (const { pk: _pk, sk, ...item } of this.queryAll(userId, { slowly: true })) {
+      const [kind, workoutId, uploadId, index] = (sk as string).split('#');
+      if (kind === 'PARTS') continue;
+      if (kind === 'WORKOUT') {
+        const workout = item as unknown as WorkoutItem;
+        if (workout.state === 'deleting') continue;
+        const complete = workout.state === 'complete';
+        yield { type: 'workout', complete, uploadId: workout.uploadId, ...toSummary(workout) };
+      } else if (kind === 'DETAIL') {
+        yield { type: 'detail', workoutId, uploadId, detail: unpack(item.data as Uint8Array) };
+      } else if (kind === 'SAMPLES') {
+        const samples = decodeSamples(item.data as Uint8Array);
+        yield { type: 'samples', workoutId, uploadId, index: Number(index), samples };
+      } else {
+        yield { type: 'other', key: sk, ...item };
+      }
+    }
+  }
+
+  /**
+   * Deletes every item the user has. Returns false when time runs out, and calling it again
+   * continues. New saves are refused until it finishes, so nothing can slip in halfway.
+   */
+  async deleteEverything(userId: string, budgetMs = 20_000): Promise<boolean> {
+    const deadline = Date.now() + budgetMs;
+    const key = { TableName: this.table, Key: { pk: userKey(userId), sk: USAGE } };
+    const { Attributes } = await this.db.send(
+      new UpdateCommand({
+        ...key,
+        UpdateExpression: 'SET deletingAt = if_not_exists(deletingAt, :now)',
+        ExpressionAttributeValues: { ':now': Date.now() },
+        ReturnValues: 'ALL_NEW',
+      })
+    );
+    // Checked with every batch. If another request finishes the delete first, this one stops
+    // instead of removing workouts saved afterwards.
+    const stillDeleting = {
+      ConditionExpression: 'deletingAt = :marker',
+      ExpressionAttributeValues: { ':marker': Attributes?.deletingAt },
+    };
+    const remove = (keys: string[]) =>
+      this.transact([
+        { ConditionCheck: { ...key, ...stillDeleting } },
+        ...keys.map((sk) => ({
+          Delete: { TableName: this.table, Key: { pk: userKey(userId), sk } },
+        })),
+      ]);
+
+    // Workouts go first, so none is ever visible with some of its samples missing.
+    for (const prefix of ['WORKOUT#', '']) {
+      let batch: string[] = [];
+      for await (const sk of this.queryKeys(userId, prefix)) {
+        if (sk === USAGE) continue;
+        batch.push(sk);
+        if (batch.length < 25) continue;
+        if (await remove(batch)) return true;
+        batch = [];
+        if (Date.now() > deadline) return false;
+      }
+      if (batch.length > 0 && (await remove(batch))) return true;
+    }
+    await this.transact([{ Delete: { ...key, ...stillDeleting } }]);
+    return true;
+  }
+
+  private async getItem(userId: string, id: string): Promise<WorkoutItem | null> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: workoutKey(id) },
+        ConsistentRead: true,
+      })
+    );
+    return (Item as WorkoutItem | undefined) ?? null;
+  }
+
+  private async requireComplete(userId: string, id: string): Promise<WorkoutItem> {
+    const item = await this.getItem(userId, id);
+    if (item?.state !== 'complete') throw notFound();
+    return item;
+  }
+
+  private async getDetail(
+    userId: string,
+    { id, uploadId }: Pick<WorkoutItem, 'id' | 'uploadId'>
+  ): Promise<unknown> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: detailKey(id, uploadId) },
+        ConsistentRead: true,
+      })
+    );
+    return Item ? unpack(Item.data as Uint8Array) : null;
+  }
+
+  private async missingChunks(
+    userId: string,
+    { id, uploadId, sampleCount }: Pick<WorkoutItem, 'id' | 'uploadId' | 'sampleCount'>
+  ): Promise<number[]> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk: userKey(userId), sk: partsKey(id, uploadId) },
+        ConsistentRead: true,
+      })
+    );
+    const stored = Item?.chunks as Set<number> | undefined;
+    return Array.from({ length: chunkCount(sampleCount) }, (_, i) => i).filter(
+      (i) => !stored?.has(i)
+    );
+  }
+
+  /** Removes what is left of uploads this one replaced. */
+  private async deleteOtherUploads(userId: string, id: string, uploadId: string): Promise<void> {
+    const parts = await this.uploadParts(userId, id, uploadId);
+    if (parts.data.length + parts.records.length === 0) return;
+    // Everything listed is older only if this upload is still the current one.
+    if ((await this.getItem(userId, id))?.uploadId !== uploadId) return;
+    await this.deleteParts(userId, parts);
+  }
+
+  /** Sample keys come from the records, because listing them would cost as much as reading them. */
+  private async uploadParts(userId: string, id: string, except?: string): Promise<UploadParts> {
+    const parts: UploadParts = { data: [], records: [] };
+    for await (const sk of this.queryKeys(userId, `DETAIL#${id}#`)) {
+      if (sk.split('#')[2] !== except) parts.data.push(sk);
+    }
+    for await (const { sk, chunks } of this.queryAll(userId, { prefix: `PARTS#${id}#` })) {
+      const uploadId = (sk as string).split('#')[2];
+      if (uploadId === except) continue;
+      parts.records.push(sk as string);
+      for (const index of chunks as Set<number>) parts.data.push(samplesKey(id, uploadId, index));
+    }
+    return parts;
+  }
+
+  /** Records go last, or an interrupted delete would leave samples that nothing lists. */
+  private async deleteParts(userId: string, { data, records }: UploadParts): Promise<void> {
+    await this.deleteKeys(userId, data);
+    await this.deleteKeys(userId, records);
+  }
+
+  private async markDeleting(userId: string, item: WorkoutItem): Promise<boolean> {
+    const failed = await this.transact([
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: workoutKey(item.id) },
+          UpdateExpression: 'SET #state = :deleting, listKey = :listKey',
+          ConditionExpression: '#state = :state AND uploadId = :uploadId',
+          ExpressionAttributeNames: { '#state': 'state' },
+          ExpressionAttributeValues: {
+            ':deleting': 'deleting',
+            ':state': item.state,
+            ':uploadId': item.uploadId,
+            ':listKey': listKey(OPEN, 0, item.id),
+          },
+        },
+      },
+    ]);
+    return !failed;
+  }
+
+  private async finishDelete(userId: string, item: WorkoutItem): Promise<void> {
+    const parts = await this.uploadParts(userId, item.id);
+    // Another request may have finished this delete, and a new upload may have begun since.
+    const now = await this.getItem(userId, item.id);
+    if (now?.state !== 'deleting' || now.uploadId !== item.uploadId) return;
+    await this.deleteParts(userId, parts);
+    await this.transact([
+      {
+        Delete: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: workoutKey(item.id) },
+          ConditionExpression: '#state = :deleting AND uploadId = :uploadId',
+          ExpressionAttributeNames: { '#state': 'state' },
+          ExpressionAttributeValues: { ':deleting': 'deleting', ':uploadId': item.uploadId },
+        },
+      },
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: USAGE },
+          UpdateExpression: 'ADD workouts :workouts, samples :samples',
+          ExpressionAttributeValues: { ':workouts': -1, ':samples': -item.sampleCount },
+        },
+      },
+    ]);
+  }
+
+  private async *queryKeys(userId: string, prefix: string): AsyncGenerator<string> {
+    for await (const { sk } of this.queryAll(userId, { prefix, keysOnly: true })) yield sk as string;
+  }
+
+  private async *queryAll(
+    userId: string,
+    { prefix = '', keysOnly = false, slowly = false }: QueryOptions
+  ): AsyncGenerator<Record<string, unknown>> {
+    const input: QueryCommandInput = {
+      TableName: this.table,
+      KeyConditionExpression: prefix ? 'pk = :pk AND begins_with(sk, :prefix)' : 'pk = :pk',
+      ExpressionAttributeValues: { ':pk': userKey(userId), ...(prefix && { ':prefix': prefix }) },
+      ...(keysOnly && { ProjectionExpression: 'sk' }),
+      ConsistentRead: !slowly,
+    };
+    do {
+      const page = await this.db.send(new QueryCommand(input));
+      yield* page.Items ?? [];
+      input.ExclusiveStartKey = page.LastEvaluatedKey;
+      if (slowly && input.ExclusiveStartKey) await wait(1000);
+    } while (input.ExclusiveStartKey);
+  }
+
+  private async deleteKeys(userId: string, keys: string[]): Promise<void> {
+    for (let i = 0; i < keys.length; i += 25) {
+      let requests = keys
+        .slice(i, i + 25)
+        .map((sk) => ({ DeleteRequest: { Key: { pk: userKey(userId), sk } } }));
+      for (let attempt = 0; requests.length > 0; attempt++) {
+        if (attempt === ATTEMPTS) throw busy();
+        if (attempt > 0) await backoff(attempt);
+        const { UnprocessedItems } = await this.db.send(
+          new BatchWriteCommand({ RequestItems: { [this.table]: requests } })
+        );
+        requests = (UnprocessedItems?.[this.table] ?? []) as typeof requests;
+      }
+    }
+  }
+
+  /** Returns null on success, or which items' conditions failed. Retries write conflicts. */
+  private async transact(items: TransactItem[]): Promise<boolean[] | null> {
+    for (let attempt = 0; attempt < ATTEMPTS; attempt++) {
+      if (attempt > 0) await backoff(attempt);
+      try {
+        await this.db.send(new TransactWriteCommand({ TransactItems: items }));
+        return null;
+      } catch (e) {
+        if (e instanceof TransactionConflictException) continue;
+        if (!(e instanceof TransactionCanceledException)) throw e;
+        const reasons = (e.CancellationReasons ?? []).map((r) => r.Code);
+        if (reasons.includes('ConditionalCheckFailed')) {
+          return reasons.map((code) => code === 'ConditionalCheckFailed');
+        }
+        if (!reasons.some((code) => RETRY_REASONS.has(code ?? ''))) throw e;
+      }
+    }
+    throw busy();
+  }
+}
+
+function createStore({ tableName, region, roleArn, endpoint }: DataConfig): AccountStore {
+  const client = new DynamoDBClient({
+    region,
+    maxAttempts: 4,
+    requestHandler: { connectionTimeout: 3000, requestTimeout: 10_000 },
+    ...(endpoint && { endpoint }),
+    ...(roleArn && {
+      credentials: fromTemporaryCredentials({
+        params: { RoleArn: roleArn, RoleSessionName: 'paddleerg-server' },
+        clientConfig: { region },
+      }),
+    }),
+  });
+  return new AccountStore(DynamoDBDocumentClient.from(client), tableName);
+}
+
+let cached: { key: string; store: AccountStore } | null = null;
+
+export function getAccountStore(): AccountStore {
+  const config = getDataConfig();
+  const key = JSON.stringify(config);
+  if (cached?.key !== key) cached = { key, store: createStore(config) };
+  return cached.store;
+}

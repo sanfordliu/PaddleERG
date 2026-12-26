@@ -1,0 +1,264 @@
+import express, { Router, type NextFunction, type Request, type Response } from 'express';
+import { rateLimit } from 'express-rate-limit';
+import type { z } from 'zod';
+import { requireUser } from '../account/auth';
+import { ACCOUNT_LIMITS, isStorageConfigured } from '../account/config';
+import { AccountError } from '../account/errors';
+import {
+  completeUpload,
+  deleteEverything,
+  listQuery,
+  samplesUpload,
+  WORKOUT_ID,
+  workoutChanges,
+  workoutUpload,
+} from '../account/schema';
+import { getAccountStore } from '../account/store';
+
+export interface AccountRateLimits {
+  /** Before sign-in is checked, per address and minute. */
+  address: number;
+  /** Per user and minute. */
+  user: number;
+  /** Lists, new uploads, edits and deletes, which use the most of the table's shared capacity, per user and minute. */
+  costly: number;
+  /** Sample chunks, per user and minute. */
+  samples: number;
+  /** Exports and full deletes, per user and hour. */
+  wholeAccount: number;
+}
+
+const DEFAULT_RATE_LIMITS: AccountRateLimits = {
+  address: 600,
+  user: 300,
+  costly: 60,
+  samples: 120,
+  wholeAccount: 20,
+};
+
+const userOf = (res: Response) => res.locals.userId as string;
+
+function parse<T extends z.ZodType>(schema: T, input: unknown): z.infer<T> {
+  const result = schema.safeParse(input);
+  if (result.success) return result.data;
+  throw new AccountError(400, 'invalid_request', 'The request is not valid', {
+    issues: result.error.issues
+      .slice(0, 10)
+      .map(({ path, message }) => ({ path: path.join('.'), message: message.slice(0, 200) })),
+  });
+}
+
+function workoutId(req: Request): string {
+  const id = String(req.params.id);
+  if (!WORKOUT_ID.test(id)) throw new AccountError(400, 'invalid_request', 'Invalid workout ID');
+  return id;
+}
+
+function chunkIndex(req: Request): number {
+  const index = String(req.params.index);
+  if (!/^\d{1,4}$/.test(index)) {
+    throw new AccountError(400, 'invalid_request', 'Invalid sample chunk');
+  }
+  return Number(index);
+}
+
+const exporting = new Set<string>();
+
+/** Waits until the client has taken what was sent, and gives up on one that stopped reading. */
+async function drained(res: Response) {
+  await new Promise<void>((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      res.off('drain', finish).off('close', finish);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      res.destroy();
+      finish();
+    }, ACCOUNT_LIMITS.exportStallMs);
+    res.once('drain', finish).once('close', finish);
+  });
+}
+
+async function sendExport(res: Response) {
+  const records = getAccountStore().exportAll(userOf(res));
+  // Read one record first, so a storage failure is still a normal error reply.
+  let next = await records.next();
+  res.set({
+    'Content-Type': 'application/json; charset=utf-8',
+    'Content-Disposition': 'attachment; filename="paddleerg-data.json"',
+  });
+  res.write(`{"version":1,"exportedAt":${Date.now()},"records":[`);
+  for (let first = true; !next.done && !res.destroyed; first = false) {
+    if (!res.write((first ? '' : ',') + JSON.stringify(next.value))) await drained(res);
+    next = await records.next();
+  }
+  await records.return(undefined);
+  res.end(']}');
+}
+
+/** Never logs messages, bodies, IDs or stack traces: they can hold training data. */
+function logFailure(req: Request, error: unknown) {
+  const { name, $metadata } = (error ?? {}) as {
+    name?: string;
+    $metadata?: { httpStatusCode?: number; requestId?: string };
+  };
+  console.error(
+    JSON.stringify({
+      event: 'account_api_error',
+      method: req.method,
+      route: (req.route as { path?: string } | undefined)?.path ?? null,
+      error: name ?? 'Unknown',
+      awsStatus: $metadata?.httpStatusCode,
+      awsRequestId: $metadata?.requestId,
+    })
+  );
+}
+
+function sendFailure(error: unknown, req: Request, res: Response, _next: NextFunction) {
+  if (res.headersSent) {
+    // Cut an export short instead of letting it look finished.
+    logFailure(req, error);
+    res.destroy();
+    return;
+  }
+  if (error instanceof AccountError) {
+    const { status, code, message, details } = error;
+    res.status(status).json({ error: message, code, ...details });
+    return;
+  }
+  const status = (error as { status?: unknown } | null)?.status;
+  if (status === 413) {
+    res.status(413).json({ error: 'The request is too large', code: 'invalid_request' });
+  } else if (typeof status === 'number' && status >= 400 && status < 500) {
+    res.status(status).json({ error: 'The request could not be read', code: 'invalid_request' });
+  } else {
+    logFailure(req, error);
+    res.status(503).json({ error: 'Storage is unavailable. Try again soon', code: 'busy' });
+  }
+}
+
+/** Mounted before the app's own JSON parser, so bodies are read only after sign-in is checked. */
+export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMITS): Router {
+  const router = Router();
+  const limiter = (limit: number, minutes: number, keyGenerator?: (req: Request, res: Response) => string) =>
+    rateLimit({
+      windowMs: minutes * 60_000,
+      limit,
+      standardHeaders: 'draft-8',
+      legacyHeaders: false,
+      ...(keyGenerator && { keyGenerator }),
+      message: { error: 'Too many requests. Try again soon', code: 'busy' },
+    });
+  const byUser = (_req: Request, res: Response) => userOf(res);
+  const wholeAccount = limiter(rates.wholeAccount, 60, byUser);
+  const costly = limiter(rates.costly, 1, byUser);
+  const sampleWrites = limiter(rates.samples, 1, byUser);
+  const body = (limit: string) => express.json({ limit });
+
+  router.use((_req, res, next) => {
+    res.set('Cache-Control', 'no-store');
+    next();
+  });
+
+  router.get('/config', (_req, res) => {
+    res.json({ storage: isStorageConfigured() });
+  });
+
+  router.use((_req, _res, next) => {
+    if (isStorageConfigured()) return next();
+    throw new AccountError(503, 'storage_unconfigured', 'Account storage is not set up');
+  });
+  router.use(limiter(rates.address, 1));
+  router.use(requireUser);
+  router.use(limiter(rates.user, 1, byUser));
+
+  router.get('/account', async (_req, res) => {
+    const { samplesPerWorkout, workouts, samples } = ACCOUNT_LIMITS;
+    res.json({
+      usage: await getAccountStore().usage(userOf(res)),
+      limits: { samplesPerWorkout, workouts, samples },
+    });
+  });
+
+  router.get('/account/export', wholeAccount, async (_req, res) => {
+    const userId = userOf(res);
+    if (exporting.has(userId) || exporting.size >= ACCOUNT_LIMITS.exports) {
+      throw new AccountError(429, 'busy', 'An export is already running. Try again soon');
+    }
+    exporting.add(userId);
+    const deadline = setTimeout(() => res.destroy(), ACCOUNT_LIMITS.exportMs);
+    try {
+      await sendExport(res);
+    } finally {
+      clearTimeout(deadline);
+      exporting.delete(userId);
+    }
+  });
+
+  router.delete('/account/data', wholeAccount, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    parse(deleteEverything, req.body);
+    const done = await getAccountStore().deleteEverything(userOf(res));
+    res.status(done ? 200 : 202).json({ done });
+  });
+
+  router.get('/workouts', costly, async (req, res) => {
+    const { limit, cursor } = parse(listQuery, req.query);
+    res.json(await getAccountStore().listWorkouts(userOf(res), limit, cursor));
+  });
+
+  router.put('/workouts/:id', costly, body(ACCOUNT_LIMITS.recordBody), async (req, res) => {
+    const id = workoutId(req);
+    const upload = parse(workoutUpload, req.body);
+    const store = getAccountStore();
+    const result = await store.startUpload(userOf(res), id, upload);
+    res.json(result);
+    store.cleanUpOpenUploads(userOf(res)).catch((e: unknown) => logFailure(req, e));
+  });
+
+  router.put(
+    '/workouts/:id/samples/:index',
+    sampleWrites,
+    body(ACCOUNT_LIMITS.samplesBody),
+    async (req, res) => {
+      const id = workoutId(req);
+      const index = chunkIndex(req);
+      const { uploadId, samples } = parse(samplesUpload, req.body);
+      await getAccountStore().putSamples(userOf(res), id, uploadId, index, samples);
+      res.json({ stored: index });
+    }
+  );
+
+  router.post('/workouts/:id/complete', body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const id = workoutId(req);
+    const { uploadId } = parse(completeUpload, req.body);
+    await getAccountStore().completeUpload(userOf(res), id, uploadId);
+    res.json({ status: 'complete' });
+  });
+
+  router.get('/workouts/:id', async (req, res) => {
+    res.json(await getAccountStore().getWorkout(userOf(res), workoutId(req)));
+  });
+
+  router.get('/workouts/:id/samples/:index', async (req, res) => {
+    const samples = await getAccountStore().getSamples(userOf(res), workoutId(req), chunkIndex(req));
+    res.json({ samples });
+  });
+
+  router.patch('/workouts/:id', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const id = workoutId(req);
+    const changes = parse(workoutChanges, req.body);
+    res.json(await getAccountStore().updateWorkout(userOf(res), id, changes));
+  });
+
+  router.delete('/workouts/:id', costly, async (req, res) => {
+    await getAccountStore().deleteWorkout(userOf(res), workoutId(req));
+    res.status(204).end();
+  });
+
+  router.use(() => {
+    throw new AccountError(404, 'not_found', 'Not found');
+  });
+  router.use(sendFailure);
+  return router;
+}

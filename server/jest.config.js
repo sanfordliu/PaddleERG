@@ -6,10 +6,13 @@ module.exports = {
   testMatch: ['**/__tests__/**/*-test.ts', '**/?(*.)+(spec|test).ts'],
   collectCoverageFrom: [
     'src/strava/**/*.ts',
+    'src/account/**/*.ts',
     'src/cognito/**/*.ts',
     'src/routes/**/*.ts',
     'src/app.ts',
     '!**/__tests__/**',
+    // Only covered when DynamoDB Local is running, which the deploy workflow does without.
+    ...(process.env.DATA_TEST_ENDPOINT ? [] : ['!src/account/store.ts']),
   ],
   coverageDirectory: 'coverage',
   coverageReporters: ['text', 'lcov'],

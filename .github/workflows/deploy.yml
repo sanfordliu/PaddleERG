@@ -70,6 +70,10 @@ jobs:
           COGNITO_DOMAIN: ${{ secrets.COGNITO_DOMAIN }}
           COGNITO_GOOGLE_ENABLED: ${{ secrets.COGNITO_GOOGLE_ENABLED }}
           COGNITO_APPLE_ENABLED: ${{ secrets.COGNITO_APPLE_ENABLED }}
+          DATA_TABLE_NAME: ${{ vars.DATA_TABLE_NAME }}
+          DATA_ROLE_ARN: ${{ vars.DATA_ROLE_ARN }}
+          DATA_AWS_ACCESS_KEY_ID: ${{ secrets.DATA_AWS_ACCESS_KEY_ID }}
+          DATA_AWS_SECRET_ACCESS_KEY: ${{ secrets.DATA_AWS_SECRET_ACCESS_KEY }}
           AWS_REGION: us-east-1
           LIGHTSAIL_SERVICE_NAME: paddleerg
         run: infra/lightsail/deploy-image.sh

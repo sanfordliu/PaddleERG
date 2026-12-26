@@ -4,12 +4,14 @@
 - **`server/`** — Strava OAuth API (Express; also serves the web export in production). Secrets only in `server/.env` or Lightsail env (never client / `EXPO_PUBLIC_*`).
 - **`infra/lightsail/`** — Terraform + `deploy.sh` for AWS Lightsail Containers (`paddleerg`).
 - **`infra/cognito/`** — Separate Terraform root for the Cognito user pool. It cannot read or change Lightsail.
+- **`infra/data/`** — Separate Terraform root for the DynamoDB table that stores account data. API: [`server/docs/account-api.md`](server/docs/account-api.md).
 
 ```bash
 npm install
 npm run dev              # client :8081 + server :8788
 npm run typecheck
 npm run test             # Jest + coverage thresholds
+DATA_TEST_ENDPOINT=http://localhost:8000 npm run test # Also runs the DynamoDB Local tests
 npm run deploy:lightsail # first-time service create
 # Pushes to main auto-deploy via .github/workflows/deploy.yml
 ```
