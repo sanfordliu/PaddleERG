@@ -84,8 +84,9 @@ trap 'rm -rf "${TMP}"' EXIT
 export CONTAINER_IMAGE SERVICE_URL CONTAINER_PORT
 
 # Read the live container environment without printing it. A later deploy
-# keeps BEDROCK_ROLE_ARN and the other AI settings when GitHub leaves them unset.
-echo "==> Reading current AI settings…"
+# keeps BEDROCK_ROLE_ARN and the other AI settings when GitHub leaves them unset,
+# and keeps a live Cognito pool when GitHub secrets still name a previous pool.
+echo "==> Reading current service settings…"
 aws lightsail get-container-services \
   --region "${REGION}" \
   --service-name "${SERVICE_NAME}" \
@@ -142,20 +143,33 @@ doc = {
   }
 }
 env = doc["app"]["environment"]
-cognito_required = [
-  os.environ.get("COGNITO_USER_POOL_ID", "").strip(),
-  os.environ.get("COGNITO_CLIENT_ID", "").strip(),
-  os.environ.get("COGNITO_CLIENT_SECRET", "").strip(),
-  os.environ.get("COGNITO_DOMAIN", "").strip(),
+cognito_keys = [
+  "COGNITO_USER_POOL_ID",
+  "COGNITO_CLIENT_ID",
+  "COGNITO_CLIENT_SECRET",
+  "COGNITO_DOMAIN",
 ]
-# Unset GitHub secrets stay empty. Omit Cognito env so a deploy before the
-# pool exists matches today's container environment.
-if all(cognito_required):
+github_cognito = [os.environ.get(name, "").strip() for name in cognito_keys]
+live_cognito = [str(live.get(name) or "").strip() for name in cognito_keys]
+# Keep the live Cognito pool when it is already configured. GitHub secrets can
+# still name the previous management-account pool, and a later deploy must not
+# point production back at that pool. GitHub values apply only when the live
+# service has no Cognito config yet.
+if all(live_cognito):
+  env["COGNITO_REGION"] = str(live.get("COGNITO_REGION") or "us-east-1").strip() or "us-east-1"
+  env["COGNITO_USER_POOL_ID"] = live_cognito[0]
+  env["COGNITO_CLIENT_ID"] = live_cognito[1]
+  env["COGNITO_CLIENT_SECRET"] = live_cognito[2]
+  env["COGNITO_DOMAIN"] = live_cognito[3]
+  env["COGNITO_REDIRECT_URI"] = f"{os.environ['SERVICE_URL']}/auth/callback"
+  env["COGNITO_GOOGLE_ENABLED"] = str(live.get("COGNITO_GOOGLE_ENABLED") or "false").strip() or "false"
+  env["COGNITO_APPLE_ENABLED"] = str(live.get("COGNITO_APPLE_ENABLED") or "false").strip() or "false"
+elif all(github_cognito):
   env["COGNITO_REGION"] = os.environ.get("COGNITO_REGION", "us-east-1").strip() or "us-east-1"
-  env["COGNITO_USER_POOL_ID"] = cognito_required[0]
-  env["COGNITO_CLIENT_ID"] = cognito_required[1]
-  env["COGNITO_CLIENT_SECRET"] = cognito_required[2]
-  env["COGNITO_DOMAIN"] = cognito_required[3]
+  env["COGNITO_USER_POOL_ID"] = github_cognito[0]
+  env["COGNITO_CLIENT_ID"] = github_cognito[1]
+  env["COGNITO_CLIENT_SECRET"] = github_cognito[2]
+  env["COGNITO_DOMAIN"] = github_cognito[3]
   env["COGNITO_REDIRECT_URI"] = f"{os.environ['SERVICE_URL']}/auth/callback"
   env["COGNITO_GOOGLE_ENABLED"] = os.environ.get("COGNITO_GOOGLE_ENABLED", "false").strip() or "false"
   env["COGNITO_APPLE_ENABLED"] = os.environ.get("COGNITO_APPLE_ENABLED", "false").strip() or "false"

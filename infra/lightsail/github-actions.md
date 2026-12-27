@@ -32,7 +32,7 @@ AI settings can be repository **variables** or secrets. Leave them unset until e
 | `BEDROCK_REGION` | Optional. Default `us-east-1`. |
 | `AI_ENABLED` | Optional. Stays `false` until the role exists and turning AI on is approved. Set to `true` only for that approved turn-on. |
 
-`deploy-image.sh` omits Cognito environment variables when the required `COGNITO_*` secrets are unset. A production deploy with those secrets unset still starts the app the same way it does today.
+`deploy-image.sh` omits Cognito environment variables when the required `COGNITO_*` secrets are unset and the live service has no Cognito config. If the live service already has Cognito values, a later deploy keeps those live values so stale GitHub secrets cannot point production at a previous user pool. Update the GitHub `COGNITO_*` secrets to the pool production should use.
 
 2. Ensure the Lightsail service `paddleerg` already exists (`npm run deploy:lightsail` once locally).
 
