@@ -28,8 +28,10 @@ export async function pushLibraryWorkout(workout: StructuredWorkout): Promise<vo
   const userId = liveUser();
   if (!userId) return;
   try {
+    const ai = useWorkoutLibraryStore.getState().aiById[workout.id] ?? null;
     const pushed = await accountApi.putLibrary(userId, workout.id, {
       workout,
+      ai,
       version: libraryVersion(workout.id),
     });
     rememberLibraryVersion(workout.id, pushed.version);
@@ -62,7 +64,12 @@ export function watchLibraryAccount(): void {
     if (!state.hydrated) return;
     for (const workout of state.workouts) {
       const old = before.workouts.find((each) => each.id === workout.id);
-      if (!old || JSON.stringify(old) !== JSON.stringify(workout)) void pushLibraryWorkout(workout);
+      const aiChanged =
+        JSON.stringify(before.aiById[workout.id] ?? null) !==
+        JSON.stringify(state.aiById[workout.id] ?? null);
+      if (!old || JSON.stringify(old) !== JSON.stringify(workout) || aiChanged) {
+        void pushLibraryWorkout(workout);
+      }
     }
     for (const id of state.deletedIds) {
       if (!before.deletedIds.includes(id)) void removeLibraryWorkout(id);

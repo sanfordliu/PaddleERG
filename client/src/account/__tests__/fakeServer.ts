@@ -116,7 +116,7 @@ export function createFakeServer() {
     user: string,
     method: string,
     pathname: string,
-    body: { version?: number | null; workout?: unknown } | null
+    body: { version?: number | null; workout?: unknown; ai?: unknown } | null
   ): [number, object?] {
     const store = library.get(user) ?? new Map<string, JsonDoc>();
     library.set(user, store);
@@ -124,12 +124,17 @@ export function createFakeServer() {
       return [
         200,
         {
-          workouts: [...store].map(([id, item]) => ({
-            id,
-            version: item.version,
-            updatedAt: item.updatedAt,
-            workout: item.data,
-          })),
+          workouts: [...store].map(([id, item]) => {
+            const stored = item.data as { workout?: unknown; ai?: unknown } | null;
+            const wrapped = Boolean(stored && typeof stored === 'object' && stored.workout && stored.ai);
+            return {
+              id,
+              version: item.version,
+              updatedAt: item.updatedAt,
+              workout: wrapped ? stored!.workout : item.data,
+              ai: wrapped ? stored!.ai : null,
+            };
+          }),
         },
       ];
     }
@@ -146,7 +151,7 @@ export function createFakeServer() {
     const next = {
       version: (current?.version ?? 0) + 1,
       updatedAt: Date.now(),
-      data: body?.workout ?? null,
+      data: body?.ai ? { workout: body.workout ?? null, ai: body.ai } : (body?.workout ?? null),
     };
     store.set(id, next);
     return [200, { version: next.version, updatedAt: next.updatedAt }];
@@ -176,6 +181,7 @@ export function createFakeServer() {
       pathname === '/api/goals' ||
       pathname === '/api/ai/goals/turn' ||
       pathname === '/api/ai/goals/conversation' ||
+      pathname === '/api/ai/workouts/generate' ||
       pathname === '/api/safety'
     ) {
       reply = user

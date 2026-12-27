@@ -1,5 +1,5 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Button, Icon, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
@@ -9,8 +9,20 @@ import { ItemMenu } from '@/src/components/workouts/ItemMenu';
 import { NumberStepper } from '@/src/components/workouts/NumberStepper';
 import { StartBlocked } from '@/src/components/workouts/StartBlocked';
 import { StepCard } from '@/src/components/workouts/StepCard';
-import { builtInWorkout } from '@paddleerg/shared';
+import { builtInWorkout, workoutMatchesDraft } from '@paddleerg/shared';
+import { useHistoryStore } from '@/src/account/historyStore';
+import { useAccountStore } from '@/src/account/accountStore';
+import { currentUserId } from '@/src/store/authStore';
+import { useStravaStore } from '@/src/store/stravaStore';
+import { useTrainingStore } from '@/src/store/trainingStore';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
+import {
+  bestPacesFromAccount,
+  checkEditedWorkout,
+  declaredIntensityForSave,
+  loadHistoryFromAccount,
+} from '@/src/workouts/loadCheck';
+import { useWorkoutPreviewStore } from '@/src/workouts/previewStore';
 import { space } from '@/src/theme';
 import {
   parseWorkout,
@@ -42,11 +54,15 @@ const parseRepeat = (text: string) => {
 };
 
 export default function EditWorkoutScreen() {
-  const { id } = useLocalSearchParams<{ id?: string }>();
+  const { id, preview } = useLocalSearchParams<{ id?: string; preview?: string }>();
   const hydrated = useWorkoutLibraryStore((s) => s.hydrated);
   const saved = useWorkoutLibraryStore((s) => s.workouts.find((w) => w.id === id));
   const builtIn = id ? builtInWorkout(id)?.workout : undefined;
+  const pending = useWorkoutPreviewStore((s) => s.preview);
 
+  if (preview === '1' && pending) {
+    return <WorkoutEditor key={`preview-${pending.workout.id}`} saved={undefined} builtIn={undefined} preview={pending} />;
+  }
   if (id && !saved && !builtIn && !hydrated) return null;
   // Keyed so that opening another workout starts from its own values.
   return <WorkoutEditor key={id ?? 'new'} saved={saved} builtIn={builtIn} />;
@@ -60,27 +76,43 @@ function closeEditor() {
 function WorkoutEditor({
   saved,
   builtIn,
+  preview,
 }: {
   saved: StructuredWorkout | undefined;
   builtIn: StructuredWorkout | undefined;
+  preview?: import('@/src/workouts/previewStore').WorkoutPreview;
 }) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const wide = width >= SIDE_PANEL_BREAKPOINT;
   const saveWorkout = useWorkoutLibraryStore((s) => s.saveWorkout);
   const deleteWorkout = useWorkoutLibraryStore((s) => s.deleteWorkout);
+  const savedAi = useWorkoutLibraryStore((s) => (saved ? s.aiById[saved.id] : undefined));
   const { blocked, start } = useStartWorkout();
+  const history = useHistoryStore((s) => s.workouts);
+  const loadHistory = useHistoryStore((s) => s.load);
+  const sport = useStravaStore((s) => s.sportType);
+  const threshold = useTrainingStore((s) => s.bands[sport]?.value ?? null);
+  const live = useAccountStore((s) => s.live);
+  const userId = currentUserId();
 
-  const source = saved ?? builtIn;
-  const [id] = useState(() => saved?.id ?? newWorkoutId());
+  const source = saved ?? builtIn ?? preview?.workout;
+  const [id] = useState(() => saved?.id ?? preview?.workout.id ?? newWorkoutId());
   const [name, setName] = useState(source?.name ?? '');
   const [skipLastRest, setSkipLastRest] = useState(source?.skipLastRest ?? true);
   const [blocks, setBlocks] = useState<DraftBlock[]>(() =>
     source ? toDraft(source.blocks) : [newRepeatBlock()]
   );
   const [openStep, setOpenStep] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState<'leave' | 'delete' | null>(null);
+  const [confirming, setConfirming] = useState<'leave' | 'delete' | 'load' | null>(null);
+  const [loadWarning, setLoadWarning] = useState<string | null>(null);
   const [initial] = useState(() => ({ name, skipLastRest, blocks: fromDraft(blocks) }));
+  const aiDraft = preview?.draft ?? savedAi?.draft ?? null;
+  const aiThreshold = preview?.thresholdPaceSecondsPer500m ?? savedAi?.thresholdPaceSecondsPer500m ?? threshold;
+
+  useEffect(() => {
+    if (live && userId) void loadHistory();
+  }, [live, loadHistory, userId]);
 
   const plainBlocks = fromDraft(blocks);
   const autoName = suggestedName({ blocks: plainBlocks });
@@ -94,16 +126,38 @@ function WorkoutEditor({
   const checked = parseWorkout(workout);
   const changed = !sameWorkout({ name, skipLastRest, blocks: plainBlocks }, initial);
 
-  const save = () => {
+  const persist = (thenStart: boolean, skipLoad = false) => {
     if (!checked.ok) return;
-    saveWorkout(checked.workout);
-    closeEditor();
+    const load = checkEditedWorkout(checked.workout, {
+      history: loadHistoryFromAccount(history),
+      bestPaceSecondsPer500m: bestPacesFromAccount(history),
+      thresholdPaceSecondsPer500m: threshold,
+      intensity: declaredIntensityForSave(checked.workout, {
+        draft: aiDraft,
+        thresholdPaceSecondsPer500m: threshold,
+        builtInIntensity: builtIn ? builtInWorkout(builtIn.id)?.intensity : undefined,
+      }),
+    });
+    if (!load.ok && !skipLoad) {
+      setLoadWarning(load.message);
+      setConfirming('load');
+      return;
+    }
+    const edited = aiDraft ? !workoutMatchesDraft(checked.workout, aiDraft, aiThreshold) : false;
+    saveWorkout(
+      checked.workout,
+      aiDraft
+        ? { draft: aiDraft, edited, thresholdPaceSecondsPer500m: aiThreshold }
+        : savedAi
+          ? { ...savedAi, edited: true }
+          : undefined
+    );
+    useWorkoutPreviewStore.getState().setPreview(null);
+    if (thenStart) start(checked.workout);
+    else closeEditor();
   };
-  const saveAndStart = () => {
-    if (!checked.ok) return;
-    saveWorkout(checked.workout);
-    start(checked.workout);
-  };
+  const save = () => persist(false);
+  const saveAndStart = () => persist(true);
   const addBlock = (block: DraftBlock) => {
     setBlocks([...blocks, block]);
     setOpenStep(block.steps[0].key);
@@ -263,6 +317,13 @@ function WorkoutEditor({
       {!checked.ok && blocks.length > 0 ? (
         <Notice tone="warning" message={checked.errors[0].message} />
       ) : null}
+      {preview?.why ? <Notice message={preview.why} /> : null}
+      {preview?.heartRateGuidance ? <Notice message={preview.heartRateGuidance} /> : null}
+      {preview?.effortLabels.length &&
+      workout.blocks.some((block) => block.steps.some((step) => step.kind === 'paddle' && !step.target)) ? (
+        <Notice message={`Effort: ${preview.effortLabels.join(', ')}`} />
+      ) : null}
+      {loadWarning && confirming !== 'load' ? <Notice tone="warning" message={loadWarning} /> : null}
       {saved ? (
         <Button
           icon="delete-outline"
@@ -303,7 +364,7 @@ function WorkoutEditor({
 
   return (
     <ScreenPanel
-      title={saved ? 'Edit workout' : 'New workout'}
+      title={saved ? 'Edit workout' : preview ? 'Preview workout' : 'New workout'}
       onClose={() => (changed ? setConfirming('leave') : closeEditor())}
       closeAccessibilityLabel="Close workout"
       scroll={false}>
@@ -345,6 +406,18 @@ function WorkoutEditor({
         onConfirm={() => {
           setConfirming(null);
           closeEditor();
+        }}
+      />
+      <ConfirmModal
+        visible={confirming === 'load'}
+        title="This workout is over a load limit"
+        message={`${loadWarning ?? 'This workout goes over a load limit.'} Save it anyway?`}
+        keepLabel="Keep editing"
+        confirmLabel="Save anyway"
+        onCancel={() => setConfirming(null)}
+        onConfirm={() => {
+          setConfirming(null);
+          persist(false, true);
         }}
       />
       <ConfirmModal

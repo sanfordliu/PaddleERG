@@ -12,7 +12,7 @@ import {
   rememberLibraryVersion,
   removeLibraryWorkout,
 } from '@/src/account/libraryAccount';
-import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
+import { parseLibraryAi, useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { useStravaStore, STRAVA_SPORT_OPTIONS } from '@/src/store/stravaStore';
 import type { StravaSportType } from '@/src/strava/config';
 import { Platform } from 'react-native';
@@ -170,8 +170,11 @@ async function reconcileLibrary(userId: string): Promise<void> {
       await removeLibraryWorkout(entry.id);
       continue;
     }
+    const ai = parseLibraryAi(entry.ai);
     if (!byId.has(entry.id)) {
-      store.saveWorkout(entry.workout as Parameters<typeof store.saveWorkout>[0]);
+      store.saveWorkout(entry.workout as Parameters<typeof store.saveWorkout>[0], ai);
+    } else if (ai) {
+      store.saveAiMeta(entry.id, ai);
     }
   }
 
@@ -181,6 +184,7 @@ async function reconcileLibrary(userId: string): Promise<void> {
     try {
       const pushed = await accountApi.putLibrary(userId, workout.id, {
         workout,
+        ai: store.aiById[workout.id] ?? null,
         version: libraryVersion(workout.id),
       });
       rememberLibraryVersion(workout.id, pushed.version);

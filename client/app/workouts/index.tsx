@@ -1,12 +1,18 @@
 import { router } from 'expo-router';
+import { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Button, IconButton, Text, TouchableRipple, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { StartBlocked } from '@/src/components/workouts/StartBlocked';
+import { useAccountStore } from '@/src/account/accountStore';
+import { apiUrl } from '@/src/strava/config';
+import { currentUserId } from '@/src/store/authStore';
+import { useStravaStore } from '@/src/store/stravaStore';
+import { useTrainingStore } from '@/src/store/trainingStore';
+import { BUILT_IN_WORKOUTS, convertAiDraft, workoutMatchesDraft } from '@paddleerg/shared';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { space } from '@/src/theme';
-import { BUILT_IN_WORKOUTS } from '@paddleerg/shared';
 import type { StructuredWorkout } from '@/src/workouts/core/format';
 import { totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
 import { useStartWorkout } from '@/src/workouts/useStartWorkout';
@@ -38,6 +44,8 @@ export default function WorkoutsScreen() {
           onPress={() => router.push('/workouts/edit')}>
           New workout
         </Button>
+        <CreateAiButton wide={wide} />
+        <PaceUpdateNotice />
         <StartBlocked reason={blocked} />
         {unreadable > 0 ? (
           <Notice
@@ -93,6 +101,82 @@ export default function WorkoutsScreen() {
         ) : null}
       </View>
     </ScreenPanel>
+  );
+}
+
+function CreateAiButton({ wide }: { wide: boolean }) {
+  const live = useAccountStore((s) => s.live);
+  const userId = currentUserId();
+  const [aiOn, setAiOn] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void fetch(apiUrl('/api/config'))
+      .then((res) => res.json())
+      .then((body: { ai?: unknown }) => {
+        if (active) setAiOn(body.ai === true);
+      })
+      .catch(() => {
+        if (active) setAiOn(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (!live || !userId || !aiOn) return null;
+  return (
+    <Button
+      mode="contained-tonal"
+      icon="auto-fix"
+      contentStyle={styles.newButton}
+      style={wide ? styles.newButtonWide : null}
+      onPress={() => router.push('/workouts/create')}>
+      Create with AI
+    </Button>
+  );
+}
+
+function PaceUpdateNotice() {
+  const workouts = useWorkoutLibraryStore((s) => s.workouts);
+  const aiById = useWorkoutLibraryStore((s) => s.aiById);
+  const saveWorkout = useWorkoutLibraryStore((s) => s.saveWorkout);
+  const sport = useStravaStore((s) => s.sportType);
+  const threshold = useTrainingStore((s) => s.bands[sport]?.value ?? null);
+  const stale = workouts.filter((workout) => {
+    const ai = aiById[workout.id];
+    if (!ai || ai.edited) return false;
+    if (ai.thresholdPaceSecondsPer500m === threshold) return false;
+    return workoutMatchesDraft(workout, ai.draft, ai.thresholdPaceSecondsPer500m);
+  });
+  if (stale.length === 0) return null;
+  return (
+    <Notice
+      message={
+        stale.length === 1
+          ? 'A pace band changed. Update the pace targets on the AI workout you have not edited?'
+          : `A pace band changed. Update the pace targets on ${stale.length} AI workouts you have not edited?`
+      }
+      actions={[
+        {
+          label: 'Update paces',
+          onPress: () => {
+            for (const workout of stale) {
+              const ai = aiById[workout.id];
+              if (!ai) continue;
+              const converted = convertAiDraft(ai.draft, {
+                id: workout.id,
+                thresholdPaceSecondsPer500m: threshold,
+              });
+              if (!converted.ok) continue;
+              saveWorkout(converted.workout, {
+                ...ai,
+                edited: false,
+                thresholdPaceSecondsPer500m: threshold,
+              });
+            }
+          },
+        },
+      ]}
+    />
   );
 }
 

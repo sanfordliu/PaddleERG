@@ -184,7 +184,13 @@ export const accountApi = {
 
   listLibrary: (userId: string) =>
     request<{
-      workouts: { id: string; version: number; updatedAt: number; workout: unknown }[];
+      workouts: {
+        id: string;
+        version: number;
+        updatedAt: number;
+        workout: unknown;
+        ai?: unknown;
+      }[];
     }>(userId, '/library'),
 
   putLibrary: (userId: string, id: string, body: Record<string, unknown>) =>
@@ -239,6 +245,19 @@ export const accountApi = {
   getSafety: (userId: string) => request<{ acknowledged: boolean }>(userId, '/safety'),
   putSafety: (userId: string) =>
     request<{ acknowledged: boolean }>(userId, '/safety', 'PUT', { acknowledged: true }),
+  generateWorkouts: (userId: string) =>
+    request<{
+      workouts: {
+        workout: import('@paddleerg/shared').StructuredWorkout;
+        draft: import('@paddleerg/shared').AiWorkoutDraft;
+        why: string;
+        source: 'ai' | 'built-in';
+        heartRateGuidance: string | null;
+        effortLabels: string[];
+      }[];
+      fallback: boolean;
+      notice: string | null;
+    }>(userId, '/ai/workouts/generate', 'POST', {}),
 
   getStrava: (userId: string) =>
     request<{ connected: boolean; athleteId: number | null }>(userId, '/strava'),

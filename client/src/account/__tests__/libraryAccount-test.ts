@@ -35,7 +35,13 @@ beforeEach(() => {
   server = createFakeServer();
   resetDocumentSync();
   useAccountStore.setState({ live: true, checked: true });
-  useWorkoutLibraryStore.setState({ workouts: [], unreadable: [], deletedIds: [], hydrated: true });
+  useWorkoutLibraryStore.setState({
+    workouts: [],
+    unreadable: [],
+    deletedIds: [],
+    aiById: {},
+    hydrated: true,
+  });
   if (!watching) {
     watchLibraryAccount();
     watching = true;
