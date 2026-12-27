@@ -347,7 +347,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ error: null, status: 'Signing in…' });
     try {
       const signedIn = await applySignIn(await signInWithPassword(email, password));
-      set({ ...signedIn, status: 'Signed in' });
+      set({ ...signedIn, status: null });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, status: null });
@@ -361,7 +361,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const result = await startEmailOtp(email);
       if (isSignedInResult(result)) {
         const signedIn = await applySignIn(result);
-        set({ ...signedIn, status: 'Signed in' });
+        set({ ...signedIn, status: null });
         return '';
       }
       if (!isChallengeResult(result)) {
@@ -380,7 +380,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     set({ error: null, status: 'Checking code…' });
     try {
       const signedIn = await applySignIn(await confirmEmailOtp(email, session, code));
-      set({ ...signedIn, status: 'Signed in' });
+      set({ ...signedIn, status: null });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, status: null });
@@ -394,7 +394,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const result = await startPasskeySignIn(email);
       if (isSignedInResult(result)) {
         const signedIn = await applySignIn(result);
-        set({ ...signedIn, status: 'Signed in' });
+        set({ ...signedIn, status: null });
         return;
       }
       if (!isChallengeResult(result)) {
@@ -404,7 +404,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       const signedIn = await applySignIn(
         await completePasskeySignIn(email, result.session, credential)
       );
-      set({ ...signedIn, status: 'Signed in' });
+      set({ ...signedIn, status: null });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, status: null });
@@ -427,12 +427,12 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         sessionStorage.removeItem(OAUTH_PENDING);
         const user = await claimAuthSession(sid);
         await saveSessionUser(user);
-        set({ sessionUser: user, tokens: null, status: 'Signed in' });
+        set({ sessionUser: user, tokens: null, status: null });
         return;
       }
       const tokens = await redeemAuthSession(sid);
       await saveTokens(tokens);
-      set({ tokens, sessionUser: null, status: 'Signed in' });
+      set({ tokens, sessionUser: null, status: null });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, status: null });
@@ -441,15 +441,19 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   },
 
   async registerPasskey() {
-    if (isWebClient()) throw new Error('Passkeys on the web use your browser session.');
-    const tokens = get().tokens;
-    if (!tokens) throw new Error('Sign in before adding a passkey');
     set({ error: null, status: 'Creating a passkey…' });
     try {
-      const accessToken = tokens.sub
-        ? await get().accessTokenFor(tokens.sub)
-        : tokens.accessToken;
-      if (!accessToken) throw new Error('Your sign-in expired. Sign in again.');
+      let accessToken: string | undefined;
+      if (isWebClient()) {
+        // Web keeps tokens in an httpOnly cookie; the API reads that session.
+        if (!get().sessionUser) throw new Error('Sign in before adding a passkey');
+      } else {
+        const tokens = get().tokens;
+        if (!tokens) throw new Error('Sign in before adding a passkey');
+        accessToken =
+          (tokens.sub ? await get().accessTokenFor(tokens.sub) : tokens.accessToken) ?? undefined;
+        if (!accessToken) throw new Error('Your sign-in expired. Sign in again.');
+      }
       const options = await startPasskeyRegistration(accessToken);
       const credential = await createPasskey(options);
       await completePasskeyRegistration(accessToken, credential);

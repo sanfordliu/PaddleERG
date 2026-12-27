@@ -74,6 +74,7 @@ describe('auth api', () => {
 
     fetchMock.mockResolvedValueOnce(jsonResponse({ credentialCreationOptions: { challenge: 'x' } }));
     await expect(startPasskeyRegistration('a')).resolves.toEqual({ challenge: 'x' });
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ accessToken: 'a' });
 
     fetchMock.mockResolvedValueOnce(jsonResponse({ tokens: { accessToken: 'sid' } }));
     await expect(redeemAuthSession('abc')).resolves.toEqual({ accessToken: 'sid' });
@@ -94,5 +95,18 @@ describe('auth api', () => {
     );
     await expect(claimAuthSession('sid-1')).resolves.toMatchObject({ userId: 'u1' });
     expect((fetchMock.mock.calls[1]?.[1] as RequestInit).credentials).toBe('include');
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ credentialCreationOptions: { challenge: 'web' } }));
+    await expect(startPasskeyRegistration()).resolves.toEqual({ challenge: 'web' });
+    const startInit = fetchMock.mock.calls[2]?.[1] as RequestInit;
+    expect(startInit.credentials).toBe('include');
+    expect(JSON.parse(String(startInit.body))).toEqual({});
+    expect((startInit.headers as Record<string, string>)['x-paddleerg-native']).toBeUndefined();
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'registered' }));
+    await completePasskeyRegistration(undefined, { id: 'c' });
+    expect(JSON.parse(String((fetchMock.mock.calls[3]?.[1] as RequestInit).body))).toEqual({
+      credential: { id: 'c' },
+    });
   });
 });

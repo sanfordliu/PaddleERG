@@ -93,6 +93,18 @@ function clientReturnBase(): string {
   return `${url.replace(/\/$/, '')}/auth-callback`;
 }
 
+/** Native clients send the access token; the web uses the httpOnly session cookie. */
+async function accessTokenForSignedInRequest(req: Request): Promise<string> {
+  const fromBody = typeof req.body?.accessToken === 'string' ? req.body.accessToken.trim() : '';
+  if (fromBody) return fromBody;
+  const { accessTokenFromRequest } = await import('../auth/browserSession');
+  const fromCookie = await accessTokenFromRequest(req);
+  if (!fromCookie) {
+    throw new CognitoError('Sign in before adding a passkey', 401, 'NotAuthorizedException');
+  }
+  return fromCookie;
+}
+
 authRouter.get('/auth/config', (_req, res) => {
   if (!isCognitoConfigured()) {
     res.json({
@@ -395,7 +407,7 @@ authRouter.post('/auth/forgot/confirm', async (req, res) => {
 authRouter.post('/auth/passkey/register/start', async (req, res) => {
   if (!requireConfigured(res)) return;
   try {
-    const options = await startWebAuthnRegistration(requireString(req.body?.accessToken, 'accessToken'));
+    const options = await startWebAuthnRegistration(await accessTokenForSignedInRequest(req));
     res.json({ credentialCreationOptions: options });
   } catch (e) {
     sendError(res, e);
@@ -409,10 +421,7 @@ authRouter.post('/auth/passkey/register/complete', async (req, res) => {
       res.status(400).json({ error: 'credential is required' });
       return;
     }
-    await completeWebAuthnRegistration(
-      requireString(req.body?.accessToken, 'accessToken'),
-      req.body.credential
-    );
+    await completeWebAuthnRegistration(await accessTokenForSignedInRequest(req), req.body.credential);
     res.json({ status: 'registered' });
   } catch (e) {
     sendError(res, e);

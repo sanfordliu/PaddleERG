@@ -224,16 +224,19 @@ export async function confirmForgotPassword(
   await post('/auth/forgot/confirm', { email, code, password });
 }
 
-export async function startPasskeyRegistration(accessToken: string): Promise<unknown> {
-  const data = await post('/auth/passkey/register/start', { accessToken });
+export async function startPasskeyRegistration(accessToken?: string): Promise<unknown> {
+  const data = await post('/auth/passkey/register/start', accessToken ? { accessToken } : {});
   return data.credentialCreationOptions;
 }
 
 export async function completePasskeyRegistration(
-  accessToken: string,
+  accessToken: string | undefined,
   credential: unknown
 ): Promise<void> {
-  await post('/auth/passkey/register/complete', { accessToken, credential });
+  await post(
+    '/auth/passkey/register/complete',
+    accessToken ? { accessToken, credential } : { credential }
+  );
 }
 
 export async function signOutRemote(accessToken?: string): Promise<void> {

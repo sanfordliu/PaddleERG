@@ -85,7 +85,10 @@ export default function AccountScreen() {
         {error ? <Notice tone="error" message={error} onDismiss={clearMessages} /> : null}
         {status ? <Notice tone="info" message={status} onDismiss={clearMessages} /> : null}
         {methods.passkey ? (
-          <Button mode="outlined" icon="key-variant" onPress={() => void registerPasskey()}>
+          <Button
+            mode="outlined"
+            icon="key-variant"
+            onPress={() => void registerPasskey().catch(() => undefined)}>
             Add a passkey
           </Button>
         ) : null}
