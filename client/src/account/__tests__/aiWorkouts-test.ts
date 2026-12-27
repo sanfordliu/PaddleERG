@@ -35,7 +35,7 @@ test('library AI metadata needs a draft and an edited flag', () => {
   ).toMatchObject({ edited: false, thresholdPaceSecondsPer500m: 150 });
 });
 
-test('generate workouts calls the signed-in route', async () => {
+test('coaching chat calls the signed-in route', async () => {
   Platform.OS = 'ios';
   useAuthStore.setState({
     tokens: {
@@ -54,17 +54,15 @@ test('generate workouts calls the signed-in route', async () => {
       ok: true,
       status: 200,
       headers: new Headers(),
-      text: async () => JSON.stringify({ workouts: [], fallback: false, notice: null }),
+      text: async () => JSON.stringify({ text: 'Saved.', savedWorkoutIds: [] }),
     } as Response;
   }) as typeof fetch;
   try {
     await accountApi.chat('user-1', { intent: 'workout', messages: [{ role: 'user', text: 'Easy session' }] });
-    await accountApi.generateWorkouts('user-1');
   } finally {
     globalThis.fetch = original;
   }
   expect(calls.join('\n')).toContain('/api/ai/chat');
-  expect(calls.join('\n')).toContain('/api/ai/workouts/generate');
 });
 
 test('choose today calls the signed-in route', async () => {

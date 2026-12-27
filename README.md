@@ -25,12 +25,12 @@ Monorepo:
 - Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating
 - Workouts saved to the account once storage is set up: kept on the device until the server confirms them, retried after a lost connection, and shown in History with interval results. Until then, saving stays on the device
 - Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay. AI can explain those bands after you turn it on; AI stays off until then
-- Goals saved on the account: state a goal in your own words, optionally let AI ask up to six questions, then edit and confirm a summary. Before the first workout the app shows a short safety notice and a link to the PAR-Q+ questionnaire
-- AI can create workouts from confirmed goals, bands and recent training. Code sets paces and names, checks load limits, and the athlete previews, edits and saves them in the normal editor. AI stays off until it is turned on
+- Goals saved on the account as free-form text on Settings. Before the first workout the app shows a short safety notice and a link to the PAR-Q+ questionnaire
+- Coaching chat can write a goal or build a workout. Code sets paces and names, and a saved workout goes to the account library. AI stays off until it is turned on
 - Choose today’s workout asks how you feel and whether you trained elsewhere, then code filters and ranks saved and built-in workouts. AI may pick among the top five; if AI is off, slow or unavailable, the code’s choice still works. Start opens the normal coach screen
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate). On the web, sign-in uses an httpOnly session cookie; native apps keep bearer tokens
-- Account-backed settings, athlete profile, tile layout, training bands, workout library (saved as soon as a workout is kept), confirmed goals, and Strava connection when storage is configured
+- Account-backed settings, athlete profile, tile layout, training bands, workout library (saved as soon as a workout is kept), the free-form goal, and Strava connection when storage is configured
 - Production deploy on AWS Lightsail (auto on push to `main`)
 
 ## What’s still left to do

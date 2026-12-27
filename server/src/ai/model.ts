@@ -131,54 +131,10 @@ class FakeModel implements ModelClient {
   }
 
   async complete(request: ModelRequest): Promise<ModelReply> {
-    const goals = request.system.includes('goals conversation');
-    const workouts = request.system.includes('design paddle-erg workouts');
     const today = request.system.includes("pick today's paddle-erg workout");
-    const easy = (seconds: number, why: string) => ({
-      blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: seconds }] }],
-      why,
-    });
     const text = today
       ? 'A\nThis session fits today’s load and recent training.'
-      : goals
-      ? JSON.stringify({
-          message: 'Thanks. I have enough to summarise this goal.',
-          nextQuestion: null,
-          goals: {
-            goal: 'Train consistently on the erg',
-            targetDate: null,
-            daysPerWeek: 3,
-            minutesPerSession: 30,
-            experience: 'intermediate',
-            otherTraining: null,
-            injuriesOrLimits: null,
-            likedWorkouts: null,
-            dislikedWorkouts: null,
-            sport: null,
-          },
-        })
-      : workouts
-        ? JSON.stringify({
-            workouts: [
-              easy(20 * 60, 'An easy session that fits a new training week.'),
-              {
-                blocks: [
-                  { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 300 }] },
-                  {
-                    repeat: 4,
-                    steps: [
-                      { effort: 'steady', endsBy: 'time', amount: 180 },
-                      { effort: 'rest', endsBy: 'time', amount: 60 },
-                    ],
-                  },
-                  { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 180 }] },
-                ],
-                why: 'Steady repeats with easy paddling around them.',
-              },
-              easy(15 * 60, 'A shorter easy session.'),
-            ],
-          })
-        : JSON.stringify({
+      : JSON.stringify({
             meaning: 'These bands describe easy through hard paddling from the calculated threshold.',
             basedOn: 'Code worked out the numbers from saved workouts and your profile.',
             improve: 'A hard effort of 10 minutes or more would make the pace bands more reliable.',

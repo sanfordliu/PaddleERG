@@ -179,16 +179,13 @@ export function createFakeServer() {
     }
     else if (
       pathname === '/api/goals' ||
-      pathname === '/api/ai/goals/turn' ||
-      pathname === '/api/ai/goals/conversation' ||
       pathname === '/api/ai/chat' ||
-      pathname === '/api/ai/workouts/generate' ||
       pathname === '/api/ai/workouts/today' ||
       pathname === '/api/safety'
     ) {
       reply = user
         ? pathname === '/api/goals' && method === 'GET'
-          ? [200, { confirmed: null, version: null, updatedAt: null, text: null, textVersion: null, textUpdatedAt: null, conversation: null, ai: { available: false, consent: false } }]
+          ? [200, { text: null, textVersion: null, textUpdatedAt: null, ai: { available: false, consent: false } }]
           : pathname === '/api/safety'
             ? [200, { acknowledged: method === 'PUT' }]
             : [503, { error: 'AI is switched off', code: 'ai_off' }]

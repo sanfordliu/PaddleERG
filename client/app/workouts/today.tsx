@@ -36,7 +36,7 @@ import { totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
 import { useStartWorkout } from '@/src/workouts/useStartWorkout';
 
 const CONSENT =
-  'Choosing today’s workout can send how you feel, other training, confirmed goals, finished pace and heart rate bands, an age range, recent PaddleERG training summaries, and the structure of up to five workouts. Workout names are not sent. It goes to Amazon Bedrock, starting in US East (N. Virginia). Processing may also run in Ohio or Oregon. Names, email, account IDs, Strava IDs, device names and second-by-second readings are not sent.';
+  'Choosing today’s workout can send how you feel, other training, your goal in your own words, finished pace and heart rate bands, an age range, recent PaddleERG training summaries, and the structure of up to five workouts. Workout names are not sent. It goes to Amazon Bedrock, starting in US East (N. Virginia). Processing may also run in Ohio or Oregon. Names, email, account IDs, Strava IDs, device names and second-by-second readings are not sent.';
 
 const FEELINGS: { value: Feeling; label: string }[] = [
   { value: 'good', label: 'Good' },
@@ -110,15 +110,15 @@ export default function TodayWorkoutScreen() {
         if (!active) return;
         setAiAvailable(status.available);
         setConsent(status.consent);
-        const text = goalState.text?.trim() || goalState.confirmed?.goal || null;
+        const text = goalState.text?.trim() || null;
         setGoals(
           text
             ? {
                 goal: text,
-                minutesPerSession: goalState.confirmed?.minutesPerSession ?? null,
-                daysPerWeek: goalState.confirmed?.daysPerWeek ?? null,
-                likedWorkouts: goalState.confirmed?.likedWorkouts ?? null,
-                dislikedWorkouts: goalState.confirmed?.dislikedWorkouts ?? null,
+                minutesPerSession: null,
+                daysPerWeek: null,
+                likedWorkouts: null,
+                dislikedWorkouts: null,
               }
             : null
         );

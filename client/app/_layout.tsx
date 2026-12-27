@@ -46,10 +46,8 @@ export default function RootLayout() {
             />
             <Stack.Screen name="workouts/index" options={{ headerShown: false }} />
             <Stack.Screen name="workouts/edit" options={{ headerShown: false }} />
-            <Stack.Screen name="workouts/create" options={{ headerShown: false }} />
             <Stack.Screen name="workouts/today" options={{ headerShown: false }} />
             <Stack.Screen name="coach" options={{ headerShown: false }} />
-            <Stack.Screen name="goals" options={{ headerShown: false }} />
             <Stack.Screen name="history/index" options={{ headerShown: false }} />
             <Stack.Screen name="history/[id]" options={{ headerShown: false }} />
             <Stack.Screen
