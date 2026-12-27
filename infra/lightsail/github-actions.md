@@ -34,6 +34,8 @@ AI settings can be repository **variables** or secrets. Leave them unset until e
 
 `deploy-image.sh` omits Cognito environment variables when the required `COGNITO_*` secrets are unset and the live service has no Cognito config. If the live service already has Cognito values, a later deploy keeps those live values so stale GitHub secrets cannot point production at a previous user pool. Update the GitHub `COGNITO_*` secrets to the pool production should use.
 
+If the live service already has `DATA_TABLE_NAME` and `DATA_ROLE_ARN`, a later deploy keeps those live values so stale GitHub variables cannot point production at a previous data role. Update the GitHub `DATA_ROLE_ARN` variable to the role production should use. `DATA_TABLE_NAME` stays `paddleerg-data`.
+
 2. Ensure the Lightsail service `paddleerg` already exists (`npm run deploy:lightsail` once locally).
 
 ## Local parity
