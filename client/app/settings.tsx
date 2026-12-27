@@ -5,17 +5,19 @@ import { PrimaryTabs, type PrimaryTab } from '@/src/components/PrimaryTabs';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { AdvancedTab } from '@/src/components/settings/AdvancedTab';
 import { AthleteTab } from '@/src/components/settings/AthleteTab';
+import { CoachingTab } from '@/src/components/settings/CoachingTab';
 import { ConnectionsTab } from '@/src/components/settings/ConnectionsTab';
 import { DisplayTab } from '@/src/components/settings/DisplayTab';
 import { useAuthStore } from '@/src/store/authStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { space } from '@/src/theme';
 
-type SettingsTab = 'display' | 'athlete' | 'connections' | 'advanced';
+type SettingsTab = 'display' | 'athlete' | 'coaching' | 'connections' | 'advanced';
 
 const TABS: readonly PrimaryTab<SettingsTab>[] = [
   { key: 'display', label: 'Display', icon: 'view-dashboard-outline' },
   { key: 'athlete', label: 'Account', icon: 'account-outline' },
+  { key: 'coaching', label: 'Coaching', icon: 'flag-outline' },
   { key: 'connections', label: 'Connections', icon: 'bluetooth' },
   { key: 'advanced', label: 'Advanced', icon: 'tune-variant' },
 ];
@@ -69,6 +71,7 @@ export default function SettingsScreen() {
         <View style={styles.column}>
           {tab === 'display' ? <DisplayTab /> : null}
           {tab === 'athlete' ? <AthleteTab /> : null}
+          {tab === 'coaching' ? <CoachingTab /> : null}
           {tab === 'connections' ? <ConnectionsTab /> : null}
           {tab === 'advanced' ? <AdvancedTab /> : null}
         </View>
