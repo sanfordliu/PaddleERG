@@ -84,7 +84,7 @@ Do not mention names, emails, account IDs, birth year, Strava, devices, or secon
 const PLAN_SYSTEM = `You are the PaddleERG coach. Help the athlete create a workout plan from a goal.
 Start from the goal in their own words. Read activity, profile, goals, bands, load and any saved plan.
 A plan is incomplete until the goal, a timeframe, and how many days a week they can train are clear.
-If anything needed is missing, do not write a plan. Ask one clarifying question with ask_question.
+If anything needed is missing, do not write a plan, a goal, or a workout. Ask one clarifying question with ask_question.
 Prefer 3 to 5 multiple-choice answers. Use free text only when choices cannot capture the answer.
 When the goal is clear, call write_plan with the goal, weeks, daysPerWeek, and one AI draft per session.
 Each draft uses effort easy, steady, threshold, hard or rest, and endsBy time or distance. Do not set paces.
@@ -124,7 +124,11 @@ const READ_PLAN_TOOL: ModelTool = {
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
 };
 
-const PLAN_TOOLS: ModelTool[] = [...CHAT_TOOLS, READ_PLAN_TOOL, WRITE_PLAN_TOOL];
+const PLAN_TOOLS: ModelTool[] = [
+  ...CHAT_TOOLS.filter((tool) => tool.name !== 'write_goals' && tool.name !== 'write_workouts'),
+  READ_PLAN_TOOL,
+  WRITE_PLAN_TOOL,
+];
 const WORKOUT_TOOLS: ModelTool[] = CHAT_TOOLS.map((tool) =>
   tool.name === 'write_workouts'
     ? {
@@ -174,6 +178,18 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
   const inputTokensEstimate = estimateTokens(system) + estimateTokens(JSON.stringify(messages));
   if (inputTokensEstimate > AI_LIMITS.maxInputTokens) {
     throw new AccountError(400, 'invalid_request', 'The request is too large');
+  }
+
+  if (body.intent === 'plan' && planNeedsClarification(body.messages)) {
+    credentials.delete(credential);
+    const asked = fallbackQuestion('plan', body.messages);
+    return {
+      text: asked.prompt,
+      savedWorkoutIds: [],
+      question: asked,
+      proposedPlan: null,
+      proposedWorkout: null,
+    };
   }
 
   const { modelId } = getAiConfig();
@@ -238,13 +254,15 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         }
         try {
           result =
-            call.name === 'write_plan'
-              ? await writeProposedPlan(actingUser, call.input)
-              : call.name === 'read_plan'
-                ? await readPlanForCoach(actingUser)
-                : body.intent === 'workout' && call.name === 'write_workouts'
-                  ? await proposeWorkout(actingUser, call.input)
-                  : await callMcpTool(actingUser, call.name, call.input);
+            body.intent === 'plan' && (call.name === 'write_goals' || call.name === 'write_workouts')
+              ? { error: 'This chat proposes a plan. Call write_plan when the goal is clear.' }
+              : call.name === 'write_plan'
+                ? await writeProposedPlan(actingUser, call.input)
+                : call.name === 'read_plan'
+                  ? await readPlanForCoach(actingUser)
+                  : body.intent === 'workout' && call.name === 'write_workouts'
+                    ? await proposeWorkout(actingUser, call.input)
+                    : await callMcpTool(actingUser, call.name, call.input);
         } catch (e) {
           result = { error: e instanceof AccountError ? e.message : 'The tool could not run' };
         }
@@ -281,10 +299,20 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         outcome = 'ok';
         break;
       }
+      if (proposedPlan) {
+        text =
+          reply.text.trim() ||
+          'Here is a plan of workouts. Accept the plan to put it on Home.';
+        outcome = 'ok';
+        break;
+      }
       if (step === MAX_STEPS - 1) {
-        if (intent === 'workout') {
+        if (intent === 'workout' || (intent === 'plan' && clarify)) {
           question = fallbackQuestion(intent, body.messages);
           text = question.prompt;
+        } else if (intent === 'plan') {
+          text =
+            'I could not propose a plan yet. Send the goal again, with how long you have and how many days a week you can train.';
         } else {
           text = 'I saved what I could. Ask if you want to change the goal or the workout.';
         }
