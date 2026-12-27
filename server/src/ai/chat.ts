@@ -5,7 +5,14 @@ import { getAccountStore } from '../account/store';
 import { callMcpTool, MCP_TOOLS } from '../mcp/tools';
 import { getAiConfig, isAiConfigured } from './config';
 import { AI_LIMITS, estimateTokens } from './limits';
-import { getModelClient, type ModelChatMessage } from './model';
+import {
+  ASK_QUESTION_TOOL,
+  fallbackQuestion,
+  needsClarification,
+  parseChatQuestion,
+  type ChatQuestion,
+} from './chatQuestion';
+import { getModelClient, type ModelChatMessage, type ModelTool } from './model';
 import { costMicros } from './prices';
 import { assertNoPrivateData } from './privacy';
 import { reserveCall, settleCall } from './spend';
@@ -52,7 +59,13 @@ const SYSTEM = `You are the PaddleERG coach. Help the athlete write a free-form 
 Use the tools to read activity, profile, goals, bands, load and workouts, and to save a goal or a workout.
 Code sets every pace, name, ID and total. Do not set a heart rate, pace, or any other training number.
 Do not mention names, emails, account IDs, birth year, Strava, devices, or second-by-second data.
-A saved workout is stored in the account library. Starting a workout stays a separate tap.`;
+A saved workout is stored in the account library. Starting a workout stays a separate tap.
+If the athlete's latest message is vague or too short, do not save a goal or workout yet.
+Ask one clarifying question with ask_question. Prefer 3 to 5 multiple-choice answers.
+Ask a free-form question only when multiple choice cannot work, such as a race name or an injury detail.
+When the athlete answers a question, continue from that answer.`;
+
+const CHAT_TOOLS: ModelTool[] = [...MCP_TOOLS, ASK_QUESTION_TOOL];
 
 export async function takeChatTurn(userId: string, body: ChatBody) {
   if (!isAiConfigured()) {
@@ -98,24 +111,46 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
   let usedOut = 0;
   let text = 'AI is unavailable right now';
   let outcome = 'unavailable';
+  let question: ChatQuestion | null = null;
   const savedWorkoutIds: string[] = [];
   const model = getModelClient();
+  const clarify = needsClarification(body.messages);
 
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       const reply = model.completeChat
-        ? await model.completeChat({ system: SYSTEM, messages, tools: MCP_TOOLS })
+        ? await model.completeChat({ system: SYSTEM, messages, tools: CHAT_TOOLS })
         : { ...(await model.complete({ system: SYSTEM, user: JSON.stringify(messages) })), toolCalls: [] };
       usedIn += reply.inputTokens;
       usedOut += reply.outputTokens;
+      const asked = reply.toolCalls
+        .filter((call) => call.name === 'ask_question')
+        .map((call) => parseChatQuestion(call.input))
+        .find((item): item is ChatQuestion => item != null);
+      if (asked) {
+        question = asked;
+        text = reply.text.trim() || asked.prompt;
+        outcome = 'ok';
+        break;
+      }
       if (!reply.toolCalls.length) {
         text = reply.text.trim() || 'Done.';
+        if (clarify && !savedWorkoutIds.length) {
+          question = fallbackQuestion(body.intent);
+          text = question.prompt;
+        }
         outcome = 'ok';
         break;
       }
       messages.push({ role: 'assistant', text: reply.text, toolCalls: reply.toolCalls });
       for (const call of reply.toolCalls) {
         let result: unknown;
+        if (clarify && (call.name === 'write_goals' || call.name === 'write_workouts')) {
+          question = fallbackQuestion(body.intent);
+          text = question.prompt;
+          outcome = 'ok';
+          break;
+        }
         try {
           result = await callMcpTool(actingUser, call.name, call.input);
         } catch (e) {
@@ -132,6 +167,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         }
         messages.push({ role: 'tool', toolCallId: call.id, name: call.name, result });
       }
+      if (question) break;
       if (step === MAX_STEPS - 1) {
         text = 'I saved what I could. Ask if you want to change the goal or the workout.';
         outcome = 'ok';
@@ -155,5 +191,5 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
     });
   }
 
-  return { text, savedWorkoutIds };
+  return { text, savedWorkoutIds, question };
 }

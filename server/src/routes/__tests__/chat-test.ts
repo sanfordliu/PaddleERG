@@ -86,4 +86,19 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
     expect(library.body.workouts.length).toBeGreaterThan(0);
   });
+
+  test('a vague chat message asks a multiple-choice question and does not save', async () => {
+    const user = randomUUID();
+    await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
+    const reply = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', auth(user))
+      .send({ intent: 'workout', messages: [{ role: 'user', text: 'help' }] })
+      .expect(200);
+    expect(reply.body.savedWorkoutIds).toEqual([]);
+    expect(reply.body.question.choices.length).toBeGreaterThan(1);
+    expect(reply.body.question.prompt).toMatch(/\?/);
+    const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
+    expect(library.body.workouts).toEqual([]);
+  });
 });
