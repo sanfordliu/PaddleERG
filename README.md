@@ -19,15 +19,15 @@ Monorepo:
 
 - Scan / connect to an FTMS machine; auto-reconnect when the device comes back online
 - Live metric tiles (reorder, add, remove) via Settings → Display
-- Structured workouts: build steps and repeats (time, distance, strokes or manual, with an optional target), start a built-in workout, then follow a coach banner above the metric tiles, with a 3-2-1 countdown and beeps. Tiles the current step uses are highlighted; the rest stay visible.
+- Home is the workouts page. Connect ERG and Connect HR stay in the header. A workout cannot start until the erg is connected. History is a link at the bottom of that page.
+- Structured workouts: build steps and repeats (time, distance, strokes or manual, with an optional target), start a built-in workout, then follow the live tiles. Time or Distance shows step progress, and Pace shows the target band. The live screen has Pause.
 - Heart-rate zones and directional targets on Settings → Account
-- Start / pause / finish session recording; save (with optional share), resume, or discard from the summary (TCX built on the client)
+- Start / pause / finish session recording. Finishing saves the workout and returns to the workouts page (TCX built on the client)
 - Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating
 - Workouts saved to the account once storage is set up: kept on the device until the server confirms them, retried after a lost connection, and shown in History with interval results. Until then, saving stays on the device
 - Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay. AI can explain those bands after you turn it on; AI stays off until then
 - Goals saved on the account as free-form text on Settings. Before the first workout the app shows a short safety notice and a link to the PAR-Q+ questionnaire
 - Coaching chat can write a goal or build a workout. Code sets paces and names, and a saved workout goes to the account library. AI stays off until it is turned on
-- Choose today’s workout asks how you feel and whether you trained elsewhere, then code filters and ranks saved and built-in workouts. AI may pick among the top five; if AI is off, slow or unavailable, the code’s choice still works. Start opens the normal coach screen
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate). On the web, sign-in uses an httpOnly session cookie; native apps keep bearer tokens
 - Account-backed settings, athlete profile, tile layout, training bands, workout library (saved as soon as a workout is kept), the free-form goal, and Strava connection when storage is configured

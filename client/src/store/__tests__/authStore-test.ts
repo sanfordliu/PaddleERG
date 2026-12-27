@@ -144,6 +144,18 @@ describe('on the web', () => {
     use(original.local, original.session);
   });
 
+  test('finishes loading when the session check fails', async () => {
+    const [local, session] = [fakeStorage(), fakeStorage()];
+    use(local, session);
+    mockFetchMe.mockRejectedValue(new Error('Cognito is not configured.'));
+
+    useAuthStore.setState({ sessionUser: null, tokens: null, tokensLoaded: false, hydrated: false });
+    await auth().hydrate();
+    expect(auth().tokensLoaded).toBe(true);
+    expect(auth().sessionUser).toBeNull();
+    expect(auth().hydrated).toBe(true);
+  });
+
   test('does not return bearer tokens and imports legacy storage into a session', async () => {
     const [local, session] = [fakeStorage(), fakeStorage()];
     local.items.set('paddleerg-auth-tokens', JSON.stringify(tokens('legacy', 3600)));

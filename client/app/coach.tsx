@@ -16,7 +16,7 @@ export default function CoachScreen() {
   const live = useAccountStore((s) => s.live);
   const close = () => {
     if (router.canGoBack()) router.back();
-    else router.replace(intent === 'workout' ? '/workouts' : '/settings?tab=coaching');
+    else router.replace(intent === 'workout' ? '/' : '/settings?tab=coaching');
   };
 
   return (

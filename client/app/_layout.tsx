@@ -6,6 +6,7 @@ import { PaperProvider } from 'react-native-paper';
 import 'react-native-reanimated';
 import { startAccount } from '@/src/account/session';
 import { SafetyNotice } from '@/src/components/SafetyNotice';
+import { WorkoutRuntime } from '@/src/components/WorkoutRuntime';
 import { paperTheme } from '@/src/theme';
 
 export { ErrorBoundary } from 'expo-router';
@@ -40,6 +41,7 @@ export default function RootLayout() {
         <ThemeProvider value={navTheme}>
           <Stack>
             <Stack.Screen name="index" options={{ headerShown: false }} />
+            <Stack.Screen name="workout" options={{ headerShown: false }} />
             <Stack.Screen
               name="settings"
               options={{ presentation: 'modal', headerShown: false }}
@@ -69,6 +71,7 @@ export default function RootLayout() {
               }}
             />
           </Stack>
+          <WorkoutRuntime />
           <SafetyNotice />
         </ThemeProvider>
       </PaperProvider>

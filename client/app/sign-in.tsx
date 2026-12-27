@@ -24,7 +24,7 @@ export default function SignInScreen() {
       // Go back to the screen that asked, so it is not open twice.
       if (from === 'history') router.dismissTo('/history');
       // An open workout is waiting to be saved.
-      else if (useWorkoutStore.getState().phase !== 'idle') router.dismissTo('/');
+      else if (useWorkoutStore.getState().phase !== 'idle') router.dismissTo('/workout');
       else router.replace('/account');
       return;
     }

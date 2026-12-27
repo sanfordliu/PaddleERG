@@ -71,7 +71,10 @@ export default function AccountScreen() {
             : 'Workouts are still saved on this device. Saving to your account is not available yet.'}
         </Text>
         {live ? (
-          <Button mode="contained-tonal" icon="history" onPress={() => router.push('/history')}>
+          <Button
+            mode="contained-tonal"
+            icon="history"
+            onPress={() => router.push('/history')}>
             History
           </Button>
         ) : null}
