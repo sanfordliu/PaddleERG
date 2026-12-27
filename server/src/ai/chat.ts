@@ -112,6 +112,8 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
   let text = 'AI is unavailable right now';
   let outcome = 'unavailable';
   let question: ChatQuestion | null = null;
+  let errorName = '';
+  let errorMessage = '';
   const savedWorkoutIds: string[] = [];
   const model = getModelClient();
   const clarify = needsClarification(body.messages);
@@ -173,9 +175,11 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         outcome = 'ok';
       }
     }
-  } catch {
+  } catch (error) {
     text = 'AI is unavailable right now';
     outcome = 'unavailable';
+    errorName = error instanceof Error ? error.name : 'unknown';
+    errorMessage = error instanceof Error ? error.message.slice(0, 240) : 'unknown';
   } finally {
     const actual = outcome === 'unavailable' ? reserved : costMicros(modelId, usedIn, usedOut);
     await settleCall(userId, reserved, actual);
@@ -188,6 +192,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       costMicros: outcome === 'unavailable' ? reserved : costMicros(modelId, usedIn, usedOut),
       durationMs: Date.now() - started,
       result: outcome,
+      ...(outcome === 'unavailable' ? { errorName, errorMessage } : {}),
     });
   }
 

@@ -39,6 +39,11 @@ export interface ModelChatRequest {
   tools: ModelTool[];
 }
 
+export interface ConverseMessage {
+  role: 'user' | 'assistant';
+  content: Record<string, unknown>[];
+}
+
 export interface ModelChatReply extends ModelReply {
   toolCalls: ModelToolCall[];
 }
@@ -205,39 +210,7 @@ class BedrockModel implements ModelClient {
       maxAttempts: 1,
     });
     const extra = extraFields(modelId);
-    const messages = request.messages.map((message) => {
-      if (message.role === 'user') {
-        return { role: 'user' as const, content: [{ text: message.text }] };
-      }
-      if (message.role === 'tool') {
-        return {
-          role: 'user' as const,
-          content: [
-            {
-              toolResult: {
-                toolUseId: message.toolCallId,
-                content: [
-                  {
-                    json:
-                      message.result &&
-                      typeof message.result === 'object' &&
-                      !Array.isArray(message.result)
-                        ? (message.result as Record<string, unknown>)
-                        : { result: message.result },
-                  },
-                ],
-              },
-            },
-          ],
-        };
-      }
-      const content: Record<string, unknown>[] = [];
-      if (message.text) content.push({ text: message.text });
-      for (const call of message.toolCalls ?? []) {
-        content.push({ toolUse: { toolUseId: call.id, name: call.name, input: call.input } });
-      }
-      return { role: 'assistant' as const, content };
-    });
+    const messages = toConverseMessages(request.messages);
     const response = await client.send(
       new ConverseCommand({
         modelId,
@@ -270,6 +243,55 @@ class BedrockModel implements ModelClient {
       outputTokens: response.usage?.outputTokens ?? 0,
     };
   }
+}
+
+function toolResultJson(result: unknown): Record<string, unknown> {
+  return result && typeof result === 'object' && !Array.isArray(result)
+    ? (result as Record<string, unknown>)
+    : { result };
+}
+
+function assistantContent(message: Extract<ModelChatMessage, { role: 'assistant' }>): Record<string, unknown>[] {
+  const content: Record<string, unknown>[] = [];
+  if (message.text) content.push({ text: message.text });
+  for (const call of message.toolCalls ?? []) {
+    const input = call.input && typeof call.input === 'object' && !Array.isArray(call.input) ? call.input : {};
+    content.push({ toolUse: { toolUseId: call.id, name: call.name, input } });
+  }
+  if (!content.length) content.push({ text: ' ' });
+  return content;
+}
+
+/**
+ * Bedrock Converse rejects consecutive messages with the same role.
+ * Tool results are user turns, so several tools from one model step must share one user message.
+ * The chat also prepends a user opening line, which must join a following user line when the
+ * client history starts with the athlete rather than the greeting.
+ */
+export function toConverseMessages(messages: ModelChatMessage[]): ConverseMessage[] {
+  const mapped: ConverseMessage[] = [];
+  for (const message of messages) {
+    const next: ConverseMessage =
+      message.role === 'user'
+        ? { role: 'user', content: [{ text: message.text }] }
+        : message.role === 'tool'
+          ? {
+              role: 'user',
+              content: [
+                {
+                  toolResult: {
+                    toolUseId: message.toolCallId,
+                    content: [{ json: toolResultJson(message.result) }],
+                  },
+                },
+              ],
+            }
+          : { role: 'assistant', content: assistantContent(message) };
+    const previous = mapped[mapped.length - 1];
+    if (previous && previous.role === next.role) previous.content.push(...next.content);
+    else mapped.push(next);
+  }
+  return mapped;
 }
 
 export function getModelClient(): ModelClient {
