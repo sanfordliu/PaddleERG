@@ -224,16 +224,6 @@ export const accountApi = {
     }>(userId, '/ai'),
   putAiConsent: (userId: string, enabled: boolean) =>
     request<{ consent: boolean }>(userId, '/ai/consent', 'PUT', { enabled }),
-  explainBands: (userId: string, body: object) =>
-    request<{
-      explanation: {
-        meaning: string;
-        basedOn: string;
-        improve: string;
-        oddWorkout: string | null;
-      } | null;
-      notice: string | null;
-    }>(userId, '/ai/bands/explain', 'POST', body),
   deleteAi: (userId: string) => request<void>(userId, '/ai', 'DELETE'),
 
   getGoals: (userId: string) => request<import('@/src/account/goals').GoalsState>(userId, '/goals'),

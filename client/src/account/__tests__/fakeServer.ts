@@ -213,7 +213,7 @@ export function createFakeServer() {
           : [200, { enabled: false, hasToken: false, createdAt: null, path: '/mcp' }]
         : [401, { error: 'Sign in', code: 'unauthorized' }];
     }
-    else if (pathname === '/api/ai' || pathname === '/api/ai/consent' || pathname === '/api/ai/bands/explain') {
+    else if (pathname === '/api/ai' || pathname === '/api/ai/consent') {
       reply = user
         ? pathname === '/api/ai' && method === 'GET'
           ? [200, { available: false, consent: false, usage: { dayCalls: 0, dayLimit: 30, monthMicros: 0, monthLimitMicros: 1_000_000, dayResetsOn: '2026-12-28', monthResetsOn: '2027-01-01' } }]

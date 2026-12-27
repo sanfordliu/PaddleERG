@@ -14,32 +14,13 @@ import { createApp } from '../../app';
 const prev = { ...process.env };
 const endpoint = process.env.DATA_TEST_ENDPOINT;
 
-const payload = {
-  sport: 'Kayaking',
-  paceStatus: 'starting',
-  thresholdPaceSecondsPer500m: null,
-  paceBands: [],
-  maxHeartRateBpm: 175,
-  maxHeartRateSource: 'age',
-  ageRange: '40-49',
-  heartRateZones: [],
-  recentWorkouts: 1,
-  recentHardEfforts: 0,
-};
-
-const okReply = {
-  text: JSON.stringify({
-    meaning: 'Starting estimates stay until a hard effort is saved.',
-    basedOn: 'There is no hard effort yet, so pace bands are a starting estimate.',
-    improve: 'A 20-minute test would replace the starting estimate.',
-    oddWorkout: null,
-  }),
-  inputTokens: 120,
-  outputTokens: 40,
+const chatBody = {
+  intent: 'goal' as const,
+  messages: [{ role: 'user' as const, text: 'Help me write a goal' }],
 };
 
 function fake(client: Partial<ModelClient> & Pick<ModelClient, 'complete'>): ModelClient {
-  return { complete: client.complete };
+  return { complete: client.complete, completeChat: client.completeChat };
 }
 
 (endpoint ? describe : describe.skip)('AI routes with DynamoDB Local', () => {
@@ -82,7 +63,7 @@ function fake(client: Partial<ModelClient> & Pick<ModelClient, 'complete'>): Mod
   });
 
   beforeEach(() => {
-    setModelClient(fake({ complete: async () => okReply }));
+    setModelClient(null);
   });
 
   afterEach(() => setModelClient(null));
@@ -94,99 +75,40 @@ function fake(client: Partial<ModelClient> & Pick<ModelClient, 'complete'>): Mod
 
   test('AI routes need a signed-in user', async () => {
     await request(app).get('/api/ai').expect(401);
-    await request(app).post('/api/ai/bands/explain').send(payload).expect(401);
+    await request(app).put('/api/ai/consent').send({ enabled: true }).expect(401);
+    await request(app).post('/api/ai/chat').send(chatBody).expect(401);
   });
 
-  test('explanations stay hidden until the user turns AI on', async () => {
+  test('coaching AI stays off until the user turns it on', async () => {
     const user = randomUUID();
     const status = await request(app).get('/api/ai').set('Authorization', auth(user)).expect(200);
     expect(status.body.available).toBe(true);
     expect(status.body.consent).toBe(false);
     await request(app)
-      .post('/api/ai/bands/explain')
+      .post('/api/ai/chat')
       .set('Authorization', auth(user))
-      .send(payload)
+      .send(chatBody)
       .expect(403);
     await request(app)
       .put('/api/ai/consent')
       .set('Authorization', auth(user))
       .send({ enabled: true })
       .expect(200);
-    const explained = await request(app)
-      .post('/api/ai/bands/explain')
-      .set('Authorization', auth(user))
-      .send(payload)
-      .expect(200);
-    expect(explained.body.explanation.meaning).toContain('Starting estimates');
-    expect(explained.body.notice).toBeNull();
+    const allowed = await request(app).get('/api/ai').set('Authorization', auth(user)).expect(200);
+    expect(allowed.body.consent).toBe(true);
   });
 
-  test('another user cannot read or spend this user\'s AI consent', async () => {
+  test('another user cannot read this user\'s AI consent', async () => {
     const a = randomUUID();
     const b = randomUUID();
     await request(app).put('/api/ai/consent').set('Authorization', auth(a)).send({ enabled: true });
     const other = await request(app).get('/api/ai').set('Authorization', auth(b)).expect(200);
     expect(other.body.consent).toBe(false);
     await request(app)
-      .post('/api/ai/bands/explain')
+      .post('/api/ai/chat')
       .set('Authorization', auth(b))
-      .send(payload)
+      .send(chatBody)
       .expect(403);
-  });
-
-  test('rejects private fields and never calls a real model', async () => {
-    const user = randomUUID();
-    await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
-    await request(app)
-      .post('/api/ai/bands/explain')
-      .set('Authorization', auth(user))
-      .send({ ...payload, notes: 'secret' })
-      .expect(400);
-    let called = 0;
-    setModelClient(
-      fake({
-        complete: async (req) => {
-          called += 1;
-          expect(req.user).not.toMatch(/strava|@|samples/i);
-          return okReply;
-        },
-      })
-    );
-    await request(app)
-      .post('/api/ai/bands/explain')
-      .set('Authorization', auth(user))
-      .send(payload)
-      .expect(200);
-    expect(called).toBe(1);
-  });
-
-  test('repairs one bad reply, then falls back', async () => {
-    const user = randomUUID();
-    await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
-    let n = 0;
-    setModelClient(
-      fake({
-        complete: async () => {
-          n += 1;
-          return n === 1 ? { text: 'nope', inputTokens: 10, outputTokens: 4 } : okReply;
-        },
-      })
-    );
-    const repaired = await request(app)
-      .post('/api/ai/bands/explain')
-      .set('Authorization', auth(user))
-      .send(payload)
-      .expect(200);
-    expect(repaired.body.explanation).not.toBeNull();
-
-    setModelClient(fake({ complete: async () => ({ text: 'still bad', inputTokens: 8, outputTokens: 3 }) }));
-    const failed = await request(app)
-      .post('/api/ai/bands/explain')
-      .set('Authorization', auth(user))
-      .send(payload)
-      .expect(200);
-    expect(failed.body.explanation).toBeNull();
-    expect(failed.body.notice).toBe('AI is unavailable right now');
   });
 
   test('one user can run only one AI call at a time', async () => {
@@ -202,24 +124,25 @@ function fake(client: Partial<ModelClient> & Pick<ModelClient, 'complete'>): Mod
     });
     setModelClient(
       fake({
-        complete: async () => {
+        complete: async () => ({ text: 'unused', inputTokens: 1, outputTokens: 1 }),
+        completeChat: async () => {
           started();
           await blocked;
-          return okReply;
+          return { text: 'Ready when you are.', toolCalls: [], inputTokens: 12, outputTokens: 8 };
         },
       })
     );
     const first = request(app)
-      .post('/api/ai/bands/explain')
+      .post('/api/ai/chat')
       .set('Authorization', auth(user))
-      .send(payload)
+      .send(chatBody)
       .expect(200)
       .then((res) => res);
     await running;
     await request(app)
-      .post('/api/ai/bands/explain')
+      .post('/api/ai/chat')
       .set('Authorization', auth(user))
-      .send(payload)
+      .send(chatBody)
       .expect(429);
     release();
     await first;
@@ -302,8 +225,8 @@ function fake(client: Partial<ModelClient> & Pick<ModelClient, 'complete'>): Mod
           reservedMicros: 40,
           userMonthLimit: 1_000_000,
           appMonthLimit: 80,
-          dailyCalls: 30,
           lockMs: 60_000,
+          dailyCalls: 30,
           now,
           dayResetsOn: '2099-02-02',
           monthResetsOn: '2099-03-01',
@@ -333,16 +256,16 @@ describe('AI stays off by default', () => {
     process.env = prev;
   });
 
-  test('explain refuses when the switch is off', async () => {
+  test('chat refuses when the switch is off', async () => {
     process.env.DATA_TABLE_NAME = 'unused';
     const app = createApp();
     const user = 'user-a';
     // Storage check happens first; without a live table this is still a signed-in storage error
     // unless DynamoDB is configured. The switch itself is covered when storage is live.
     await request(app)
-      .post('/api/ai/bands/explain')
+      .post('/api/ai/chat')
       .set('Authorization', `Bearer ${token(user)}`)
-      .send(payload)
+      .send(chatBody)
       .expect((res) => {
         expect([401, 503]).toContain(res.status);
       });

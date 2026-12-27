@@ -19,6 +19,7 @@ import { useAthleteStore } from '@/src/store/athleteStore';
 import { useAuthStore } from '@/src/store/authStore';
 import { useLayoutStore } from '@/src/store/layoutStore';
 import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
+import { useTrainingStore } from '@/src/store/trainingStore';
 import { createFakeServer } from './fakeServer';
 
 let server = createFakeServer();
@@ -92,6 +93,45 @@ test('pulls account settings over local defaults when the server is newer', asyn
   await syncAccountDocuments('u1');
   expect(useSharePreferenceStore.getState().shareOnSave).toBe(false);
   server.intercept = null;
+});
+
+test('profile sync records measured and age max heart rate sources', async () => {
+  const athlete = useAthleteStore.getState();
+  useAthleteStore.setState({
+    profile: { ...athlete.profile, birthYear: null },
+    hrZones: { ...athlete.hrZones, maxHr: null },
+  });
+  useTrainingStore.setState({
+    bands: { ...useTrainingStore.getState().bands, maxHr: { value: 188, evidenceAt: 1 } },
+  });
+  await syncAccountDocuments('u1');
+  const measured = await server.fetch('/api/profile', {
+    headers: { Authorization: 'Bearer token-u1' },
+  });
+  expect(JSON.parse(await measured.text()).data.profile.maxHeartRate).toEqual(
+    expect.objectContaining({ source: 'measured' })
+  );
+
+  resetDocumentSync();
+  const { maxHr: _removed, ...withoutMaxHr } = useTrainingStore.getState().bands;
+  useTrainingStore.setState({ bands: withoutMaxHr });
+  useAthleteStore.setState({
+    profile: { ...useAthleteStore.getState().profile, birthYear: 1990 },
+  });
+  server.intercept = (method, path) => {
+    if (method === 'GET' && path === '/api/training') return [200, null];
+    if (method === 'GET' && path === '/api/profile') return [200, null];
+    return null;
+  };
+  server.requests.length = 0;
+  await syncAccountDocuments('u1');
+  server.intercept = null;
+  const aged = await server.fetch('/api/profile', {
+    headers: { Authorization: 'Bearer token-u1' },
+  });
+  expect(JSON.parse(await aged.text()).data.profile.maxHeartRate).toEqual(
+    expect.objectContaining({ source: 'age' })
+  );
 });
 
 test('retries on the next visit after the server was unreachable', async () => {
