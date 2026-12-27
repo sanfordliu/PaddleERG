@@ -193,6 +193,33 @@ export const accountApi = {
   removeLibrary: (userId: string, id: string) =>
     request<void>(userId, `/library/${encodeURIComponent(id)}`, 'DELETE'),
 
+  getAi: (userId: string) =>
+    request<{
+      available: boolean;
+      consent: boolean;
+      usage: {
+        dayCalls: number;
+        dayLimit: number;
+        monthMicros: number;
+        monthLimitMicros: number;
+        dayResetsOn: string;
+        monthResetsOn: string;
+      };
+    }>(userId, '/ai'),
+  putAiConsent: (userId: string, enabled: boolean) =>
+    request<{ consent: boolean }>(userId, '/ai/consent', 'PUT', { enabled }),
+  explainBands: (userId: string, body: object) =>
+    request<{
+      explanation: {
+        meaning: string;
+        basedOn: string;
+        improve: string;
+        oddWorkout: string | null;
+      } | null;
+      notice: string | null;
+    }>(userId, '/ai/bands/explain', 'POST', body),
+  deleteAi: (userId: string) => request<void>(userId, '/ai', 'DELETE'),
+
   getStrava: (userId: string) =>
     request<{ connected: boolean; athleteId: number | null }>(userId, '/strava'),
   clearStrava: (userId: string) => request<void>(userId, '/strava', 'DELETE'),

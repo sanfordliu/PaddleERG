@@ -3,6 +3,10 @@ import { rateLimit } from 'express-rate-limit';
 import type { z } from 'zod';
 import { requireUser } from '../account/auth';
 import { ACCOUNT_LIMITS, isStorageConfigured } from '../account/config';
+import { isAiConfigured } from '../ai/config';
+import { explainBands } from '../ai/explain';
+import { bandExplainBody, consentBody } from '../ai/schema';
+import { readAiUsage } from '../ai/spend';
 import { AccountError } from '../account/errors';
 import {
   completeUpload,
@@ -180,7 +184,7 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   });
 
   router.get('/config', (_req, res) => {
-    res.json({ storage: isStorageConfigured() });
+    res.json({ storage: isStorageConfigured(), ai: isStorageConfigured() && isAiConfigured() });
   });
 
   router.use((_req, _res, next) => {
@@ -397,6 +401,30 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     });
     await store.saveStravaTokens(userId, result.tokens);
     res.json({ id: result.id, status: result.status, activity_id: result.activity_id });
+  });
+
+  router.get('/ai', async (_req, res) => {
+    const userId = userOf(res);
+    const store = getAccountStore();
+    res.json({
+      available: isAiConfigured(),
+      consent: await store.getAiConsent(userId),
+      usage: await readAiUsage(userId),
+    });
+  });
+  router.put('/ai/consent', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    if (!isAiConfigured()) throw new AccountError(503, 'ai_off', 'AI is switched off');
+    const { enabled } = parse(consentBody, req.body);
+    await getAccountStore().putAiConsent(userOf(res), enabled);
+    res.json({ consent: enabled });
+  });
+  router.post('/ai/bands/explain', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const input = parse(bandExplainBody, req.body);
+    res.json(await explainBands(userOf(res), input));
+  });
+  router.delete('/ai', costly, async (_req, res) => {
+    await getAccountStore().deleteAiData(userOf(res));
+    res.status(204).end();
   });
 
   router.use(() => {

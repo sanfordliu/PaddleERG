@@ -10,6 +10,7 @@ module.exports = {
   collectCoverageFrom: [
     'src/strava/**/*.ts',
     'src/account/**/*.ts',
+    'src/ai/**/*.ts',
     'src/cognito/**/*.ts',
     'src/routes/**/*.ts',
     'src/app.ts',

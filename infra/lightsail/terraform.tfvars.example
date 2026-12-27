@@ -9,3 +9,8 @@ strava_client_secret = "YOUR_STRAVA_CLIENT_SECRET"
 
 # Set by deploy.sh after `aws lightsail push-container-image`:
 # container_image = ":paddleerg.app.1"
+
+# AI stays off until the Bedrock role exists and turning it on is approved.
+# ai_enabled       = false
+# bedrock_role_arn = ""
+# bedrock_model_id = "us.anthropic.claude-haiku-5-5"

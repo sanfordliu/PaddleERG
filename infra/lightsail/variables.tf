@@ -47,3 +47,21 @@ variable "container_port" {
   description = "HTTP port the container listens on."
   default     = 8080
 }
+
+variable "ai_enabled" {
+  type        = bool
+  description = "Global AI off switch. Leave false until the Bedrock role and first-use steps are approved."
+  default     = false
+}
+
+variable "bedrock_role_arn" {
+  type        = string
+  description = "IAM role the Lightsail service assumes for Bedrock. Not a secret. Empty keeps AI from calling a model."
+  default     = ""
+}
+
+variable "bedrock_model_id" {
+  type        = string
+  description = "Bedrock model or inference profile ID. Default is Claude Haiku 5.5 US geo."
+  default     = "us.anthropic.claude-haiku-5-5"
+}

@@ -24,7 +24,7 @@ Monorepo:
 - Start / pause / finish session recording; save (with optional share), resume, or discard from the summary (TCX built on the client)
 - Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating
 - Workouts saved to the account once storage is set up: kept on the device until the server confirms them, retried after a lost connection, and shown in History with interval results. Until then, saving stays on the device
-- Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay
+- Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay. AI can explain those bands after you turn it on; AI stays off until then
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate). On the web, sign-in uses an httpOnly session cookie; native apps keep bearer tokens
 - Account-backed settings, athlete profile, tile layout, training bands, workout library (saved as soon as a workout is kept), and Strava connection when storage is configured

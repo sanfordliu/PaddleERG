@@ -57,7 +57,7 @@ describe('without storage or sign-in set up', () => {
   test('the app is told storage is off and every other route refuses', async () => {
     const app = createApp();
     const config = await request(app).get('/api/config').expect(200);
-    expect(config.body).toEqual({ storage: false });
+    expect(config.body).toEqual({ storage: false, ai: false });
     const res = await request(app).get('/api/workouts').expect(503);
     expect(res.body.code).toBe('storage_unconfigured');
     await request(app).get('/health').expect(200);
@@ -67,7 +67,7 @@ describe('without storage or sign-in set up', () => {
     process.env.DATA_TABLE_NAME = 'table';
     delete process.env.COGNITO_USER_POOL_ID;
     const config = await request(createApp()).get('/api/config');
-    expect(config.body).toEqual({ storage: false });
+    expect(config.body).toEqual({ storage: false, ai: false });
   });
 });
 
