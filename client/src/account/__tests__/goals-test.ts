@@ -89,8 +89,6 @@ test('account goal helpers call the signed-in routes', async () => {
     await accountApi.getGoals('user-1');
     await accountApi.putGoals('user-1', { goals: { ...EMPTY_GOALS, goal: 'Race' }, version: null });
     await accountApi.putGoals('user-1', { text: 'Race a 5 km', version: null });
-    await accountApi.goalsTurn('user-1', { statement: 'Race' });
-    await accountApi.discardGoalsConversation('user-1');
     await accountApi.getSafety('user-1');
     await accountApi.putSafety('user-1');
     await accountApi.getMcp('user-1');
@@ -102,6 +100,5 @@ test('account goal helpers call the signed-in routes', async () => {
   }
   const joined = calls.map((c) => `${c.method} ${c.url}`).join('\n');
   expect(joined).toContain('/api/goals');
-  expect(joined).toContain('/api/ai/goals/turn');
   expect(joined).toContain('/api/safety');
 });

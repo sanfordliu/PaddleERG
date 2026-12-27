@@ -250,14 +250,6 @@ export const accountApi = {
       updatedAt: number;
       textVersion?: number | null;
     }>(userId, '/goals', 'PUT', body),
-  goalsTurn: (userId: string, body: { statement?: string; answer?: string }) =>
-    request<{
-      reply: import('@/src/account/goals').GoalsReply | null;
-      conversation: import('@/src/account/goals').GoalsState['conversation'];
-      notice: string | null;
-    }>(userId, '/ai/goals/turn', 'POST', body),
-  discardGoalsConversation: (userId: string) =>
-    request<void>(userId, '/ai/goals/conversation', 'DELETE'),
   getSafety: (userId: string) => request<{ acknowledged: boolean }>(userId, '/safety'),
   putSafety: (userId: string) =>
     request<{ acknowledged: boolean }>(userId, '/safety', 'PUT', { acknowledged: true }),
@@ -266,19 +258,6 @@ export const accountApi = {
     body: { intent: 'goal' | 'workout'; messages: { role: 'user' | 'assistant'; text: string }[] }
   ) =>
     request<{ text: string; savedWorkoutIds: string[] }>(userId, '/ai/chat', 'POST', body, 60_000),
-  generateWorkouts: (userId: string) =>
-    request<{
-      workouts: {
-        workout: import('@paddleerg/shared').StructuredWorkout;
-        draft: import('@paddleerg/shared').AiWorkoutDraft;
-        why: string;
-        source: 'ai' | 'built-in';
-        heartRateGuidance: string | null;
-        effortLabels: string[];
-      }[];
-      fallback: boolean;
-      notice: string | null;
-    }>(userId, '/ai/workouts/generate', 'POST', {}),
   chooseTodayWorkout: (
     userId: string,
     body: {

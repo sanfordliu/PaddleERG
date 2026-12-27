@@ -34,12 +34,12 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `POST /api/ai/bands/explain` | Explains finished band numbers. Sends no names, IDs, samples or Strava data |
 | `DELETE /api/ai` | Deletes this user's AI consent, usage, conversation and confirmed goals |
 | `GET /api/goals` | Free-form goal text, confirmed structured goals if still stored, any in-progress conversation, and whether AI is available. The first read copies existing confirmed goals into the text |
-| `PUT /api/goals` | Saves free-form goal text (`{ text, version }`), or confirms structured goals for the current conversation. Workout generation and today's workout read the text |
-| `POST /api/ai/goals/turn` | One conversation turn. Reply: message, next question with optional quick answers, and goal fields so far |
+| `PUT /api/goals` | Saves free-form goal text (`{ text, version }`). Workout generation and today's workout read the text. A structured confirm body is still accepted for older clients |
 | `POST /api/ai/chat` | One shared coaching chat turn. The server calls the same MCP tools, Bedrock stays on the server, and a saved workout goes to the account library |
-| `POST /api/ai/workouts/generate` | Three workout drafts from goals, bands and history. Code converts them, sets paces and names, and checks load limits. A failed check is retried once, then a built-in workout is offered |
 | `POST /api/ai/workouts/today` | Rechecks up to five ranked workout IDs against history and load limits. The model returns one label A to E and a short reason. Names are not sent. Slow, failed or invalid replies fall back to the code’s choice or a built-in workout |
-| `DELETE /api/ai/goals/conversation` | Drops an unfinished conversation and keeps confirmed goals |
+| `POST /api/ai/goals/turn` | Unused by the app. The old goals conversation. Kept so older clients still work |
+| `POST /api/ai/workouts/generate` | Unused by the app. The old one-shot workout generator. Kept so older clients still work |
+| `DELETE /api/ai/goals/conversation` | Unused by the app. Drops an unfinished conversation and keeps confirmed goals |
 | `GET/PUT /api/safety` | Whether the athlete acknowledged the safety notice |
 | `GET/PUT /api/mcp` | Whether MCP access is on, and whether a token exists. The token itself is never returned after create |
 | `POST /api/mcp/token` | Creates a token, shown once. The server stores only a hash |
