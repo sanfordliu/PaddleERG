@@ -1,6 +1,7 @@
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
+import { fallbackQuestion, isVagueChatText } from './chatQuestion';
 import { BACKUP_MODEL_ID, getAiConfig } from './config';
 import { AI_LIMITS } from './limits';
 
@@ -91,6 +92,18 @@ class FakeModel implements ModelClient {
       return {
         text: 'Saved. You can keep talking, or open a saved workout in the editor.',
         toolCalls: [],
+        inputTokens: 40,
+        outputTokens: 20,
+      };
+    }
+    const previous = request.messages.length >= 2 ? request.messages[request.messages.length - 2] : undefined;
+    const answering = previous?.role === 'assistant' && previous.text.includes('?');
+    if (!answering && isVagueChatText(text) && request.tools.some((tool) => tool.name === 'ask_question')) {
+      const opening = request.messages.find((message) => message.role === 'user');
+      const intent = opening && opening.role === 'user' && /create a workout/i.test(opening.text) ? 'workout' : 'goal';
+      return {
+        text: '',
+        toolCalls: [{ id: 'call-question', name: 'ask_question', input: fallbackQuestion(intent) }],
         inputTokens: 40,
         outputTokens: 20,
       };

@@ -250,7 +250,11 @@ export const accountApi = {
     userId: string,
     body: { intent: 'goal' | 'workout'; messages: { role: 'user' | 'assistant'; text: string }[] }
   ) =>
-    request<{ text: string; savedWorkoutIds: string[] }>(userId, '/ai/chat', 'POST', body, 60_000),
+    request<{
+      text: string;
+      savedWorkoutIds: string[];
+      question: { prompt: string; choices: string[]; allowFreeform: boolean } | null;
+    }>(userId, '/ai/chat', 'POST', body, 60_000),
   chooseTodayWorkout: (
     userId: string,
     body: {
