@@ -1,14 +1,11 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Button, Icon, Text, useTheme } from 'react-native-paper';
 import { ConnectButton } from '@/src/components/ConnectButton';
 import { Notice } from '@/src/components/Notice';
 import { StravaConnectButton } from '@/src/components/StravaConnectButton';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
-import { signInAvailable } from '@/src/auth/config';
-import { useAuthStore } from '@/src/store/authStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { accents, space } from '@/src/theme';
@@ -130,13 +127,6 @@ export function ConnectionsTab() {
   const clearError = useWorkoutStore((s) => s.clearError);
   const stravaConnected = useStravaStore((s) => s.serverConnected || Boolean(s.tokens));
   const logout = useStravaStore((s) => s.logout);
-  const authConfig = useAuthStore((s) => s.config);
-  const authLogout = useAuthStore((s) => s.logout);
-  const accountSignedIn = useAuthStore((s) => Boolean(s.sessionUser?.userId || s.tokens?.sub));
-  const email = useAuthStore((s) =>
-    s.sessionUser?.email ?? s.tokens?.email ?? null
-  );
-  const showAccount = signInAvailable(authConfig) || accountSignedIn;
 
   return (
     <View>
@@ -147,37 +137,6 @@ export function ConnectionsTab() {
           {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
         </View>
       </SettingsSection>
-
-      {showAccount ? (
-        <SettingsSection title="Account">
-          <View style={styles.cards}>
-            <ConnectionCard
-              icon={<Icon source="account-outline" size={28} color={theme.colors.secondary} />}
-              title="PaddleERG account"
-              subtitle={
-                accountSignedIn
-                  ? `Signed in${email ? ` as ${email}` : ''}`
-                  : 'Not signed in'
-              }
-              note="Sign in to prepare for saved workout history."
-              action={
-                accountSignedIn ? (
-                  <Button
-                    mode="outlined"
-                    textColor={theme.colors.error}
-                    onPress={() => void authLogout()}>
-                    Sign out
-                  </Button>
-                ) : (
-                  <Button mode="contained" onPress={() => router.push('/sign-in')}>
-                    Sign in
-                  </Button>
-                )
-              }
-            />
-          </View>
-        </SettingsSection>
-      ) : null}
 
       <SettingsSection title="Apps">
         <View style={styles.cards}>

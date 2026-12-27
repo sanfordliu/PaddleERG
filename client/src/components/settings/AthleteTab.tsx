@@ -1,14 +1,17 @@
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Button, Text, TextInput, useTheme } from 'react-native-paper';
+import { router } from 'expo-router';
+import { Button, Icon, Text, TextInput, useTheme } from 'react-native-paper';
 import { SelectMenu } from '@/src/components/SelectMenu';
 import { HrZonesRow } from '@/src/components/settings/HrZonesRow';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
 import { BandExplainSection } from '@/src/components/settings/BandExplainSection';
 import { TrainingBandsSection } from '@/src/components/settings/TrainingBandsSection';
 import { TargetRow } from '@/src/components/settings/TargetRow';
+import { signInAvailable } from '@/src/auth/config';
 import { ageFromBirthYear } from '@/src/metrics/bandDefaults';
 import { TARGET_METRIC_IDS, type BandableMetricId } from '@/src/metrics/bands';
+import { useAuthStore } from '@/src/store/authStore';
 import {
   useAthleteStore,
   type AthleteGender,
@@ -106,7 +109,57 @@ function BirthYearField({
   );
 }
 
-/** Athlete profile plus the heart-rate zones and targets derived from it. */
+function AccountCard() {
+  const theme = useTheme();
+  const authConfig = useAuthStore((s) => s.config);
+  const authLogout = useAuthStore((s) => s.logout);
+  const accountSignedIn = useAuthStore((s) => Boolean(s.sessionUser?.userId || s.tokens?.sub));
+  const email = useAuthStore((s) => s.sessionUser?.email ?? s.tokens?.email ?? null);
+  const showAccount = signInAvailable(authConfig) || accountSignedIn;
+
+  if (!showAccount) return null;
+
+  return (
+    <View
+      style={[
+        styles.accountCard,
+        { borderColor: theme.colors.outlineVariant, borderRadius: theme.roundness },
+      ]}>
+      <View style={styles.accountIcon}>
+        <Icon source="account-outline" size={28} color={theme.colors.secondary} />
+      </View>
+      <View style={styles.accountText}>
+        <Text variant="titleMedium" style={{ color: theme.colors.onSurface }}>
+          PaddleERG account
+        </Text>
+        <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+          {accountSignedIn ? `Signed in${email ? ` as ${email}` : ''}` : 'Not signed in'}
+        </Text>
+        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+          {accountSignedIn
+            ? 'Workouts you save go to this account, so you can see them on any device.'
+            : 'Sign in to save workouts to your account and see them on any device.'}
+        </Text>
+      </View>
+      <View style={styles.accountAction}>
+        {accountSignedIn ? (
+          <Button
+            mode="outlined"
+            textColor={theme.colors.error}
+            onPress={() => void authLogout()}>
+            Sign out
+          </Button>
+        ) : (
+          <Button mode="contained" onPress={() => router.push('/sign-in')}>
+            Sign in
+          </Button>
+        )}
+      </View>
+    </View>
+  );
+}
+
+/** Account sign-in, athlete profile, and the heart-rate zones and targets derived from it. */
 export function AthleteTab() {
   const theme = useTheme();
   const sportType = useStravaStore((s) => s.sportType);
@@ -122,10 +175,11 @@ export function AthleteTab() {
     <View>
       <SettingsSection
         title="Profile"
-        hint="Used to suggest heart-rate zones and targets for SPM, pace and power.">
+        hint="Account sign-in, plus details used to suggest heart-rate zones and targets for SPM, pace and power.">
         <View style={styles.profileFields}>
+          <AccountCard />
           <BirthYearField
-            key={profile.birthYear ?? 'none'}
+            key={`birth-${profile.birthYear ?? 'none'}`}
             birthYear={profile.birthYear}
             onCommit={(birthYear) => {
               setProfile({ birthYear });
@@ -133,7 +187,7 @@ export function AthleteTab() {
             }}
           />
           <RestingHeartRateField
-            key={profile.restingHeartRateBpm ?? 'none'}
+            key={`resting-${profile.restingHeartRateBpm ?? 'none'}`}
             restingHeartRateBpm={profile.restingHeartRateBpm}
             onCommit={(restingHeartRateBpm) => setProfile({ restingHeartRateBpm })}
           />
@@ -215,6 +269,26 @@ const styles = StyleSheet.create({
   profileFields: {
     marginHorizontal: space.md,
     gap: space.lg,
+  },
+  accountCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: space.md,
+    padding: space.lg,
+    borderWidth: 1,
+  },
+  accountIcon: {
+    width: 40,
+    alignItems: 'center',
+  },
+  accountText: {
+    flex: 1,
+    minWidth: 180,
+    gap: 2,
+  },
+  accountAction: {
+    flexShrink: 0,
   },
   birthRow: {
     flexDirection: 'row',

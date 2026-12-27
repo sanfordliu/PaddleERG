@@ -14,8 +14,6 @@ import { Notice } from '@/src/components/Notice';
 import { WorkoutSummary } from '@/src/components/WorkoutSummary';
 import { CoachScreen, useCoachVisible } from '@/src/components/workouts/CoachScreen';
 import { WorkoutTypeSelect } from '@/src/components/WorkoutTypeSelect';
-import { signInAvailable } from '@/src/auth/config';
-import { useAuthStore } from '@/src/store/authStore';
 import {
   getAwaitingShareAfterConnect,
   setAwaitingShareAfterConnect,
@@ -91,9 +89,6 @@ export default function WorkoutScreen() {
   const shareOnSave = useSharePreferenceStore((s) => s.shareOnSave);
   const pendingShareAfterConnect = useRef(false);
   const [awaitingShareReady, setAwaitingShareReady] = useState(false);
-  const signedIn = useAuthStore((s) => Boolean(s.sessionUser?.userId || s.tokens?.sub));
-  const authConfig = useAuthStore((s) => s.config);
-  const showAuthEntry = signInAvailable(authConfig) || signedIn;
   const beginAutoReconnect = useWorkoutStore((s) => s.beginAutoReconnect);
 
   const connected = connection === 'connected';
@@ -163,36 +158,9 @@ export default function WorkoutScreen() {
     }
   };
 
-  const libraryButtons =
-    phase === 'idle' && !leadIn ? (
-      <>
-        {accountsLive ? (
-          <IconButton
-            icon="history"
-            mode="contained-tonal"
-            iconColor={theme.colors.onSurface}
-            accessibilityLabel="History"
-            onPress={() => router.push('/history')}
-          />
-        ) : null}
-        <IconButton
-          icon="flag-outline"
-          mode="contained-tonal"
-          iconColor={theme.colors.onSurface}
-          accessibilityLabel="Goals"
-          onPress={() => router.push('/goals')}
-        />
-        <IconButton
-          icon="format-list-bulleted"
-          mode="contained-tonal"
-          iconColor={theme.colors.onSurface}
-          accessibilityLabel="Workouts"
-          onPress={() => router.push('/workouts')}
-        />
-      </>
-    ) : null;
-  // On a phone the two Connect buttons and Settings already fill their row.
-  const libraryInBrandRow = stackHeader && (accountsLive || !connected);
+  const showLibrary = phase === 'idle' && !leadIn;
+  const showWorkoutGroup =
+    connected || showLibrary || canResume || workoutActive || workoutPaused;
 
   return (
     <SafeAreaView
@@ -213,83 +181,107 @@ export default function WorkoutScreen() {
                 style={[styles.brand, { color: theme.colors.onBackground }]}>
                 paddleerg
               </Text>
-              {libraryInBrandRow ? (
-                <View style={styles.brandAction}>{libraryButtons}</View>
-              ) : null}
             </View>
           </View>
 
           <View style={[styles.headerActions, stackHeader && styles.headerActionsStacked]}>
-            {connected ? <WorkoutTypeSelect /> : null}
-            {canResume ? (
+            {showWorkoutGroup ? (
+              <View
+                accessibilityLabel="Workout"
+                style={[styles.headerGroup, stackHeader && styles.headerGroupStacked]}>
+                {connected ? <WorkoutTypeSelect /> : null}
+                {canResume ? (
+                  <IconButton
+                    icon="play"
+                    mode="contained"
+                    containerColor={theme.colors.tertiary}
+                    iconColor={theme.colors.onTertiary}
+                    accessibilityLabel="Resume workout"
+                    onPress={resumeWorkout}
+                  />
+                ) : null}
+                {connected && !workoutInProgress && !workoutFinished && !leadIn ? (
+                  <IconButton
+                    icon="play"
+                    mode="contained"
+                    containerColor={theme.colors.tertiary}
+                    iconColor={theme.colors.onTertiary}
+                    accessibilityLabel="Start workout"
+                    onPress={startWorkout}
+                  />
+                ) : null}
+                {showLibrary ? (
+                  <>
+                    {accountsLive ? (
+                      <IconButton
+                        icon="history"
+                        mode="contained-tonal"
+                        iconColor={theme.colors.onSurface}
+                        accessibilityLabel="History"
+                        onPress={() => router.push('/history')}
+                      />
+                    ) : null}
+                    <IconButton
+                      icon="flag-outline"
+                      mode="contained-tonal"
+                      iconColor={theme.colors.onSurface}
+                      accessibilityLabel="Goals"
+                      onPress={() => router.push('/goals')}
+                    />
+                    <IconButton
+                      icon="format-list-bulleted"
+                      mode="contained-tonal"
+                      iconColor={theme.colors.onSurface}
+                      accessibilityLabel="Workouts"
+                      onPress={() => router.push('/workouts')}
+                    />
+                  </>
+                ) : null}
+                {workoutActive ? (
+                  <IconButton
+                    icon="pause"
+                    mode="contained"
+                    containerColor={theme.colors.secondary}
+                    iconColor={theme.colors.onSecondary}
+                    accessibilityLabel="Pause workout"
+                    onPress={pauseWorkout}
+                  />
+                ) : null}
+                {workoutPaused ? (
+                  <IconButton
+                    icon="flag-checkered"
+                    mode="contained"
+                    containerColor={theme.colors.primary}
+                    iconColor={theme.colors.onPrimary}
+                    accessibilityLabel="Finish workout"
+                    onPress={finishWorkout}
+                  />
+                ) : null}
+              </View>
+            ) : null}
+            <View
+              accessibilityLabel="Devices and settings"
+              style={[styles.headerGroup, stackHeader && styles.headerGroupStacked]}>
+              {!connected ? (
+                <ConnectButton
+                  kind="erg"
+                  label={reconnecting ? 'Choose ERG' : 'Connect ERG'}
+                />
+              ) : null}
+              {!hrConnected ? (
+                <ConnectButton
+                  kind="hr"
+                  label={hrReconnecting ? 'Choose HR' : 'Connect HR'}
+                />
+              ) : null}
               <IconButton
-                icon="play"
-                mode="contained"
-                containerColor={theme.colors.tertiary}
-                iconColor={theme.colors.onTertiary}
-                accessibilityLabel="Resume workout"
-                onPress={resumeWorkout}
-              />
-            ) : null}
-            {connected && !workoutInProgress && !workoutFinished && !leadIn ? (
-              <IconButton
-                icon="play"
-                mode="contained"
-                containerColor={theme.colors.tertiary}
-                iconColor={theme.colors.onTertiary}
-                accessibilityLabel="Start workout"
-                onPress={startWorkout}
-              />
-            ) : null}
-            {libraryInBrandRow ? null : libraryButtons}
-            {workoutActive ? (
-              <IconButton
-                icon="pause"
-                mode="contained"
-                containerColor={theme.colors.secondary}
-                iconColor={theme.colors.onSecondary}
-                accessibilityLabel="Pause workout"
-                onPress={pauseWorkout}
-              />
-            ) : null}
-            {workoutPaused ? (
-              <IconButton
-                icon="flag-checkered"
-                mode="contained"
-                containerColor={theme.colors.primary}
-                iconColor={theme.colors.onPrimary}
-                accessibilityLabel="Finish workout"
-                onPress={finishWorkout}
-              />
-            ) : null}
-            {!connected ? (
-              <ConnectButton
-                kind="erg"
-                label={reconnecting ? 'Choose ERG' : 'Connect ERG'}
-              />
-            ) : null}
-            {!hrConnected ? (
-              <ConnectButton
-                kind="hr"
-                label={hrReconnecting ? 'Choose HR' : 'Connect HR'}
-              />
-            ) : null}
-            {showAuthEntry ? (
-              <IconButton
-                icon={signedIn ? 'account-circle' : 'account-outline'}
+                icon="cog-outline"
                 mode="contained-tonal"
                 iconColor={theme.colors.onSurface}
-                accessibilityLabel={signedIn ? 'Account' : 'Sign in'}
-                onPress={() => router.push(signedIn ? '/account' : '/sign-in')}
+                accessibilityLabel="Settings"
+                onPress={() => router.push('/settings')}
               />
-            ) : null}
-            <IconButton
-              icon="cog-outline"
-              mode="contained-tonal"
-              iconColor={theme.colors.onSurface}
-              accessibilityLabel="Settings"
-              onPress={() => router.push('/settings')}
-            />
+            </View>
           </View>
         </View>
 
@@ -381,15 +373,27 @@ const styles = StyleSheet.create({
   headerLeftStacked: { flex: 0, width: '100%' },
   brandRow: { flexDirection: 'row', alignItems: 'center', marginLeft: -8 },
   brandIcon: { margin: 0 },
-  brandAction: { flex: 1, flexDirection: 'row', justifyContent: 'flex-end' },
   brand: { fontWeight: '800', letterSpacing: -0.4 },
   headerActions: {
     flexDirection: 'row',
     alignItems: 'center',
     flexShrink: 0,
-    gap: space.xs,
+    gap: space.md,
   },
   headerActionsStacked: {
+    width: '100%',
+    flexShrink: 1,
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: space.sm,
+  },
+  headerGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    flexShrink: 0,
+    gap: space.xs,
+  },
+  headerGroupStacked: {
     width: '100%',
     flexShrink: 1,
     flexWrap: 'wrap',

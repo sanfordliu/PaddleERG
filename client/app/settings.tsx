@@ -15,7 +15,7 @@ type SettingsTab = 'display' | 'athlete' | 'connections' | 'advanced';
 
 const TABS: readonly PrimaryTab<SettingsTab>[] = [
   { key: 'display', label: 'Display', icon: 'view-dashboard-outline' },
-  { key: 'athlete', label: 'Athlete', icon: 'account-outline' },
+  { key: 'athlete', label: 'Account', icon: 'account-outline' },
   { key: 'connections', label: 'Connections', icon: 'bluetooth' },
   { key: 'advanced', label: 'Advanced', icon: 'tune-variant' },
 ];
@@ -24,9 +24,14 @@ function isSettingsTab(value: unknown): value is SettingsTab {
   return TABS.some((t) => t.key === value);
 }
 
+function settingsTab(value: unknown): SettingsTab {
+  if (value === 'account') return 'athlete';
+  return isSettingsTab(value) ? value : 'display';
+}
+
 export default function SettingsScreen() {
   const params = useLocalSearchParams<{ tab?: string }>();
-  const tab: SettingsTab = isSettingsTab(params.tab) ? params.tab : 'display';
+  const tab: SettingsTab = settingsTab(params.tab);
   const hydrate = useStravaStore((s) => s.hydrate);
   const hydrateAuth = useAuthStore((s) => s.hydrate);
   const scrollRef = useRef<ScrollViewInstance>(null);
