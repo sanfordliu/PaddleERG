@@ -40,7 +40,6 @@ interface AthleteState {
   setTarget: (id: TargetMetricId, config: TargetConfig) => void;
   resetTarget: (id: TargetMetricId, sportType: StravaSportType) => void;
   setHrZones: (config: HrZonesConfig) => void;
-  resetHrZones: () => void;
   /** Apply suggested defaults; overwrite only non–userModified unless force. */
   applyDefaults: (sportType: StravaSportType, force?: boolean) => void;
   getTarget: (id: TargetMetricId) => TargetConfig;
@@ -127,10 +126,6 @@ export const useAthleteStore = create<AthleteState>()(
 
       setHrZones(config) {
         set({ hrZones: { ...config, userModified: true } });
-      },
-
-      resetHrZones() {
-        set({ hrZones: buildDefaultHrZones() });
       },
 
       applyDefaults(sportType, force = false) {

@@ -24,7 +24,7 @@ export function createFakeServer() {
   const server = {
     storage: true as boolean,
     offline: false,
-    intercept: null as ((method: string, path: string) => [number, object] | 'drop' | null) | null,
+    intercept: null as ((method: string, path: string) => [number, object | null] | 'drop' | null) | null,
     requests: [] as { user: string | null; method: string; path: string }[],
     workouts: (user: string) =>
       [...(users.get(user) ?? new Map<string, Stored>())].filter(([, w]) => w.complete),
@@ -174,7 +174,7 @@ export function createFakeServer() {
     if (server.offline) throw new TypeError('Failed to fetch');
     const special = server.intercept?.(method, pathname);
     if (special === 'drop') throw new TypeError('Failed to fetch');
-    let reply: [number, object?];
+    let reply: [number, (object | null)?];
     if (special) reply = special;
     else if (pathname === '/api/config') reply = [200, { storage: server.storage, ai: false }];
     else if (pathname === '/auth/me') reply = user ? [200, { user: { userId: user, email: null } }] : [401, { error: 'Sign in', code: 'unauthorized' }];
@@ -214,7 +214,7 @@ export function createFakeServer() {
           : [200, { enabled: false, hasToken: false, createdAt: null, path: '/mcp' }]
         : [401, { error: 'Sign in', code: 'unauthorized' }];
     }
-    else if (pathname === '/api/ai' || pathname === '/api/ai/consent' || pathname === '/api/ai/bands/explain') {
+    else if (pathname === '/api/ai' || pathname === '/api/ai/consent') {
       reply = user
         ? pathname === '/api/ai' && method === 'GET'
           ? [200, { available: false, consent: false, usage: { dayCalls: 0, dayLimit: 30, monthMicros: 0, monthLimitMicros: 1_000_000, dayResetsOn: '2026-12-28', monthResetsOn: '2027-01-01' } }]

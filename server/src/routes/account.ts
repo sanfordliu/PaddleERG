@@ -4,7 +4,6 @@ import { z } from 'zod';
 import { requireUser } from '../account/auth';
 import { ACCOUNT_LIMITS, isStorageConfigured } from '../account/config';
 import { isAiConfigured } from '../ai/config';
-import { explainBands } from '../ai/explain';
 import { putSafety, readGoalsState, readSafety, saveGoalText } from '../ai/goals';
 import { goalTextBody, safetyBody } from '../ai/goalsSchema';
 import { chatBody, takeChatTurn } from '../ai/chat';
@@ -12,7 +11,7 @@ import { acceptPlan, advancePlan, readAcceptedPlan } from '../ai/plan';
 import { saveProposedWorkout } from '../ai/proposedWorkout';
 import { chooseTodayWorkout } from '../ai/today';
 import { chooseTodayBody } from '../ai/todaySchema';
-import { bandExplainBody, consentBody } from '../ai/schema';
+import { consentBody } from '../ai/schema';
 import { readAiUsage } from '../ai/spend';
 import { AccountError } from '../account/errors';
 import {
@@ -436,10 +435,6 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     const { enabled } = parse(consentBody, req.body);
     await getAccountStore().putAiConsent(userOf(res), enabled);
     res.json({ consent: enabled });
-  });
-  router.post('/ai/bands/explain', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
-    const input = parse(bandExplainBody, req.body);
-    res.json(await explainBands(userOf(res), input));
   });
   router.delete('/ai', costly, async (_req, res) => {
     await getAccountStore().deleteAiData(userOf(res));

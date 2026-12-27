@@ -275,12 +275,7 @@ class FakeModel implements ModelClient {
     const today = request.system.includes("pick today's paddle-erg workout");
     const text = today
       ? 'A\nThis session fits today’s load and recent training.'
-      : JSON.stringify({
-            meaning: 'These bands describe easy through hard paddling from the calculated threshold.',
-            basedOn: 'Code worked out the numbers from saved workouts and your profile.',
-            improve: 'A hard effort of 10 minutes or more would make the pace bands more reliable.',
-            oddWorkout: null,
-          });
+      : 'AI is unavailable right now';
     return {
       text,
       inputTokens: Math.min(AI_LIMITS.maxInputTokens, Math.ceil(request.user.length / 4) + 80),

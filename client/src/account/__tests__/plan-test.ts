@@ -1,4 +1,11 @@
-import { laterPlanSessions, nextPlanSession, planSessionPace, type PlanState } from '../plan';
+import { usePlanFollow } from '../planFollow';
+import {
+  laterPlanSessions,
+  nextPlanSession,
+  planSessionPace,
+  previousPlanWorkout,
+  type PlanState,
+} from '../plan';
 
 const workout = {
   version: 1 as const,
@@ -35,4 +42,18 @@ test('later plan sessions follow the next workout', () => {
   const longer = { ...plan, sessionCount: 3, sessions: [...plan.sessions, second, third] };
   expect(laterPlanSessions(longer).map((session) => session.id)).toEqual(['plansession2', 'plansession3']);
   expect(planSessionPace(workout)).toBe(165);
+  expect(
+    planSessionPace({
+      ...workout,
+      blocks: [{ repeat: 1, steps: [{ kind: 'paddle', end: { type: 'time', seconds: 600 }, target: null }] }],
+    })
+  ).toBeNull();
+  expect(previousPlanWorkout(plan.sessions[0], 150)).toBeNull();
+});
+
+test('plan follow remembers the session that was started', () => {
+  usePlanFollow.getState().setSessionId('plansession1');
+  expect(usePlanFollow.getState().sessionId).toBe('plansession1');
+  usePlanFollow.getState().setSessionId(null);
+  expect(usePlanFollow.getState().sessionId).toBeNull();
 });

@@ -3,14 +3,11 @@ import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { Button, Icon, Text, TextInput, useTheme } from 'react-native-paper';
 import { SelectMenu } from '@/src/components/SelectMenu';
-import { HrZonesRow } from '@/src/components/settings/HrZonesRow';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
-import { BandExplainSection } from '@/src/components/settings/BandExplainSection';
-import { TrainingBandsSection } from '@/src/components/settings/TrainingBandsSection';
 import { TargetRow } from '@/src/components/settings/TargetRow';
 import { signInAvailable } from '@/src/auth/config';
 import { ageFromBirthYear } from '@/src/metrics/bandDefaults';
-import { TARGET_METRIC_IDS, type BandableMetricId } from '@/src/metrics/bands';
+import { TARGET_METRIC_IDS, type TargetMetricId } from '@/src/metrics/bands';
 import { useAuthStore } from '@/src/store/authStore';
 import {
   useAthleteStore,
@@ -159,7 +156,7 @@ function AccountCard() {
   );
 }
 
-/** Account sign-in, athlete profile, and the heart-rate zones and targets derived from it. */
+/** Account sign-in, athlete profile, and the targets derived from it. */
 export function AthleteTab() {
   const theme = useTheme();
   const sportType = useStravaStore((s) => s.sportType);
@@ -167,15 +164,15 @@ export function AthleteTab() {
   const setProfile = useAthleteStore((s) => s.setProfile);
   const applyDefaults = useAthleteStore((s) => s.applyDefaults);
 
-  const [expanded, setExpanded] = useState<BandableMetricId | null>(null);
+  const [expanded, setExpanded] = useState<TargetMetricId | null>(null);
 
-  const toggle = (id: BandableMetricId) => setExpanded((cur) => (cur === id ? null : id));
+  const toggle = (id: TargetMetricId) => setExpanded((cur) => (cur === id ? null : id));
 
   return (
     <View>
       <SettingsSection
         title="Profile"
-        hint="Account sign-in, plus details used to suggest heart-rate zones and targets for SPM, pace and power.">
+        hint="Account sign-in, plus details used to suggest targets for SPM, pace and power.">
         <View style={styles.profileFields}>
           <AccountCard />
           <BirthYearField
@@ -220,19 +217,6 @@ export function AthleteTab() {
             />
           </View>
         </View>
-      </SettingsSection>
-
-      <TrainingBandsSection />
-
-      <BandExplainSection />
-
-      <SettingsSection
-        title="Heart rate zones"
-        hint="The heart-rate tile is colored by intensity zone, from gray (easy) to red (max).">
-        <HrZonesRow
-          expanded={expanded === 'heartRate'}
-          onToggleExpanded={() => toggle('heartRate')}
-        />
       </SettingsSection>
 
       <SettingsSection

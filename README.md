@@ -21,11 +21,11 @@ Monorepo:
 - Live metric tiles (reorder, add, remove) via Settings → Display
 - Home is the workouts page. Connect ERG and Connect HR stay in the header. A workout cannot start until the erg is connected. History is a link at the bottom of that page.
 - Structured workouts: build steps and repeats (time, distance, strokes or manual, with an optional target), start a built-in workout, then follow the live tiles. Time or Distance shows step progress, and Pace shows the target band. The live screen has Pause.
-- Heart-rate zones and directional targets on Settings → Account
+- Directional targets on Settings → Account. Heart-rate zones still color the live tile
 - Start / pause / finish session recording. Finishing saves the workout and returns to the workouts page (TCX built on the client)
 - Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating
 - Workouts saved to the account once storage is set up: kept on the device until the server confirms them, retried after a lost connection, and shown in History with interval results. Until then, saving stays on the device
-- Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay. AI can explain those bands after you turn it on; AI stays off until then
+- Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay. Workout plans use those bands for target paces. AI stays off until it is turned on
 - Goals saved on the account as free-form text on Settings. Before the first workout the app shows a short safety notice and a link to the PAR-Q+ questionnaire
 - Coaching chat can write a goal or build a workout. Code sets paces and names. Create workout with AI shows the session first; Save writes it to the account library. AI stays off until it is turned on
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)

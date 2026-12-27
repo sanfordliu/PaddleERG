@@ -30,8 +30,7 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `GET/DELETE /api/strava` | Whether Strava is linked on the account |
 | `POST /api/strava/upload` | Upload TCX using stored Strava tokens |
 | `GET /api/ai` | Whether AI is available, the user's consent, and usage |
-| `PUT /api/ai/consent` | Turns AI explanations on or off for this user |
-| `POST /api/ai/bands/explain` | Explains finished band numbers. Sends no names, IDs, samples or Strava data |
+| `PUT /api/ai/consent` | Turns coaching AI on or off for this user |
 | `DELETE /api/ai` | Deletes this user's AI consent, usage, saved goal and workout plan |
 | `GET /api/goals` | Free-form goal text and whether AI is available |
 | `PUT /api/goals` | Saves free-form goal text (`{ text, version }`). Coaching chat, MCP and today's workout read the text |
