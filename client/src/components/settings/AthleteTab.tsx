@@ -28,6 +28,41 @@ const FITNESS_OPTIONS: { value: FitnessLevel; label: string }[] = [
   { value: 'advanced', label: 'Advanced' },
 ];
 
+function RestingHeartRateField({
+  restingHeartRateBpm,
+  onCommit,
+}: {
+  restingHeartRateBpm: number | null;
+  onCommit: (restingHeartRateBpm: number | null) => void;
+}) {
+  const [text, setText] = useState(restingHeartRateBpm != null ? String(restingHeartRateBpm) : '');
+
+  const commit = () => {
+    const t = text.trim();
+    if (!t) {
+      if (restingHeartRateBpm != null) onCommit(null);
+      return;
+    }
+    const n = Number(t);
+    if (!Number.isFinite(n) || n < 30 || n > 120) return;
+    if (Math.round(n) !== restingHeartRateBpm) onCommit(Math.round(n));
+  };
+
+  return (
+    <TextInput
+      mode="outlined"
+      dense
+      label="Resting heart rate"
+      value={text}
+      onChangeText={setText}
+      onBlur={commit}
+      onSubmitEditing={commit}
+      keyboardType="number-pad"
+      style={styles.birthInput}
+    />
+  );
+}
+
 function BirthYearField({
   birthYear,
   onCommit,
@@ -95,6 +130,11 @@ export function AthleteTab() {
               setProfile({ birthYear });
               applyDefaults(sportType, false);
             }}
+          />
+          <RestingHeartRateField
+            key={profile.restingHeartRateBpm ?? 'none'}
+            restingHeartRateBpm={profile.restingHeartRateBpm}
+            onCommit={(restingHeartRateBpm) => setProfile({ restingHeartRateBpm })}
           />
           <View style={styles.field}>
             <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>

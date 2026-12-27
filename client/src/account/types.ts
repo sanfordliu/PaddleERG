@@ -1,5 +1,5 @@
 import type { LiveMetrics } from '@/src/ble/types';
-import type { WorkoutEffort } from '@/src/metrics/trainingEfforts';
+import type { WorkoutCalculated } from '@/src/metrics/workoutCalculated';
 import type { HeartRateSource, WorkoutPause } from '@/src/store/workoutRecord';
 import type { StructuredResult } from '@/src/workouts/core/engine';
 
@@ -35,10 +35,7 @@ export interface AccountSummary {
   plannedName: string | null;
 }
 
-export interface Calculated {
-  version: 1;
-  effort: WorkoutEffort;
-}
+export type Calculated = WorkoutCalculated | { version: 1; effort: WorkoutCalculated['effort'] };
 
 export interface WorkoutDetail {
   pauses: WorkoutPause[];

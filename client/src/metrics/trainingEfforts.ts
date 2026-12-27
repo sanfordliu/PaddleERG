@@ -92,6 +92,13 @@ function counterBySecond(
   return out;
 }
 
+/** Distance at each second of active time, ignoring pauses, jumps and metres from before Start. */
+export function activeDistanceBySecond(
+  source: { samples: readonly WorkoutSample[]; pauses: EffortSource['pauses'] }
+): number[] {
+  return counterBySecond(source, 'distanceMeters');
+}
+
 /** Session total worked out again from the samples, or null when they do not have the reading. */
 export function totalFromSamples(
   source: { samples: readonly WorkoutSample[]; pauses: EffortSource['pauses'] },

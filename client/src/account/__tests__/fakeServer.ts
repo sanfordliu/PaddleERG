@@ -20,6 +20,7 @@ export function createFakeServer() {
   let uploads = 0;
   const users = new Map<string, Map<string, Stored>>();
   const docs = new Map<string, Map<string, JsonDoc>>();
+  const library = new Map<string, Map<string, JsonDoc>>();
   const server = {
     storage: true as boolean,
     offline: false,
@@ -111,6 +112,46 @@ export function createFakeServer() {
     return [200, { version: next.version, updatedAt: next.updatedAt }];
   }
 
+  function answerLibrary(
+    user: string,
+    method: string,
+    pathname: string,
+    body: { version?: number | null; workout?: unknown } | null
+  ): [number, object?] {
+    const store = library.get(user) ?? new Map<string, JsonDoc>();
+    library.set(user, store);
+    if (pathname === '/api/library') {
+      return [
+        200,
+        {
+          workouts: [...store].map(([id, item]) => ({
+            id,
+            version: item.version,
+            updatedAt: item.updatedAt,
+            workout: item.data,
+          })),
+        },
+      ];
+    }
+    const id = decodeURIComponent(pathname.slice('/api/library/'.length));
+    if (method === 'DELETE') {
+      store.delete(id);
+      return [204];
+    }
+    const current = store.get(id);
+    const expected = body?.version ?? null;
+    if (expected != null && current && current.version !== expected) {
+      return [409, { error: 'conflict', code: 'document_conflict' }];
+    }
+    const next = {
+      version: (current?.version ?? 0) + 1,
+      updatedAt: Date.now(),
+      data: body?.workout ?? null,
+    };
+    store.set(id, next);
+    return [200, { version: next.version, updatedAt: next.updatedAt }];
+  }
+
   async function fetch(url: string, init: RequestInit = {}): Promise<Response> {
     const { pathname, search } = new URL(url, 'http://localhost');
     const method = init.method ?? 'GET';
@@ -128,7 +169,9 @@ export function createFakeServer() {
     else if (pathname === '/api/profile') reply = user ? answerDocument(user, method, 'profile', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
     else if (pathname === '/api/layout') reply = user ? answerDocument(user, method, 'layout', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
     else if (pathname === '/api/training') reply = user ? answerDocument(user, method, 'training', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
-    else if (pathname === '/api/library') reply = user ? [200, { workouts: [] }] : [401, { error: 'Sign in', code: 'unauthorized' }];
+    else if (pathname === '/api/library' || pathname.startsWith('/api/library/')) {
+      reply = user ? answerLibrary(user, method, pathname, init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
+    }
     else if (pathname === '/api/strava') reply = user ? (method === 'DELETE' ? [204] : [200, { connected: false, athleteId: null }]) : [401, { error: 'Sign in', code: 'unauthorized' }];
     else if (!pathname.startsWith('/api/workouts')) reply = [200, { configured: true, methods: {} }];
     else if (!user) reply = [401, { error: 'Sign in', code: 'unauthorized' }];

@@ -26,7 +26,7 @@ Monorepo:
 - Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate). On the web, sign-in uses an httpOnly session cookie; native apps keep bearer tokens
-- Account-backed settings, athlete profile, tile layout, training bands, workout library, and Strava connection when storage is configured
+- Account-backed settings, athlete profile, tile layout, training bands, workout library (saved as soon as a workout is kept), and Strava connection when storage is configured
 - Production deploy on AWS Lightsail (auto on push to `main`)
 
 ## What’s still left to do

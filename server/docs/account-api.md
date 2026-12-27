@@ -22,11 +22,11 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `PATCH /api/workouts/:id` | Changes effort, notes, sport, `excludedFromBands` or `calculated` |
 | `DELETE /api/workouts/:id` | Deletes a workout. Safe to repeat |
 | `GET/PUT /api/settings` | Share-on-save and Strava sport type (`version` for conflicts) |
-| `GET/PUT /api/profile` | Athlete profile, tile targets and HR zones |
+| `GET/PUT /api/profile` | Athlete profile (birth year, resting heart rate), tile targets, HR zones, and the maximum heart rate with its source (`user`, `measured` or `age`) |
 | `GET/PUT /api/layout` | Metric tile order |
 | `GET/PUT /api/training` | Training band state (`bands`, `since`, `applied`, `asking`) |
 | `POST/GET /api/training/band-changes` | Individual band change history |
-| `GET/PUT/DELETE /api/library/:id` | Structured workouts the athlete built |
+| `GET/PUT/DELETE /api/library/:id` | Full copies of the structured workouts the athlete built, including later AI workouts once those are saved the same way |
 | `GET/DELETE /api/strava` | Whether Strava is linked on the account |
 | `POST /api/strava/upload` | Upload TCX using stored Strava tokens |
 
@@ -57,7 +57,7 @@ The API keeps the clock time, active time, distance, stroke rate, strokes, pace,
 | `structured: {workout, steps}` | `detail.structured`, unchanged, or `null` when absent |
 | `pauses` | `detail.pauses` |
 | Band values in use during the workout | `detail.bands`, with a `version` |
-| `WorkoutEffort` | `calculated`, with a `version`. Lists return it, so bands can be rebuilt without samples |
+| Best efforts, time in each band and session load | `calculated`, with a `version`. Lists return it, so bands can be rebuilt without samples |
 | `samples[].metrics` | One array per reading |
 
 `totalsFrom` says whether totals can be trusted. Workouts saved before structured workouts were added can include metres from before Start, and their `version` is still 1, so the version does not tell them apart. When importing a version 1 workout from the device, work out distance, strokes, energy and average pace again from the changes between samples and send `samples`. Send `unverified` if that is not possible, and never use those totals for bests, trends or bands.

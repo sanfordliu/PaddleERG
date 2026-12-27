@@ -21,7 +21,7 @@ const first = workout([{ repeat: 1, steps: [paddle(seconds(60))] }]);
 const second = { ...first, id: 'w2', name: 'Second' };
 const library = () => useWorkoutLibraryStore.getState();
 
-beforeEach(() => useWorkoutLibraryStore.setState({ workouts: [], unreadable: [] }));
+beforeEach(() => useWorkoutLibraryStore.setState({ workouts: [], unreadable: [], deletedIds: [] }));
 
 test('adds new workouts first and replaces by ID', () => {
   library().saveWorkout(first);
@@ -30,6 +30,7 @@ test('adds new workouts first and replaces by ID', () => {
   expect(library().workouts.map((w) => w.name)).toEqual(['Second', 'Renamed']);
   library().deleteWorkout('w2');
   expect(library().workouts.map((w) => w.id)).toEqual(['w1']);
+  expect(library().deletedIds).toEqual(['w2']);
 });
 
 test('sets aside entries it cannot read', () => {
@@ -49,5 +50,5 @@ test('keeps unreadable entries in storage after a save', async () => {
   library().saveWorkout(second);
   await Promise.resolve();
   const stored = JSON.parse(mockMemory.get(KEY)!).state;
-  expect(stored).toEqual({ workouts: [second, first], unreadable: [newer] });
+  expect(stored).toEqual({ workouts: [second, first], unreadable: [newer], deletedIds: [] });
 });
