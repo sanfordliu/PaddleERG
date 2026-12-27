@@ -19,7 +19,7 @@ export function useStartWorkout(): {
       void useSafetyGate.getState().requestStart(() => {
         primeCues();
         startStructuredWorkout(workout);
-        router.dismissTo('/');
+        router.dismissTo('/workout');
       });
     },
   };

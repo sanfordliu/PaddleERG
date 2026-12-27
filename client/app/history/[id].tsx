@@ -68,7 +68,7 @@ export default function WorkoutDetailScreen() {
 
   const close = () => {
     if (router.canGoBack()) router.back();
-    else router.replace('/history');
+    else router.replace({ pathname: '/workout', params: { tab: 'history' } });
   };
 
   const confirmDelete = async () => {
