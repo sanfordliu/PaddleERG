@@ -1,4 +1,6 @@
 import request from 'supertest';
+import { configureCognito, token, trustTestKeys } from '../../account/__tests__/fixtures';
+import * as accountStore from '../../account/store';
 import { createApp } from '../../app';
 import * as oauth from '../../strava/oauth';
 import { createSession } from '../../strava/sessions';
@@ -61,6 +63,49 @@ describe('strava routes', () => {
     const res = await request(createApp()).get('/strava/callback?code=xyz');
     expect(res.status).toBe(302);
     expect(res.headers.location).toContain('error=nope');
+  });
+
+  test('signed-in callback saves tokens and returns without a sid', async () => {
+    process.env.DATA_TABLE_NAME = 'unused';
+    configureCognito();
+    trustTestKeys();
+    const saveStravaTokens = jest.fn().mockResolvedValue(undefined);
+    jest.spyOn(accountStore, 'getAccountStore').mockReturnValue({
+      saveStravaTokens,
+    } as unknown as accountStore.AccountStore);
+    jest.spyOn(oauth, 'exchangeAuthorizationCode').mockResolvedValue({
+      access_token: 'a',
+      refresh_token: 'r',
+      expires_at: 1,
+    });
+
+    const app = createApp();
+    const auth = `Bearer ${token('user-1')}`;
+    const start = await request(app).get('/strava/authorize').set('Authorization', auth);
+    expect(start.status).toBe(302);
+    const state = new URL(start.headers.location).searchParams.get('state');
+    expect(state).toBeTruthy();
+
+    const res = await request(app).get(`/strava/callback?code=xyz&state=${state}`);
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe('http://app.test/strava-callback?connected=1');
+    expect(saveStravaTokens).toHaveBeenCalledWith('user-1', {
+      access_token: 'a',
+      refresh_token: 'r',
+      expires_at: 1,
+    });
+  });
+
+  test('authorize requires sign-in when account storage is on', async () => {
+    process.env.DATA_TABLE_NAME = 'unused';
+    configureCognito();
+    trustTestKeys();
+    const res = await request(createApp()).get('/strava/authorize?state=abc');
+    expect(res.status).toBe(401);
+    expect(res.body).toEqual({
+      error: 'Sign in before connecting Strava',
+      code: 'unauthorized',
+    });
   });
 
   test('session redeem is one-time', async () => {

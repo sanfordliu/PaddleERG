@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import { accountApi, AccountRequestError } from '@/src/account/api';
 import { useAccountStore } from '@/src/account/accountStore';
 import { pushSettingsIfLive } from '@/src/account/settingsSync';
-import { currentUserId } from '@/src/store/authStore';
+import { currentUserId, useAuthStore } from '@/src/store/authStore';
 import {
   pollUpload,
   redeemSession,
@@ -101,6 +101,7 @@ interface StravaState {
   setSportType: (sport: StravaSportType, options?: { skipAccount?: boolean }) => void;
   beginOAuth: () => string;
   completeOAuthSession: (sid: string) => Promise<void>;
+  completeServerConnect: () => Promise<void>;
   logout: () => Promise<void>;
   clearStatus: () => void;
   setStatus: (status: string | null) => void;
@@ -182,6 +183,32 @@ export const useStravaStore = create<StravaState>((set, get) => ({
       const tokens = await redeemSession(sid);
       await saveTokens(tokens);
       set({ tokens, serverConnected: false, status: 'Connected to Strava' });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      set({ status: message });
+      throw e;
+    }
+  },
+
+  async completeServerConnect() {
+    try {
+      set({ status: 'Finishing Strava connection…' });
+      if (!useAuthStore.getState().tokensLoaded) {
+        await useAuthStore.getState().hydrate();
+      }
+      if (!useAccountStore.getState().checked) {
+        await useAccountStore.getState().check();
+      }
+      const user = currentUserId();
+      if (!(web && user && useAccountStore.getState().live)) {
+        throw new Error('Sign in before connecting Strava');
+      }
+      const status = await accountApi.getStrava(user);
+      if (!status.connected) {
+        throw new Error('Strava connection was not saved');
+      }
+      await saveTokens(null);
+      set({ tokens: null, serverConnected: true, status: 'Connected to Strava' });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ status: message });
