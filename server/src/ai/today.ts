@@ -21,6 +21,7 @@ import { getModelClient } from './model';
 import { costMicros } from './prices';
 import { assertNoPrivateData } from './privacy';
 import { reserveCall, settleCall } from './spend';
+import { todayGoalsFromText } from './goalText';
 import { loadWorkoutBuildContext, type WorkoutBuildContext } from './workoutContext';
 import { parseTodayPick } from './todayParse';
 import { todayPrompt, todayRepairPrompt, type TodayModelContext } from './todayPrompt';
@@ -104,15 +105,7 @@ function todayContext(build: WorkoutBuildContext, input: ChooseTodayBody) {
     ...build.load,
     feeling: input.feeling,
     otherTraining: input.otherTraining as OtherTraining,
-    goals: build.model.goals
-      ? {
-          goal: build.model.goals.goal,
-          minutesPerSession: build.model.goals.minutesPerSession,
-          daysPerWeek: build.model.goals.daysPerWeek,
-          likedWorkouts: build.model.goals.likedWorkouts,
-          dislikedWorkouts: build.model.goals.dislikedWorkouts,
-        }
-      : null,
+    goals: todayGoalsFromText(build.model.goals?.text ?? null),
     recentSessions: build.load.history.map((session) => ({
       startedAt: session.startedAt,
       activeSeconds: session.activeSeconds,

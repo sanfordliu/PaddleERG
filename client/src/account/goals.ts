@@ -24,6 +24,9 @@ export interface GoalsState {
   confirmed: GoalDraft | null;
   version: number | null;
   updatedAt: number | null;
+  text: string | null;
+  textVersion: number | null;
+  textUpdatedAt: number | null;
   conversation: {
     statement: string;
     answers: string[];

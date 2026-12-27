@@ -50,6 +50,13 @@ export const confirmGoalsBody = z.strictObject({
   version: z.number().int().nonnegative().nullable().optional(),
 });
 
+export const goalTextBody = z.strictObject({
+  text: z.string().max(4000),
+  version: z.number().int().nonnegative().nullable().optional(),
+});
+
+export const putGoalsBody = z.union([confirmGoalsBody, goalTextBody]);
+
 export const safetyBody = z.strictObject({
   acknowledged: z.literal(true),
 });
@@ -59,6 +66,8 @@ export type ConfirmedGoals = z.infer<typeof confirmedGoals>;
 export type GoalsReply = z.infer<typeof goalsReply>;
 export type GoalsTurnBody = z.infer<typeof goalsTurnBody>;
 export type ConfirmGoalsBody = z.infer<typeof confirmGoalsBody>;
+export type GoalTextBody = z.infer<typeof goalTextBody>;
+export type PutGoalsBody = z.infer<typeof putGoalsBody>;
 
 export const EMPTY_GOALS: GoalDraft = {
   goal: null,

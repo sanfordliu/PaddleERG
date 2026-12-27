@@ -12,10 +12,13 @@ import {
   type ConfirmGoalsBody,
   type ConfirmedGoals,
   type GoalDraft,
+  type GoalTextBody,
   type GoalsConversation,
   type GoalsReply,
   type GoalsTurnBody,
+  type PutGoalsBody,
 } from './goalsSchema';
+import { formatConfirmedGoalsAsText, readGoalText, writeGoalText } from './goalText';
 import { loadKnownGoalContext, readConfirmedGoals } from './known';
 import { assertNoPrivateData } from './privacy';
 import { costMicros } from './prices';
@@ -62,14 +65,18 @@ async function writeConversation(userId: string, conversation: GoalsConversation
 
 export async function readGoalsState(userId: string) {
   const store = getAccountStore();
-  const [goalsDoc, conversation] = await Promise.all([
+  const [goalsDoc, conversation, goalText] = await Promise.all([
     store.getJsonDocument(userId, GOALS_KEY),
     readConversation(userId),
+    readGoalText(userId),
   ]);
   return {
     confirmed: readConfirmedGoals(goalsDoc?.data),
     version: goalsDoc?.version ?? null,
     updatedAt: goalsDoc?.updatedAt ?? null,
+    text: goalText.text,
+    textVersion: goalText.version,
+    textUpdatedAt: goalText.updatedAt,
     conversation: conversation
       ? {
           statement: conversation.statement,
@@ -93,7 +100,26 @@ export async function confirmGoals(userId: string, body: ConfirmGoalsBody) {
     body.version ?? current?.version ?? null
   );
   await store.deleteDocument(userId, GOALS_CONV_KEY).catch(() => undefined);
-  return { confirmed: body.goals, version: saved.version, updatedAt: saved.updatedAt };
+  const textState = await readGoalText(userId);
+  const text = formatConfirmedGoalsAsText(body.goals);
+  const written = await writeGoalText(userId, text, textState.version);
+  return {
+    confirmed: body.goals,
+    version: saved.version,
+    updatedAt: saved.updatedAt,
+    text: written.text,
+    textVersion: written.version,
+  };
+}
+
+export async function saveGoalText(userId: string, body: GoalTextBody) {
+  const written = await writeGoalText(userId, body.text, body.version ?? null);
+  return { text: written.text, version: written.version, updatedAt: written.updatedAt };
+}
+
+export async function putGoals(userId: string, body: PutGoalsBody) {
+  if ('text' in body) return saveGoalText(userId, body);
+  return confirmGoals(userId, body);
 }
 
 export async function discardConversation(userId: string): Promise<void> {

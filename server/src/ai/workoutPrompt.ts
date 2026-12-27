@@ -9,7 +9,7 @@ effort must be easy, steady, threshold, hard or rest.
 endsBy must be time or distance. Time is seconds. Distance is metres. Rest must end by time.
 Do not use strokes, manual ends, or repeats inside repeats.
 At most ${AI_WORKOUT_LIMITS.blocks} blocks, ${AI_WORKOUT_LIMITS.stepsPerBlock} steps per block, ${AI_WORKOUT_LIMITS.repeat} repeats, and 2 hours.
-Fit today's allowed load, confirmed goals, and recent training. Prefer the athlete's liked workouts and avoid disliked ones.
+Fit today's allowed load, the athlete's goal text, and recent training.
 why: one short sentence. Do not mention names, emails, account IDs, Strava, devices, or second-by-second data.`;
 
 export function workoutPrompt(context: WorkoutModelContext): { system: string; user: string } {

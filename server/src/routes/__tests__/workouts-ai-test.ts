@@ -144,6 +144,30 @@ function fake(complete: ModelClient['complete']): ModelClient {
     expect(userPayload).not.toMatch(/strava|@|birthYear|samples|accountId|userId/i);
   });
 
+  test('workout generation reads free-form goal text', async () => {
+    const user = randomUUID();
+    await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
+    await request(app)
+      .put('/api/goals')
+      .set('Authorization', auth(user))
+      .send({ text: 'Finish a 5 km paddle this summer.' })
+      .expect(200);
+    let seen = '';
+    setModelClient(
+      fake(async (req) => {
+        seen = req.user;
+        return modelReply();
+      })
+    );
+    await request(app)
+      .post('/api/ai/workouts/generate')
+      .set('Authorization', auth(user))
+      .send({})
+      .expect(200);
+    expect(seen).toContain('Finish a 5 km paddle this summer.');
+    expect(seen).not.toContain('minutesPerSession');
+  });
+
   test('a bad reply is retried once, then a built-in workout is offered', async () => {
     const user = randomUUID();
     await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });

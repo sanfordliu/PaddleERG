@@ -187,7 +187,7 @@ export function createFakeServer() {
     ) {
       reply = user
         ? pathname === '/api/goals' && method === 'GET'
-          ? [200, { confirmed: null, version: null, updatedAt: null, conversation: null, ai: { available: false, consent: false } }]
+          ? [200, { confirmed: null, version: null, updatedAt: null, text: null, textVersion: null, textUpdatedAt: null, conversation: null, ai: { available: false, consent: false } }]
           : pathname === '/api/safety'
             ? [200, { acknowledged: method === 'PUT' }]
             : [503, { error: 'AI is switched off', code: 'ai_off' }]
