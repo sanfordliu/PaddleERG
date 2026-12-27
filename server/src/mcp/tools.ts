@@ -173,12 +173,27 @@ async function readWorkouts(userId: string) {
   };
 }
 
-async function writeWorkout(userId: string, args: Record<string, unknown>) {
+export interface LibraryWorkoutAi {
+  draft: AiWorkoutDraft;
+  edited: boolean;
+  thresholdPaceSecondsPer500m: number | null;
+}
+
+export interface PreparedLibraryWorkout {
+  workout: StructuredWorkout;
+  ai: LibraryWorkoutAi | null;
+}
+
+/** Converts a draft or workout and checks load limits. Does not write the library. */
+export async function prepareLibraryWorkout(
+  userId: string,
+  args: Record<string, unknown>
+): Promise<PreparedLibraryWorkout> {
   const context = await loadWorkoutBuildContext(userId);
   const id =
     typeof args.id === 'string' && /^[A-Za-z0-9_-]{8,64}$/.test(args.id) ? args.id : randomUUID().replace(/-/g, '');
   let workout: StructuredWorkout;
-  let ai: { draft: AiWorkoutDraft; edited: boolean; thresholdPaceSecondsPer500m: number | null } | null = null;
+  let ai: LibraryWorkoutAi | null = null;
   if (args.draft) {
     const converted = convertAiDraft(args.draft, {
       id,
@@ -207,11 +222,23 @@ async function writeWorkout(userId: string, args: Record<string, unknown>) {
   if (!load.ok) {
     throw new AccountError(400, 'invalid_request', load.violations.map((v) => v.message).join(' '));
   }
+  return { workout, ai };
+}
+
+/** Writes a prepared workout to the account library. */
+export async function persistLibraryWorkout(
+  userId: string,
+  prepared: PreparedLibraryWorkout
+): Promise<{ id: string; workout: StructuredWorkout; ai: LibraryWorkoutAi | null }> {
   const store = getAccountStore();
-  const current = await store.getJsonDocument(userId, libraryKey(workout.id));
-  const stored = ai ? { workout, ai } : workout;
-  await store.putJsonDocument(userId, libraryKey(workout.id), stored, current?.version ?? null);
-  return { id: workout.id, workout, ai };
+  const current = await store.getJsonDocument(userId, libraryKey(prepared.workout.id));
+  const stored = prepared.ai ? { workout: prepared.workout, ai: prepared.ai } : prepared.workout;
+  await store.putJsonDocument(userId, libraryKey(prepared.workout.id), stored, current?.version ?? null);
+  return { id: prepared.workout.id, workout: prepared.workout, ai: prepared.ai };
+}
+
+async function writeWorkout(userId: string, args: Record<string, unknown>) {
+  return persistLibraryWorkout(userId, await prepareLibraryWorkout(userId, args));
 }
 
 async function readBands(userId: string) {

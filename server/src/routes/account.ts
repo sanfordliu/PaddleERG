@@ -9,6 +9,7 @@ import { putSafety, readGoalsState, readSafety, saveGoalText } from '../ai/goals
 import { goalTextBody, safetyBody } from '../ai/goalsSchema';
 import { chatBody, takeChatTurn } from '../ai/chat';
 import { acceptPlan, advancePlan, readAcceptedPlan } from '../ai/plan';
+import { saveProposedWorkout } from '../ai/proposedWorkout';
 import { chooseTodayWorkout } from '../ai/today';
 import { chooseTodayBody } from '../ai/todaySchema';
 import { bandExplainBody, consentBody } from '../ai/schema';
@@ -470,6 +471,9 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.post('/plan/advance', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(z.strictObject({ sessionId: z.string().min(8).max(64) }), req.body);
     res.json({ plan: await advancePlan(userOf(res), input.sessionId) });
+  });
+  router.post('/ai/workouts/save', costly, body(ACCOUNT_LIMITS.smallBody), async (_req, res) => {
+    res.json(await saveProposedWorkout(userOf(res)));
   });
   router.post('/ai/workouts/today', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(chooseTodayBody, req.body ?? {});

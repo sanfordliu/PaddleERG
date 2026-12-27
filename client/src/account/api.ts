@@ -255,7 +255,13 @@ export const accountApi = {
       savedWorkoutIds: string[];
       question: { prompt: string; choices: string[]; allowFreeform: boolean } | null;
       proposedPlan: import('@/src/account/plan').PlanState | null;
+      proposedWorkout: import('@/src/account/proposedWorkout').ProposedWorkout | null;
     }>(userId, '/ai/chat', 'POST', body, 60_000),
+  saveProposedWorkout: (userId: string) =>
+    request<{
+      id: string;
+      workout: import('@paddleerg/shared').StructuredWorkout;
+    }>(userId, '/ai/workouts/save', 'POST', {}),
   getPlan: (userId: string) =>
     request<{ plan: import('@/src/account/plan').PlanState | null }>(userId, '/plan'),
   acceptPlan: (userId: string) =>

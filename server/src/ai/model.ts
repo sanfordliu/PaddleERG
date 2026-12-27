@@ -7,6 +7,7 @@ import {
   hasPlanTimeframe,
   isVagueChatText,
   planNeedsClarification,
+  workoutNeedsClarification,
 } from './chatQuestion';
 import { BACKUP_MODEL_ID, getAiConfig } from './config';
 import { AI_LIMITS } from './limits';
@@ -101,11 +102,15 @@ class FakeModel implements ModelClient {
     const text = lastUser && lastUser.role === 'user' ? lastUser.text : '';
     const opening = request.messages.find((message) => message.role === 'user');
     const planChat = opening && opening.role === 'user' && /create a plan/i.test(opening.text);
+    const workoutChat = opening && opening.role === 'user' && /create a workout/i.test(opening.text);
     if (last?.role === 'tool') {
       return {
-        text: last.name === 'write_plan'
-          ? 'Here is a plan of workouts. Accept the plan to put it on Home.'
-          : 'Saved. You can keep talking, or open a saved workout in the editor.',
+        text:
+          last.name === 'write_plan'
+            ? 'Here is a plan of workouts. Accept the plan to put it on Home.'
+            : last.name === 'write_workouts' && workoutChat
+              ? 'Here is a workout. Save it to add it to your library, or ask for a change.'
+              : 'Saved. You can keep talking, or open a saved workout in the editor.',
         toolCalls: [],
         inputTokens: 40,
         outputTokens: 20,
@@ -183,8 +188,20 @@ class FakeModel implements ModelClient {
         outputTokens: 20,
       };
     }
+    if (
+      workoutChat &&
+      workoutNeedsClarification(history) &&
+      request.tools.some((tool) => tool.name === 'ask_question')
+    ) {
+      return {
+        text: '',
+        toolCalls: [{ id: 'call-question', name: 'ask_question', input: fallbackQuestion('workout', history) }],
+        inputTokens: 40,
+        outputTokens: 20,
+      };
+    }
     if (!answering && isVagueChatText(text) && request.tools.some((tool) => tool.name === 'ask_question')) {
-      const intent = opening && opening.role === 'user' && /create a workout/i.test(opening.text) ? 'workout' : 'goal';
+      const intent = workoutChat ? 'workout' : 'goal';
       return {
         text: '',
         toolCalls: [{ id: 'call-question', name: 'ask_question', input: fallbackQuestion(intent) }],
@@ -200,7 +217,21 @@ class FakeModel implements ModelClient {
         outputTokens: 20,
       };
     }
-    if (/workout|session|train/i.test(text) && request.tools.some((tool) => tool.name === 'write_workouts')) {
+    if (
+      (/workout|session|train|interval/i.test(text) ||
+        (workoutChat && history.some((message) => message.role === 'user'))) &&
+      request.tools.some((tool) => tool.name === 'write_workouts')
+    ) {
+      const joined = history
+        .filter((message) => message.role === 'user')
+        .map((message) => message.text)
+        .join('\n');
+      const restSeconds = /30 seconds/i.test(joined)
+        ? 30
+        : /2 minutes/i.test(joined) && /\brest\b/i.test(joined)
+          ? 120
+          : 60;
+      const intervals = /interval|rounds of/i.test(joined);
       return {
         text: '',
         toolCalls: [
@@ -208,10 +239,23 @@ class FakeModel implements ModelClient {
             id: 'call-workout',
             name: 'write_workouts',
             input: {
-              draft: {
-                blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 1200 }] }],
-                why: 'An easy session that fits today.',
-              },
+              draft: intervals
+                ? {
+                    blocks: [
+                      {
+                        repeat: 5,
+                        steps: [
+                          { effort: 'steady', endsBy: 'time', amount: 120 },
+                          { effort: 'rest', endsBy: 'time', amount: restSeconds },
+                        ],
+                      },
+                    ],
+                    why: 'Five rounds of two minutes with the rest you asked for.',
+                  }
+                : {
+                    blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 1200 }] }],
+                    why: 'An easy session that fits today.',
+                  },
             },
           },
         ],

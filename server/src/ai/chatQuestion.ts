@@ -43,6 +43,12 @@ const PLAN_FREQ_QUESTION: ChatQuestion = {
   allowFreeform: true,
 };
 
+const WORKOUT_REST_QUESTION: ChatQuestion = {
+  prompt: 'How long should the rest be between rounds?',
+  choices: ['30 seconds', '1 minute', '1 minute easy', '2 minutes'],
+  allowFreeform: true,
+};
+
 export const ASK_QUESTION_TOOL = {
   name: 'ask_question',
   description:
@@ -83,7 +89,7 @@ export function parseChatQuestion(input: unknown): ChatQuestion | null {
 export type ChatIntent = 'goal' | 'workout' | 'plan';
 
 export function fallbackQuestion(intent: ChatIntent, messages: readonly ChatLine[] = []): ChatQuestion {
-  if (intent === 'workout') return WORKOUT_QUESTION;
+  if (intent === 'workout') return workoutFallbackQuestion(messages);
   if (intent === 'plan') return planFallbackQuestion(messages);
   return GOAL_QUESTION;
 }
@@ -118,6 +124,32 @@ export function planNeedsClarification(messages: readonly ChatLine[]): boolean {
   if (lastUserIndex < 0) return false;
   const text = userText(messages);
   return !hasPlanTimeframe(text) || !hasPlanFrequency(text);
+}
+
+export function asksForIntervals(text: string): boolean {
+  return /\b(intervals?|rounds?\s+of)\b/i.test(text);
+}
+
+export function hasWorkoutRest(text: string): boolean {
+  return (
+    /\b(rest|recover|recovery|between rounds)\b/i.test(text) ||
+    /\b\d+\s*(seconds?|minutes?|mins?)\s+easy\b/i.test(text)
+  );
+}
+
+export function workoutFallbackQuestion(messages: readonly ChatLine[]): ChatQuestion {
+  const text = userText(messages);
+  if (asksForIntervals(text) && !hasWorkoutRest(text)) return WORKOUT_REST_QUESTION;
+  return WORKOUT_QUESTION;
+}
+
+/** Interval sessions need a rest length before a workout can be proposed. */
+export function workoutNeedsClarification(messages: readonly ChatLine[]): boolean {
+  if (needsClarification(messages)) return true;
+  const lastUserIndex = [...messages].map((message) => message.role).lastIndexOf('user');
+  if (lastUserIndex < 0) return false;
+  const text = userText(messages);
+  return asksForIntervals(text) && !hasWorkoutRest(text);
 }
 
 export function isVagueChatText(text: string): boolean {
