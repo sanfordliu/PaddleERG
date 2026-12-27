@@ -65,7 +65,28 @@ describe('cognito idp client', () => {
     expect(outcome.kind).toBe('tokens');
     if (outcome.kind === 'tokens') {
       expect(outcome.tokens.email).toBe('a@b.c');
+      expect(outcome.tokens.username).toBe('a@b.c');
       expect(outcome.tokens.accessToken).toBe('access');
+    }
+  });
+
+  test('password sign-in stores sub when the ID token has no Cognito username', async () => {
+    const idToken = `h.${Buffer.from(JSON.stringify({ email: 'a@b.c', sub: 'uuid-1' })).toString('base64url')}.s`;
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        AuthenticationResult: {
+          AccessToken: 'access',
+          IdToken: idToken,
+          RefreshToken: 'refresh',
+          ExpiresIn: 60,
+        },
+      })
+    );
+    const outcome = await signInWithPassword('a@b.c', 'Abcdefg1');
+    expect(outcome.kind).toBe('tokens');
+    if (outcome.kind === 'tokens') {
+      expect(outcome.tokens.username).toBe('uuid-1');
+      expect(outcome.tokens.email).toBe('a@b.c');
     }
   });
 
@@ -134,6 +155,22 @@ describe('cognito idp client', () => {
     );
     const tokens = await refreshTokens('old-refresh', 'a@b.c');
     expect(tokens.refreshToken).toBe('old-refresh');
+  });
+
+  test('refresh SECRET_HASH uses the Cognito username, not the email alias', async () => {
+    const { secretHash } = await import('../secretHash');
+    const uuid = '34e81438-c061-708b-b79e-f51c55f0da59';
+    const idToken = `h.${Buffer.from(JSON.stringify({ email: 'a@b.c', sub: uuid, 'cognito:username': uuid })).toString('base64url')}.s`;
+    fetchMock.mockResolvedValue(
+      jsonResponse({
+        AuthenticationResult: { AccessToken: 'a2', IdToken: idToken, RefreshToken: 'r2', ExpiresIn: 10 },
+      })
+    );
+    await refreshTokens('old-refresh', uuid);
+    const body = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(body.AuthFlow).toBe('REFRESH_TOKEN_AUTH');
+    expect(body.AuthParameters.SECRET_HASH).toBe(secretHash(uuid, 'cid', 'csecret'));
+    expect(body.AuthParameters.SECRET_HASH).not.toBe(secretHash('a@b.c', 'cid', 'csecret'));
   });
 
   test('startWebAuthnRegistration requires options', async () => {

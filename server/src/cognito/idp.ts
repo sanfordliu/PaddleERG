@@ -81,7 +81,7 @@ function tokensFromResult(result: {
     refreshToken: result.RefreshToken ?? '',
     expiresAt: Math.floor(Date.now() / 1000) + (result.ExpiresIn ?? 3600),
     email: claims.email,
-    username: claims.username,
+    username: claims.username ?? claims.sub,
     sub: claims.sub,
   };
 }
