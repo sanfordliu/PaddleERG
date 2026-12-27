@@ -11,10 +11,12 @@ import {
   needsClarification,
   parseChatQuestion,
   planNeedsClarification,
+  workoutNeedsClarification,
   type ChatIntent,
   type ChatQuestion,
 } from './chatQuestion';
 import { readPlanForCoach, writeProposedPlan, type PlanView } from './plan';
+import { proposeWorkout, type ProposedWorkoutView } from './proposedWorkout';
 import { getModelClient, type ModelChatMessage, type ModelTool } from './model';
 import { costMicros } from './prices';
 import { assertNoPrivateData } from './privacy';
@@ -68,6 +70,17 @@ Ask one clarifying question with ask_question. Prefer 3 to 5 multiple-choice ans
 Ask a free-form question only when multiple choice cannot work, such as a race name or an injury detail.
 When the athlete answers a question, continue from that answer.`;
 
+const WORKOUT_SYSTEM = `You are the PaddleERG coach. Help the athlete build one workout.
+Use the tools to read activity, profile, goals, bands, load and workouts, then call write_workouts with one AI draft.
+Code sets every pace, name, ID and total. Do not set a heart rate, pace, or any other training number.
+write_workouts proposes the workout. It is not saved to the library until the athlete taps Save.
+Do not say the workout is saved. After write_workouts, tell the athlete they can save it or ask for a change.
+If the session is vague, too short, or intervals are missing a rest length, do not write a workout yet.
+Ask one clarifying question with ask_question. Prefer 3 to 5 multiple-choice answers.
+Ask a free-form question only when multiple choice cannot work, such as a race name or an injury detail.
+When the athlete answers a question, continue from that answer.
+Do not mention names, emails, account IDs, birth year, Strava, devices, or second-by-second data.`;
+
 const PLAN_SYSTEM = `You are the PaddleERG coach. Help the athlete create a workout plan from a goal.
 Start from the goal in their own words. Read activity, profile, goals, bands, load and any saved plan.
 A plan is incomplete until the goal, a timeframe, and how many days a week they can train are clear.
@@ -112,6 +125,15 @@ const READ_PLAN_TOOL: ModelTool = {
 };
 
 const PLAN_TOOLS: ModelTool[] = [...CHAT_TOOLS, READ_PLAN_TOOL, WRITE_PLAN_TOOL];
+const WORKOUT_TOOLS: ModelTool[] = CHAT_TOOLS.map((tool) =>
+  tool.name === 'write_workouts'
+    ? {
+        ...tool,
+        description:
+          'Propose a library workout from an AI draft. Code sets paces and names. The workout is saved only after the athlete taps Save.',
+      }
+    : tool
+);
 
 export async function takeChatTurn(userId: string, body: ChatBody) {
   if (!isAiConfigured()) {
@@ -134,8 +156,8 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       : body.intent === 'plan'
         ? 'The athlete opened this chat to create a plan from a goal.'
         : 'The athlete opened this chat to create a workout.';
-  const system = body.intent === 'plan' ? PLAN_SYSTEM : SYSTEM;
-  const tools = body.intent === 'plan' ? PLAN_TOOLS : CHAT_TOOLS;
+  const system = body.intent === 'plan' ? PLAN_SYSTEM : body.intent === 'workout' ? WORKOUT_SYSTEM : SYSTEM;
+  const tools = body.intent === 'plan' ? PLAN_TOOLS : body.intent === 'workout' ? WORKOUT_TOOLS : CHAT_TOOLS;
   const messages: ModelChatMessage[] = [
     { role: 'user', text: opening },
     ...body.messages.map((message) =>
@@ -166,9 +188,14 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
   let errorMessage = '';
   const savedWorkoutIds: string[] = [];
   let proposedPlan: PlanView | null = null;
+  let proposedWorkout: ProposedWorkoutView | null = null;
   const model = getModelClient();
   const clarify =
-    body.intent === 'plan' ? planNeedsClarification(body.messages) : needsClarification(body.messages);
+    body.intent === 'plan'
+      ? planNeedsClarification(body.messages)
+      : body.intent === 'workout'
+        ? workoutNeedsClarification(body.messages)
+        : needsClarification(body.messages);
   const intent: ChatIntent = body.intent;
 
   try {
@@ -190,7 +217,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       }
       if (!reply.toolCalls.length) {
         text = reply.text.trim() || 'Done.';
-        if (clarify && !savedWorkoutIds.length && !proposedPlan) {
+        if (clarify && !savedWorkoutIds.length && !proposedPlan && !proposedWorkout) {
           question = fallbackQuestion(intent, body.messages);
           text = question.prompt;
         }
@@ -215,7 +242,9 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
               ? await writeProposedPlan(actingUser, call.input)
               : call.name === 'read_plan'
                 ? await readPlanForCoach(actingUser)
-                : await callMcpTool(actingUser, call.name, call.input);
+                : body.intent === 'workout' && call.name === 'write_workouts'
+                  ? await proposeWorkout(actingUser, call.input)
+                  : await callMcpTool(actingUser, call.name, call.input);
         } catch (e) {
           result = { error: e instanceof AccountError ? e.message : 'The tool could not run' };
         }
@@ -223,6 +252,17 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
           proposedPlan = result as PlanView;
         }
         if (
+          body.intent === 'workout' &&
+          call.name === 'write_workouts' &&
+          result &&
+          typeof result === 'object' &&
+          'workout' in result &&
+          !('error' in result)
+        ) {
+          proposedWorkout = result as ProposedWorkoutView;
+        }
+        if (
+          body.intent !== 'workout' &&
           call.name === 'write_workouts' &&
           result &&
           typeof result === 'object' &&
@@ -234,8 +274,20 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         messages.push({ role: 'tool', toolCallId: call.id, name: call.name, result });
       }
       if (question) break;
+      if (proposedWorkout) {
+        text =
+          reply.text.trim() ||
+          'Here is a workout. Save it to add it to your library, or ask for a change.';
+        outcome = 'ok';
+        break;
+      }
       if (step === MAX_STEPS - 1) {
-        text = 'I saved what I could. Ask if you want to change the goal or the workout.';
+        if (intent === 'workout') {
+          question = fallbackQuestion(intent, body.messages);
+          text = question.prompt;
+        } else {
+          text = 'I saved what I could. Ask if you want to change the goal or the workout.';
+        }
         outcome = 'ok';
       }
     }
@@ -260,5 +312,5 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
     });
   }
 
-  return { text, savedWorkoutIds, question, proposedPlan };
+  return { text, savedWorkoutIds, question, proposedPlan, proposedWorkout };
 }

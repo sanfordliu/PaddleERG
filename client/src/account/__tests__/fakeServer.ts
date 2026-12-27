@@ -189,6 +189,7 @@ export function createFakeServer() {
       pathname === '/api/goals' ||
       pathname === '/api/ai/chat' ||
       pathname === '/api/ai/workouts/today' ||
+      pathname === '/api/ai/workouts/save' ||
       pathname === '/api/safety' ||
       pathname === '/api/plan' ||
       pathname === '/api/plan/accept' ||

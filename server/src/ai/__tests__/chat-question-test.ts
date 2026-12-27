@@ -4,6 +4,7 @@ import {
   needsClarification,
   parseChatQuestion,
   planNeedsClarification,
+  workoutNeedsClarification,
 } from '../chatQuestion';
 
 test('short or vague chat messages need a clarifying question', () => {
@@ -29,6 +30,9 @@ test('question cards keep multiple-choice answers and fall back by intent', () =
   expect(parseChatQuestion({ prompt: 'What race?', choices: [] })?.allowFreeform).toBe(true);
   expect(fallbackQuestion('goal').choices.length).toBeGreaterThan(1);
   expect(fallbackQuestion('workout').prompt).toMatch(/session/i);
+  expect(fallbackQuestion('workout', [{ role: 'user', text: 'Intervals: five rounds of two minutes' }]).prompt).toMatch(
+    /rest/i
+  );
   expect(fallbackQuestion('plan', [{ role: 'user', text: '500 m in 2 mins' }]).prompt).toMatch(/How long/);
 });
 
@@ -48,4 +52,16 @@ test('a plan goal without a timeframe or weekly frequency still needs a question
       { role: 'user', text: 'Three times a week' },
     ])
   ).toBe(false);
+});
+
+test('interval workouts need a rest length before a workout is proposed', () => {
+  expect(workoutNeedsClarification([{ role: 'user', text: 'Intervals: five rounds of two minutes' }])).toBe(true);
+  expect(
+    workoutNeedsClarification([
+      { role: 'user', text: 'Intervals: five rounds of two minutes' },
+      { role: 'assistant', text: 'How long should the rest be between rounds?' },
+      { role: 'user', text: '1 minute easy' },
+    ])
+  ).toBe(false);
+  expect(workoutNeedsClarification([{ role: 'user', text: 'An easy 20 minute paddle' }])).toBe(false);
 });

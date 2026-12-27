@@ -35,7 +35,8 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `DELETE /api/ai` | Deletes this user's AI consent, usage, saved goal and workout plan |
 | `GET /api/goals` | Free-form goal text and whether AI is available |
 | `PUT /api/goals` | Saves free-form goal text (`{ text, version }`). Coaching chat, MCP and today's workout read the text |
-| `POST /api/ai/chat` | One shared coaching chat turn. The server calls the same MCP tools, Bedrock stays on the server, and a saved workout goes to the account library. A vague message returns a multiple-choice `question` instead of saving. Intent `plan` asks for a timeframe and weekly frequency when needed, then returns a `proposedPlan` of workouts |
+| `POST /api/ai/chat` | One shared coaching chat turn. The server calls the same MCP tools, Bedrock stays on the server. Intent `workout` returns a `proposedWorkout` and does not write the library until Save. A vague message returns a multiple-choice `question` instead of proposing. Intent `plan` asks for a timeframe and weekly frequency when needed, then returns a `proposedPlan` of workouts |
+| `POST /api/ai/workouts/save` | Saves the proposed workout from Create workout with AI to the account library |
 | `GET /api/plan` | The accepted workout plan, or `plan: null`. If the sport threshold changed, paces are recalculated with the current mid-band math |
 | `POST /api/plan/accept` | Accepts the proposed plan and saves it on the account |
 | `POST /api/plan/advance` | Marks the next planned session done after the athlete finishes that workout (`{ sessionId }`) |

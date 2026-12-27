@@ -15,6 +15,7 @@ import { Button, Text, useTheme } from 'react-native-paper';
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { refreshLibraryFromAccount } from '@/src/account/libraryAccount';
 import type { PlanState } from '@/src/account/plan';
+import type { ProposedWorkout } from '@/src/account/proposedWorkout';
 import { WaitingDots } from '@/src/components/coach/WaitingDots';
 import { assistantReplyWaiting } from '@/src/components/coach/waiting';
 import { formatPace } from '@/src/metrics/catalog';
@@ -51,7 +52,7 @@ const STARTERS = {
 const OPENING = {
   goal: 'Tell me the goal in your own words. I can help write it and save it.',
   plan: 'Tell me the goal in your own words. I can ask a few questions, then propose a plan of workouts.',
-  workout: 'Tell me what kind of session you want. I can build a workout and save it to your library.',
+  workout: 'Tell me what kind of session you want. I can build a workout. You can save it or ask for a change.',
 } as const;
 
 function textOf(message: { content?: readonly { type?: string; text?: string }[] }): string {
@@ -64,6 +65,8 @@ function textOf(message: { content?: readonly { type?: string; text?: string }[]
 export function CoachChat({ intent }: { intent: ChatIntent }) {
   const [question, setQuestion] = useState<ChatQuestion | null>(null);
   const [proposedPlan, setProposedPlan] = useState<PlanState | null>(null);
+  const [proposedWorkout, setProposedWorkout] = useState<ProposedWorkout | null>(null);
+  const [workoutSaved, setWorkoutSaved] = useState(false);
   const adapter = useMemo<ChatModelAdapter>(
     () => ({
       async *run({ messages }) {
@@ -85,6 +88,8 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
         }
         setQuestion(null);
         setProposedPlan(null);
+        setProposedWorkout(null);
+        setWorkoutSaved(false);
         try {
           const reply = await accountApi.chat(userId, { intent, messages: history });
           if (reply.savedWorkoutIds?.length) {
@@ -96,6 +101,7 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
           }
           setQuestion(reply.question ?? null);
           setProposedPlan(reply.proposedPlan ?? null);
+          setProposedWorkout(reply.proposedWorkout ?? null);
           const spoken =
             reply.question && (!reply.text.trim() || reply.text.trim() === reply.question.prompt)
               ? 'Choose the answer that fits?'
@@ -120,7 +126,17 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <CoachThread intent={intent} question={question} proposedPlan={proposedPlan} />
+      <CoachThread
+        intent={intent}
+        question={question}
+        proposedPlan={proposedPlan}
+        proposedWorkout={proposedWorkout}
+        workoutSaved={workoutSaved}
+        onWorkoutSaved={() => {
+          setProposedWorkout(null);
+          setWorkoutSaved(true);
+        }}
+      />
     </AssistantRuntimeProvider>
   );
 }
@@ -129,10 +145,16 @@ function CoachThread({
   intent,
   question,
   proposedPlan,
+  proposedWorkout,
+  workoutSaved,
+  onWorkoutSaved,
 }: {
   intent: ChatIntent;
   question: ChatQuestion | null;
   proposedPlan: PlanState | null;
+  proposedWorkout: ProposedWorkout | null;
+  workoutSaved: boolean;
+  onWorkoutSaved: () => void;
 }) {
   const theme = useTheme();
   const aui = useAui();
@@ -141,6 +163,8 @@ function CoachThread({
   const running = useAuiState((s) => s.thread.isRunning);
   const [accepting, setAccepting] = useState(false);
   const [acceptError, setAcceptError] = useState<string | null>(null);
+  const [savingWorkout, setSavingWorkout] = useState(false);
+  const [saveWorkoutError, setSaveWorkoutError] = useState<string | null>(null);
 
   const fill = (text: string) => {
     aui.composer.setText(text);
@@ -162,6 +186,25 @@ function CoachThread({
       setAcceptError(e instanceof AccountRequestError ? e.message : 'Could not accept the plan.');
     } finally {
       setAccepting(false);
+    }
+  };
+  const saveWorkout = async () => {
+    const userId = currentUserId();
+    if (!userId) return;
+    setSavingWorkout(true);
+    setSaveWorkoutError(null);
+    try {
+      await accountApi.saveProposedWorkout(userId);
+      try {
+        await refreshLibraryFromAccount();
+      } catch {
+        // The workout is on the account. The next sync still loads it.
+      }
+      onWorkoutSaved();
+    } catch (e) {
+      setSaveWorkoutError(e instanceof AccountRequestError ? e.message : 'Could not save the workout.');
+    } finally {
+      setSavingWorkout(false);
     }
   };
 
@@ -302,6 +345,44 @@ function CoachThread({
               Ask for a change
             </Button>
           </View>
+        ) : null}
+        {proposedWorkout && !running ? (
+          <View
+            style={[
+              styles.question,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+            ]}>
+            <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+              Proposed workout
+            </Text>
+            <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+              {proposedWorkout.name}
+            </Text>
+            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+              {workoutDescription(proposedWorkout.workout)} · {totalsLabel(proposedWorkout.workout)}
+            </Text>
+            {proposedWorkout.why ? (
+              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                {proposedWorkout.why}
+              </Text>
+            ) : null}
+            {saveWorkoutError ? (
+              <Text variant="bodySmall" style={{ color: theme.colors.error }}>
+                {saveWorkoutError}
+              </Text>
+            ) : null}
+            <Button mode="contained" onPress={() => void saveWorkout()} disabled={savingWorkout}>
+              Save
+            </Button>
+            <Button mode="contained-tonal" onPress={() => fill('Please change the workout.')}>
+              Change
+            </Button>
+          </View>
+        ) : null}
+        {workoutSaved && !proposedWorkout && !running ? (
+          <Text variant="bodyMedium" style={{ color: theme.colors.onSurface, paddingBottom: space.md }}>
+            Saved to your library.
+          </Text>
         ) : null}
         <ComposerPrimitive.Root
           style={[

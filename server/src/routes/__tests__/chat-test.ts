@@ -65,7 +65,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       .expect(403);
   });
 
-  test('chat can save a goal and a library workout through the MCP tools', async () => {
+  test('chat can save a goal and propose a library workout that is saved only after Save', async () => {
     const user = randomUUID();
     await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
     const goal = await request(app)
@@ -82,9 +82,51 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       .set('Authorization', auth(user))
       .send({ intent: 'workout', messages: [{ role: 'user', text: 'Build an easy workout' }] })
       .expect(200);
-    expect(workout.body.savedWorkoutIds.length).toBeGreaterThan(0);
+    expect(workout.body.savedWorkoutIds).toEqual([]);
+    expect(workout.body.proposedWorkout.name).toBeTruthy();
+    expect(workout.body.proposedWorkout.workout.blocks.length).toBeGreaterThan(0);
+    const before = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
+    expect(before.body.workouts).toEqual([]);
+
+    const saved = await request(app).post('/api/ai/workouts/save').set('Authorization', auth(user)).expect(200);
+    expect(saved.body.id).toBe(workout.body.proposedWorkout.id);
     const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
     expect(library.body.workouts.length).toBeGreaterThan(0);
+  });
+
+  test('interval workout chat asks for rest, then proposes a card without saving', async () => {
+    const user = randomUUID();
+    await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
+    const asked = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', auth(user))
+      .send({
+        intent: 'workout',
+        messages: [{ role: 'user', text: 'Intervals: five rounds of two minutes' }],
+      })
+      .expect(200);
+    expect(asked.body.proposedWorkout).toBeNull();
+    expect(asked.body.savedWorkoutIds).toEqual([]);
+    expect(asked.body.question.prompt).toMatch(/rest/i);
+    expect(asked.body.text).not.toMatch(/I saved what I could/);
+
+    const proposed = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', auth(user))
+      .send({
+        intent: 'workout',
+        messages: [
+          { role: 'user', text: 'Intervals: five rounds of two minutes' },
+          { role: 'assistant', text: asked.body.question.prompt },
+          { role: 'user', text: '1 minute easy' },
+        ],
+      })
+      .expect(200);
+    expect(proposed.body.savedWorkoutIds).toEqual([]);
+    expect(proposed.body.proposedWorkout.workout.blocks[0].repeat).toBe(5);
+    expect(proposed.body.text).not.toMatch(/I saved what I could/);
+    const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
+    expect(library.body.workouts).toEqual([]);
   });
 
   test('chat continues after the model asks for two tools in one step', async () => {
@@ -148,5 +190,38 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(reply.body.question.prompt).toMatch(/\?/);
     const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
     expect(library.body.workouts).toEqual([]);
+  });
+
+  test('workout chat does not use the save-only fallback after tool loops', async () => {
+    const user = randomUUID();
+    await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
+    setModelClient({
+      async complete() {
+        return { text: '', inputTokens: 1, outputTokens: 1 };
+      },
+      async completeChat() {
+        return {
+          text: '',
+          toolCalls: [{ id: 'call-load', name: 'read_load', input: {} }],
+          inputTokens: 8,
+          outputTokens: 4,
+        };
+      },
+    });
+    try {
+      const reply = await request(app)
+        .post('/api/ai/chat')
+        .set('Authorization', auth(user))
+        .send({ intent: 'workout', messages: [{ role: 'user', text: 'An easy 20 minute paddle' }] })
+        .expect(200);
+      expect(reply.body.text).not.toMatch(/I saved what I could/);
+      expect(reply.body.savedWorkoutIds).toEqual([]);
+      expect(reply.body.proposedWorkout).toBeNull();
+      expect(reply.body.question.choices.length).toBeGreaterThan(1);
+      const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
+      expect(library.body.workouts).toEqual([]);
+    } finally {
+      setModelClient(null);
+    }
   });
 });
