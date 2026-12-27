@@ -75,8 +75,11 @@ export default function AccountScreen() {
             History
           </Button>
         ) : null}
-        <Button mode="contained-tonal" icon="flag-outline" onPress={() => router.push('/goals')}>
-          Goals
+        <Button
+          mode="contained-tonal"
+          icon="flag-outline"
+          onPress={() => router.push({ pathname: '/settings', params: { tab: 'coaching' } })}>
+          Coaching
         </Button>
         <ImportNotice always />
         {unsaved ? (

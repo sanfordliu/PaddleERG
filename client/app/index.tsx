@@ -222,13 +222,6 @@ export default function WorkoutScreen() {
                       />
                     ) : null}
                     <IconButton
-                      icon="flag-outline"
-                      mode="contained-tonal"
-                      iconColor={theme.colors.onSurface}
-                      accessibilityLabel="Goals"
-                      onPress={() => router.push('/goals')}
-                    />
-                    <IconButton
                       icon="format-list-bulleted"
                       mode="contained-tonal"
                       iconColor={theme.colors.onSurface}
