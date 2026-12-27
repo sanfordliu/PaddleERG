@@ -3,35 +3,37 @@ import { StyleSheet, View } from 'react-native';
 import { Link, useLocalSearchParams, useRouter } from 'expo-router';
 import { ActivityIndicator, Button, Text } from 'react-native-paper';
 import { useStravaStore } from '@/src/store/stravaStore';
+import { readStravaCallback } from '@/src/strava/callback';
 import { accents } from '@/src/theme';
 
 export default function StravaCallbackScreen() {
-  const params = useLocalSearchParams<{ sid?: string; error?: string; state?: string }>();
+  const params = useLocalSearchParams<{
+    sid?: string;
+    error?: string;
+    connected?: string;
+    state?: string;
+  }>();
   const completeOAuthSession = useStravaStore((s) => s.completeOAuthSession);
+  const completeServerConnect = useStravaStore((s) => s.completeServerConnect);
   const setStatus = useStravaStore((s) => s.setStatus);
   const router = useRouter();
   const [message, setMessage] = useState('Finishing Strava connection…');
   const [done, setDone] = useState(false);
+  const { sid, error, connected, state } = params;
 
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      if (params.error) {
-        const msg = `Strava error: ${params.error}`;
-        setStatus(msg);
-        setMessage(msg);
-        setDone(true);
-        return;
-      }
-      if (!params.sid) {
-        const msg = 'No session id received from server.';
-        setStatus(msg);
-        setMessage(msg);
+      const result = readStravaCallback({ sid, error, connected, state });
+      if (result.kind === 'error' || result.kind === 'missing-session') {
+        setStatus(result.message);
+        setMessage(result.message);
         setDone(true);
         return;
       }
       try {
-        await completeOAuthSession(String(params.sid));
+        if (result.kind === 'server-connected') await completeServerConnect();
+        else await completeOAuthSession(result.sid);
         if (!cancelled) {
           setMessage('Connected to Strava.');
           setDone(true);
@@ -49,7 +51,7 @@ export default function StravaCallbackScreen() {
     return () => {
       cancelled = true;
     };
-  }, [params.sid, params.error, completeOAuthSession, setStatus, router]);
+  }, [sid, error, connected, state, completeOAuthSession, completeServerConnect, setStatus, router]);
 
   return (
     <View style={styles.wrap}>
