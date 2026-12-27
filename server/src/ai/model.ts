@@ -1,7 +1,13 @@
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
-import { fallbackQuestion, isVagueChatText } from './chatQuestion';
+import {
+  fallbackQuestion,
+  hasPlanFrequency,
+  hasPlanTimeframe,
+  isVagueChatText,
+  planNeedsClarification,
+} from './chatQuestion';
 import { BACKUP_MODEL_ID, getAiConfig } from './config';
 import { AI_LIMITS } from './limits';
 
@@ -93,9 +99,13 @@ class FakeModel implements ModelClient {
     const last = request.messages[request.messages.length - 1];
     const lastUser = [...request.messages].reverse().find((message) => message.role === 'user');
     const text = lastUser && lastUser.role === 'user' ? lastUser.text : '';
+    const opening = request.messages.find((message) => message.role === 'user');
+    const planChat = opening && opening.role === 'user' && /create a plan/i.test(opening.text);
     if (last?.role === 'tool') {
       return {
-        text: 'Saved. You can keep talking, or open a saved workout in the editor.',
+        text: last.name === 'write_plan'
+          ? 'Here is a plan of workouts. Accept the plan to put it on Home.'
+          : 'Saved. You can keep talking, or open a saved workout in the editor.',
         toolCalls: [],
         inputTokens: 40,
         outputTokens: 20,
@@ -103,8 +113,77 @@ class FakeModel implements ModelClient {
     }
     const previous = request.messages.length >= 2 ? request.messages[request.messages.length - 2] : undefined;
     const answering = previous?.role === 'assistant' && previous.text.includes('?');
+    const history = request.messages
+      .filter((message) => message.role === 'user' || message.role === 'assistant')
+      .slice(1)
+      .map((message) => ({
+        role: message.role === 'assistant' ? ('assistant' as const) : ('user' as const),
+        text: message.text,
+      }));
+    if (
+      planChat &&
+      planNeedsClarification(history) &&
+      request.tools.some((tool) => tool.name === 'ask_question')
+    ) {
+      return {
+        text: '',
+        toolCalls: [{ id: 'call-question', name: 'ask_question', input: fallbackQuestion('plan', history) }],
+        inputTokens: 40,
+        outputTokens: 20,
+      };
+    }
+    if (planChat && request.tools.some((tool) => tool.name === 'write_plan')) {
+      const userLines = history.filter((message) => message.role === 'user').map((message) => message.text);
+      const joined = userLines.join('\n');
+      const goal = userLines[0]?.trim() || 'Paddle 500 m in 2:00.';
+      const weeksMatch = joined.match(/(\d+)\s*weeks?/i);
+      const daysMatch = joined.match(/(\d+|two|three|four|five)\s*(times|days)/i);
+      const wordDays: Record<string, number> = { two: 2, three: 3, four: 4, five: 5 };
+      const weeks = weeksMatch ? Number(weeksMatch[1]) : hasPlanTimeframe(joined) ? 8 : 8;
+      const daysRaw = daysMatch?.[1]?.toLowerCase() ?? '3';
+      const daysPerWeek = wordDays[daysRaw] ?? (Number(daysRaw) || 3);
+      const count = Math.min(24, Math.max(3, weeks * (hasPlanFrequency(joined) ? daysPerWeek : 3)));
+      const drafts = [
+        {
+          blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 1200 }] }],
+          why: 'An easy session to start the plan.',
+        },
+        {
+          blocks: [{ repeat: 1, steps: [{ effort: 'steady', endsBy: 'time', amount: 1200 }] }],
+          why: 'A steady session in the plan.',
+        },
+        {
+          blocks: [
+            {
+              repeat: 4,
+              steps: [
+                { effort: 'threshold', endsBy: 'time', amount: 120 },
+                { effort: 'rest', endsBy: 'time', amount: 90 },
+              ],
+            },
+          ],
+          why: 'Threshold pieces toward the goal.',
+        },
+      ];
+      return {
+        text: '',
+        toolCalls: [
+          {
+            id: 'call-plan',
+            name: 'write_plan',
+            input: {
+              goal: goal.slice(0, 400),
+              weeks,
+              daysPerWeek,
+              sessions: Array.from({ length: count }, (_, index) => ({ draft: drafts[index % drafts.length] })),
+            },
+          },
+        ],
+        inputTokens: 40,
+        outputTokens: 20,
+      };
+    }
     if (!answering && isVagueChatText(text) && request.tools.some((tool) => tool.name === 'ask_question')) {
-      const opening = request.messages.find((message) => message.role === 'user');
       const intent = opening && opening.role === 'user' && /create a workout/i.test(opening.text) ? 'workout' : 'goal';
       return {
         text: '',

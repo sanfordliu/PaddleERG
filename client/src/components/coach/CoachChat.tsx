@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { router } from 'expo-router';
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -13,8 +14,11 @@ import {
 import { Button, Text, useTheme } from 'react-native-paper';
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { refreshLibraryFromAccount } from '@/src/account/libraryAccount';
+import type { PlanState } from '@/src/account/plan';
+import { formatPace } from '@/src/metrics/catalog';
 import { currentUserId } from '@/src/store/authStore';
 import { space } from '@/src/theme';
+import { totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
 
 export interface ChatQuestion {
   prompt: string;
@@ -22,8 +26,15 @@ export interface ChatQuestion {
   allowFreeform: boolean;
 }
 
+export type ChatIntent = 'goal' | 'workout' | 'plan';
+
 const STARTERS = {
   goal: [
+    'Finish a 5 km paddle this summer',
+    'Paddle three times a week for 30 minutes',
+    'Build endurance for a long coastal paddle',
+  ],
+  plan: [
     'Finish a 5 km paddle this summer',
     'Paddle three times a week for 30 minutes',
     'Build endurance for a long coastal paddle',
@@ -35,6 +46,12 @@ const STARTERS = {
   ],
 } as const;
 
+const OPENING = {
+  goal: 'Tell me the goal in your own words. I can help write it and save it.',
+  plan: 'Tell me the goal in your own words. I can ask a few questions, then propose a plan of workouts.',
+  workout: 'Tell me what kind of session you want. I can build a workout and save it to your library.',
+} as const;
+
 function textOf(message: { content?: readonly { type?: string; text?: string }[] }): string {
   return (message.content ?? [])
     .filter((part) => part.type === 'text' && part.text)
@@ -42,8 +59,9 @@ function textOf(message: { content?: readonly { type?: string; text?: string }[]
     .join('\n');
 }
 
-export function CoachChat({ intent }: { intent: 'goal' | 'workout' }) {
+export function CoachChat({ intent }: { intent: ChatIntent }) {
   const [question, setQuestion] = useState<ChatQuestion | null>(null);
+  const [proposedPlan, setProposedPlan] = useState<PlanState | null>(null);
   const adapter = useMemo<ChatModelAdapter>(
     () => ({
       async *run({ messages }) {
@@ -64,6 +82,7 @@ export function CoachChat({ intent }: { intent: 'goal' | 'workout' }) {
           return;
         }
         setQuestion(null);
+        setProposedPlan(null);
         try {
           const reply = await accountApi.chat(userId, { intent, messages: history });
           if (reply.savedWorkoutIds?.length) {
@@ -74,6 +93,7 @@ export function CoachChat({ intent }: { intent: 'goal' | 'workout' }) {
             }
           }
           setQuestion(reply.question ?? null);
+          setProposedPlan(reply.proposedPlan ?? null);
           const spoken =
             reply.question && (!reply.text.trim() || reply.text.trim() === reply.question.prompt)
               ? 'Choose the answer that fits?'
@@ -91,22 +111,14 @@ export function CoachChat({ intent }: { intent: 'goal' | 'workout' }) {
     initialMessages: [
       {
         role: 'assistant',
-        content: [
-          {
-            type: 'text',
-            text:
-              intent === 'goal'
-                ? 'Tell me the goal in your own words. I can help write it and save it.'
-                : 'Tell me what kind of session you want. I can build a workout and save it to your library.',
-          },
-        ],
+        content: [{ type: 'text', text: OPENING[intent] }],
       },
     ],
   });
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      <CoachThread intent={intent} question={question} />
+      <CoachThread intent={intent} question={question} proposedPlan={proposedPlan} />
     </AssistantRuntimeProvider>
   );
 }
@@ -114,15 +126,19 @@ export function CoachChat({ intent }: { intent: 'goal' | 'workout' }) {
 function CoachThread({
   intent,
   question,
+  proposedPlan,
 }: {
-  intent: 'goal' | 'workout';
+  intent: ChatIntent;
   question: ChatQuestion | null;
+  proposedPlan: PlanState | null;
 }) {
   const theme = useTheme();
   const aui = useAui();
   const messages = useAuiState((s) => s.thread.messages);
   const started = messages.some((message) => message.role === 'user');
   const running = useAuiState((s) => s.thread.isRunning);
+  const [accepting, setAccepting] = useState(false);
+  const [acceptError, setAcceptError] = useState<string | null>(null);
 
   const fill = (text: string) => {
     aui.composer.setText(text);
@@ -130,6 +146,21 @@ function CoachThread({
   const answer = (text: string) => {
     aui.composer.setText(text);
     aui.composer.send();
+  };
+  const accept = async () => {
+    const userId = currentUserId();
+    if (!userId) return;
+    setAccepting(true);
+    setAcceptError(null);
+    try {
+      await accountApi.acceptPlan(userId);
+      if (router.canDismiss()) router.dismissTo('/');
+      else router.replace('/');
+    } catch (e) {
+      setAcceptError(e instanceof AccountRequestError ? e.message : 'Could not accept the plan.');
+    } finally {
+      setAccepting(false);
+    }
   };
 
   return (
@@ -213,6 +244,58 @@ function CoachThread({
             ) : null}
           </View>
         ) : null}
+        {proposedPlan && !running ? (
+          <View
+            style={[
+              styles.question,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+            ]}>
+            <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+              Proposed plan
+            </Text>
+            <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+              {proposedPlan.goal}
+            </Text>
+            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+              {[
+                proposedPlan.weeks ? `${proposedPlan.weeks} weeks` : null,
+                proposedPlan.daysPerWeek ? `${proposedPlan.daysPerWeek} times a week` : null,
+                `${proposedPlan.sessionCount} sessions`,
+                proposedPlan.thresholdPaceSecondsPer500m
+                  ? `Threshold ${formatPace(proposedPlan.thresholdPaceSecondsPer500m)} /500m`
+                  : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+            {proposedPlan.sessions.slice(0, 3).map((session, index) => (
+              <View key={session.id} style={styles.planItem}>
+                <Text variant="titleSmall">
+                  {index + 1}. {session.name}
+                </Text>
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                  {workoutDescription(session.workout)} · {totalsLabel(session.workout)}
+                </Text>
+              </View>
+            ))}
+            {proposedPlan.sessionCount > 3 ? (
+              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                Then {proposedPlan.sessionCount - 3} more sessions
+              </Text>
+            ) : null}
+            {acceptError ? (
+              <Text variant="bodySmall" style={{ color: theme.colors.error }}>
+                {acceptError}
+              </Text>
+            ) : null}
+            <Button mode="contained" onPress={() => void accept()} disabled={accepting}>
+              Accept plan
+            </Button>
+            <Button mode="contained-tonal" onPress={() => fill('Please change the plan.')}>
+              Ask for a change
+            </Button>
+          </View>
+        ) : null}
         <ComposerPrimitive.Root
           style={[
             styles.composer,
@@ -263,6 +346,7 @@ const styles = StyleSheet.create({
     marginBottom: space.md,
   },
   choice: { alignSelf: 'stretch' },
+  planItem: { gap: 2 },
   composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',
@@ -278,10 +362,8 @@ const styles = StyleSheet.create({
     minHeight: 44,
     maxHeight: 120,
     paddingHorizontal: space.sm,
-    // Equal inset around a 22px line keeps the placeholder centered in the 44px field.
     paddingTop: 11,
     paddingBottom: 11,
-    // react-native-web defaults TextInput to 14px, and iOS Safari zooms focused fields under 16px.
     fontSize: 16,
     lineHeight: 22,
     textAlignVertical: 'center',

@@ -8,7 +8,7 @@ import {
 } from '@/src/account/coachingDisclaimer';
 import { currentUserId } from '@/src/store/authStore';
 
-export type CoachingAiIntent = 'goal' | 'workout';
+export type CoachingAiIntent = 'goal' | 'workout' | 'plan';
 
 /** First AI tap shows the disclaimer. Accept records it, turns hidden consent on, and opens chat. */
 export function useCoachingAiGate() {

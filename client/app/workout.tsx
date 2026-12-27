@@ -3,7 +3,10 @@ import { StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Text, useTheme } from 'react-native-paper';
+import { accountApi } from '@/src/account/api';
+import { usePlanFollow } from '@/src/account/planFollow';
 import { currentDetails, saveSession } from '@/src/account/session';
+import { currentUserId } from '@/src/store/authStore';
 import { LiveMetricGrid } from '@/src/components/LiveMetricGrid';
 import { Notice } from '@/src/components/Notice';
 import { formatDuration } from '@/src/metrics/catalog';
@@ -64,6 +67,16 @@ export default function LiveWorkoutScreen() {
         return;
       }
       const summary = saved.lastSavedSummary;
+      const plannedId = usePlanFollow.getState().sessionId;
+      const userId = currentUserId();
+      if (plannedId && userId) {
+        try {
+          await accountApi.advancePlan(userId, plannedId);
+        } catch {
+          // Home reloads the plan. A missed advance can be retried by finishing again only if still next.
+        }
+        usePlanFollow.getState().setSessionId(null);
+      }
       const name =
         ('structured' in summary && summary.structured?.workout.name) ||
         intervalRun?.workout.name ||

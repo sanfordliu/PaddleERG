@@ -189,14 +189,21 @@ export function createFakeServer() {
       pathname === '/api/goals' ||
       pathname === '/api/ai/chat' ||
       pathname === '/api/ai/workouts/today' ||
-      pathname === '/api/safety'
+      pathname === '/api/safety' ||
+      pathname === '/api/plan' ||
+      pathname === '/api/plan/accept' ||
+      pathname === '/api/plan/advance'
     ) {
       reply = user
         ? pathname === '/api/goals' && method === 'GET'
           ? [200, { text: null, textVersion: null, textUpdatedAt: null, ai: { available: false, consent: false } }]
           : pathname === '/api/safety'
             ? [200, { acknowledged: method === 'PUT' }]
-            : [503, { error: 'AI is switched off', code: 'ai_off' }]
+            : pathname === '/api/plan' && method === 'GET'
+              ? [200, { plan: null }]
+              : pathname.startsWith('/api/plan')
+                ? [404, { error: 'There is no plan to accept', code: 'not_found' }]
+                : [503, { error: 'AI is switched off', code: 'ai_off' }]
         : [401, { error: 'Sign in', code: 'unauthorized' }];
     }
     else if (pathname === '/api/mcp' || pathname === '/api/mcp/token') {

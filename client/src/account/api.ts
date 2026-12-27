@@ -248,13 +248,20 @@ export const accountApi = {
     request<{ acknowledged: boolean }>(userId, '/safety', 'PUT', { acknowledged: true }),
   chat: (
     userId: string,
-    body: { intent: 'goal' | 'workout'; messages: { role: 'user' | 'assistant'; text: string }[] }
+    body: { intent: 'goal' | 'workout' | 'plan'; messages: { role: 'user' | 'assistant'; text: string }[] }
   ) =>
     request<{
       text: string;
       savedWorkoutIds: string[];
       question: { prompt: string; choices: string[]; allowFreeform: boolean } | null;
+      proposedPlan: import('@/src/account/plan').PlanState | null;
     }>(userId, '/ai/chat', 'POST', body, 60_000),
+  getPlan: (userId: string) =>
+    request<{ plan: import('@/src/account/plan').PlanState | null }>(userId, '/plan'),
+  acceptPlan: (userId: string) =>
+    request<{ plan: import('@/src/account/plan').PlanState }>(userId, '/plan/accept', 'POST', {}),
+  advancePlan: (userId: string, sessionId: string) =>
+    request<{ plan: import('@/src/account/plan').PlanState }>(userId, '/plan/advance', 'POST', { sessionId }),
   chooseTodayWorkout: (
     userId: string,
     body: {

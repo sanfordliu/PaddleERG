@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { usePlanFollow } from '@/src/account/planFollow';
 import { useSafetyGate } from '@/src/safety/gate';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import type { StructuredWorkout } from './core/format';
@@ -8,7 +9,7 @@ import { primeCues } from './cues';
 export function useStartWorkout(): {
   /** Why a workout cannot start now, or null if it can. */
   blocked: 'erg' | 'session' | null;
-  start: (workout: StructuredWorkout) => void;
+  start: (workout: StructuredWorkout, planSessionId?: string | null) => void;
   startFreePaddle: () => void;
 } {
   const connected = useWorkoutStore((s) => s.connection === 'connected');
@@ -19,8 +20,9 @@ export function useStartWorkout(): {
   const openLive = () => router.push('/workout');
   return {
     blocked: !idle || leadIn ? 'session' : !connected ? 'erg' : null,
-    start: (workout) => {
+    start: (workout, planSessionId) => {
       void useSafetyGate.getState().requestStart(() => {
+        usePlanFollow.getState().setSessionId(planSessionId ?? null);
         primeCues();
         startStructuredWorkout(workout);
         openLive();
@@ -28,6 +30,7 @@ export function useStartWorkout(): {
     },
     startFreePaddle: () => {
       void useSafetyGate.getState().requestStart(() => {
+        usePlanFollow.getState().setSessionId(null);
         primeCues();
         startWorkout();
         openLive();
