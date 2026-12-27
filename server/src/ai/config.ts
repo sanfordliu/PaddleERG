@@ -1,6 +1,6 @@
 const trimEnv = (name: string) => process.env[name]?.trim() ?? '';
 
-export const DEFAULT_MODEL_ID = 'us.anthropic.claude-haiku-5-5';
+export const DEFAULT_MODEL_ID = 'nvidia.nemotron-super-3-120b';
 export const BACKUP_MODEL_ID = 'nvidia.nemotron-super-3-120b';
 
 export interface AiConfig {
