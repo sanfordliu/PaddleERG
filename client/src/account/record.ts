@@ -1,11 +1,8 @@
 import Constants from 'expo-constants';
 import type { SampleChunk, SampleColumn, WorkoutUpload } from '@/src/account/types';
 import type { LiveMetrics, WorkoutSample } from '@/src/ble/types';
-import {
-  heartRateSummary,
-  summarizeEffort,
-  totalFromSamples,
-} from '@/src/metrics/trainingEfforts';
+import { heartRateSummary, totalFromSamples } from '@/src/metrics/trainingEfforts';
+import { summarizeCalculated, type WorkoutBands } from '@/src/metrics/workoutCalculated';
 import type { SavedWorkout } from '@/src/store/workoutRecord';
 import { averagePace, isPlausibleHeartRate } from '@/src/workouts/core/engine';
 
@@ -105,11 +102,17 @@ function sessionTotals(workout: SavedWorkout, samples: readonly WorkoutSample[])
 export function toUpload(workout: SavedWorkout): WorkoutUpload {
   const { metrics, context, structured } = workout;
   const samples = uploadSamples(workout);
-  const effort = summarizeEffort({ ...workout, samples });
   const heartRate = heartRateSummary(samples);
+  const calculated = summarizeCalculated({
+    ...workout,
+    samples,
+    bands: (context?.bands ?? null) as WorkoutBands | null,
+    activeSeconds: number(metrics.elapsedSeconds) ?? 0,
+    averageHeartRateBpm: heartRate?.average ?? null,
+  });
   const power = readings(samples, 'instantaneousPowerWatts');
   const strokeRate = readings(samples, 'strokeRateSpm');
-  const bestMinute = effort.bestSpeed[60];
+  const bestMinute = calculated.effort.bestSpeed[60];
   return {
     summary: {
       formatVersion: workout.version,
@@ -137,7 +140,7 @@ export function toUpload(workout: SavedWorkout): WorkoutUpload {
     effortRating: workout.effortRating,
     notes: null,
     excludedFromBands: false,
-    calculated: { version: 1, effort },
+    calculated,
     detail: {
       pauses: [...thin(workout.pauses, MAX_PAUSES)],
       structured: structured ?? null,

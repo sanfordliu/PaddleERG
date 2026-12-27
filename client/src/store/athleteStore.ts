@@ -19,10 +19,14 @@ import type { StravaSportType } from '@/src/strava/config';
 
 export type { AthleteGender, FitnessLevel };
 
+export type HeartRateValueSource = 'user' | 'measured' | 'age';
+
 export interface AthleteProfile {
   birthYear: number | null;
   gender: AthleteGender | null;
   fitnessLevel: FitnessLevel;
+  /** Optional. Stored for later coaching; bands do not use it yet. */
+  restingHeartRateBpm: number | null;
 }
 
 type TargetsMap = Partial<Record<TargetMetricId, TargetConfig>>;
@@ -46,6 +50,7 @@ const DEFAULT_PROFILE: AthleteProfile = {
   birthYear: null,
   gender: null,
   fitnessLevel: 'intermediate',
+  restingHeartRateBpm: null,
 };
 
 const INITIAL_SPORT: StravaSportType = 'StandUpPaddling';

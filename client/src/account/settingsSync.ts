@@ -3,8 +3,15 @@ import { useAccountStore } from '@/src/account/accountStore';
 import { useLayoutStore } from '@/src/store/layoutStore';
 import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
 import { currentUserId } from '@/src/store/authStore';
-import { useAthleteStore } from '@/src/store/athleteStore';
+import { resolveMaxHr } from '@/src/metrics/bandDefaults';
+import { useAthleteStore, type HeartRateValueSource } from '@/src/store/athleteStore';
 import { useTrainingStore } from '@/src/store/trainingStore';
+import {
+  forgetLibraryVersions,
+  libraryVersion,
+  rememberLibraryVersion,
+  removeLibraryWorkout,
+} from '@/src/account/libraryAccount';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { useStravaStore, STRAVA_SPORT_OPTIONS } from '@/src/store/stravaStore';
 import type { StravaSportType } from '@/src/strava/config';
@@ -44,11 +51,42 @@ function applySettings(data: { shareOnSave?: boolean; stravaSportType?: string }
   if (sport) useStravaStore.getState().setSportType(sport, { skipAccount: true });
 }
 
+function maxHeartRateRecord(): { bpm: number; source: HeartRateValueSource } | null {
+  const { profile, hrZones } = useAthleteStore.getState();
+  const measured = useTrainingStore.getState().bands.maxHr;
+  if (hrZones.maxHr != null) return { bpm: hrZones.maxHr, source: 'user' };
+  if (measured) {
+    return { bpm: resolveMaxHr(hrZones, profile.birthYear, measured), source: 'measured' };
+  }
+  if (profile.birthYear != null) {
+    return { bpm: resolveMaxHr(hrZones, profile.birthYear, null), source: 'age' };
+  }
+  return null;
+}
+
+function profileDocument() {
+  const athlete = useAthleteStore.getState();
+  const resting = athlete.profile.restingHeartRateBpm;
+  return {
+    profile: {
+      ...athlete.profile,
+      restingHeartRateSource: resting != null ? ('user' as const) : null,
+      maxHeartRate: maxHeartRateRecord(),
+    },
+    bands: athlete.bands,
+    hrZones: athlete.hrZones,
+  };
+}
+
 function applyProfile(data: Record<string, unknown> | null) {
   if (!data) return;
   const athlete = useAthleteStore.getState();
   if (data.profile && typeof data.profile === 'object') {
-    athlete.setProfile(data.profile as Parameters<typeof athlete.setProfile>[0]);
+    const { restingHeartRateSource: _r, maxHeartRate: _m, ...profile } = data.profile as Record<
+      string,
+      unknown
+    >;
+    athlete.setProfile(profile as Parameters<typeof athlete.setProfile>[0]);
   }
   if (data.bands && typeof data.bands === 'object') {
     useAthleteStore.setState({ bands: data.bands as typeof athlete.bands });
@@ -123,10 +161,15 @@ async function reconcileLibrary(userId: string): Promise<void> {
     throw e;
   }
   const store = useWorkoutLibraryStore.getState();
+  const deleted = new Set(store.deletedIds);
   const byId = new Map(store.workouts.map((w) => [w.id, w]));
 
   for (const entry of remote.workouts) {
-    versions.set(`library:${entry.id}`, entry.version);
+    rememberLibraryVersion(entry.id, entry.version);
+    if (deleted.has(entry.id)) {
+      await removeLibraryWorkout(entry.id);
+      continue;
+    }
     if (!byId.has(entry.id)) {
       store.saveWorkout(entry.workout as Parameters<typeof store.saveWorkout>[0]);
     }
@@ -134,16 +177,20 @@ async function reconcileLibrary(userId: string): Promise<void> {
 
   const onServer = new Set(remote.workouts.map((w) => w.id));
   for (const workout of store.workouts) {
-    if (onServer.has(workout.id)) continue;
+    if (onServer.has(workout.id) && libraryVersion(workout.id) != null) continue;
     try {
       const pushed = await accountApi.putLibrary(userId, workout.id, {
         workout,
-        version: versions.get(`library:${workout.id}`) ?? null,
+        version: libraryVersion(workout.id),
       });
-      versions.set(`library:${workout.id}`, pushed.version);
+      rememberLibraryVersion(workout.id, pushed.version);
     } catch {
       // Keep on device until the server confirms.
     }
+  }
+  for (const id of store.deletedIds) {
+    if (onServer.has(id)) await removeLibraryWorkout(id);
+    else store.confirmDeleted(id);
   }
 }
 
@@ -174,13 +221,12 @@ async function runDocumentSync(userId: string): Promise<void> {
     applySettings
   );
 
-  const athlete = useAthleteStore.getState();
   await reconcileDocument(
     userId,
     'profile',
     () => accountApi.getProfile(userId),
     (body) => accountApi.putProfile(userId, body),
-    { profile: athlete.profile, bands: athlete.bands, hrZones: athlete.hrZones },
+    profileDocument(),
     (data) => applyProfile((data as Record<string, unknown>) ?? null)
   );
 
@@ -211,6 +257,7 @@ async function runDocumentSync(userId: string): Promise<void> {
 export function resetDocumentSync(): void {
   syncedUser = null;
   versions.clear();
+  forgetLibraryVersions();
 }
 
 /** Web pushes preference changes to the account when storage is live. */

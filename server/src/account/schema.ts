@@ -151,7 +151,7 @@ const editable = {
   effortRating: effort.nullable(),
   notes: text(2000).nullable(),
   excludedFromBands: z.boolean(),
-  /** Best efforts, time in each band and session load. Can be rebuilt from the samples. */
+  /** Best efforts, time in each band and session load. Version 2 stores all three. Can be rebuilt from the samples. */
   calculated: versionedJson(8192).nullable(),
 };
 

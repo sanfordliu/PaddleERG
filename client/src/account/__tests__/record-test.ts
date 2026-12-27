@@ -124,6 +124,11 @@ describe('what is sent to the account', () => {
       bestPaceSecondsPer500m: 125,
     });
     expect(calculated?.effort.id).toBe('workout-1');
+    expect(calculated).toMatchObject({
+      version: 2,
+      sessionLoad: { method: 'effort', value: 14 },
+    });
+    expect(calculated && 'timeInBand' in calculated ? calculated.timeInBand : null).toBeTruthy();
   });
 
   test('a heart rate that stops changing is in the summary, as it is in the steps', () => {

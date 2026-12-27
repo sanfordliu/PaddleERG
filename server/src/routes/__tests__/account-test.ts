@@ -449,6 +449,19 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(times).toEqual([...times].sort((x, y) => y - x));
   });
 
+  test('a planned workout is stored in full and can be replaced or deleted', async () => {
+    const plan = workout(1).detail.structured!.workout;
+    await a.send('put', `/library/${plan.id}`, { workout: plan }).expect(200);
+    expect((await a.send('get', '/library')).body.workouts).toEqual([
+      expect.objectContaining({ id: plan.id, workout: plan }),
+    ]);
+    const renamed = { ...plan, name: 'Edited plan' };
+    await a.send('put', `/library/${plan.id}`, { workout: renamed, version: 1 }).expect(200);
+    expect((await a.send('get', '/library')).body.workouts[0].workout).toEqual(renamed);
+    await a.send('delete', `/library/${plan.id}`).expect(204);
+    expect((await a.send('get', '/library')).body.workouts).toEqual([]);
+  });
+
   test('effort, notes, sport and results can be edited', async () => {
     await a.save(id, 1);
     const changes = {

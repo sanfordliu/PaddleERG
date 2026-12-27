@@ -15,6 +15,7 @@ import {
 import { useAthleteStore } from '@/src/store/athleteStore';
 import { useAuthStore } from '@/src/store/authStore';
 import { useTrainingStore } from '@/src/store/trainingStore';
+import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { useDeviceStorageStore, useWorkoutStore } from '@/src/store/workoutStore';
 import { createFakeServer } from './fakeServer';
 
@@ -93,7 +94,13 @@ async function forgetPending() {
 beforeAll(async () => {
   globalThis.fetch = ((url: string, init?: RequestInit) => server.fetch(url, init)) as typeof fetch;
   // The first read runs before the mocks above exist.
-  const stores = [useAccountStore, useWorkoutStore, useTrainingStore, useAthleteStore];
+  const stores = [
+    useAccountStore,
+    useWorkoutStore,
+    useTrainingStore,
+    useAthleteStore,
+    useWorkoutLibraryStore,
+  ];
   await Promise.all(stores.map((s) => s.persist.rehydrate()));
   await startAccount();
 });

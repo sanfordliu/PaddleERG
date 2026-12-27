@@ -1,6 +1,7 @@
 import { AppState } from 'react-native';
 import { useAccountStore } from '@/src/account/accountStore';
 import { syncBands } from '@/src/account/bandSync';
+import { watchLibraryAccount } from '@/src/account/libraryAccount';
 import { resetDocumentSync, syncAccountDocuments } from '@/src/account/settingsSync';
 import { useHistoryStore } from '@/src/account/historyStore';
 import {
@@ -19,6 +20,7 @@ import { currentUserId, useAuthStore } from '@/src/store/authStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useTrainingStore } from '@/src/store/trainingStore';
 import type { SavedWorkout, WorkoutDetails } from '@/src/store/workoutRecord';
+import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { isInProgress } from '@/src/store/workoutSession';
 import type { StravaSportType } from '@/src/strava/config';
@@ -233,11 +235,14 @@ export async function startAccount(): Promise<void> {
   });
   void useAuthStore.getState().hydrate();
   await Promise.all([
-    ...[useAccountStore, useWorkoutStore, useTrainingStore, useAthleteStore].map(hydrated),
+    ...[useAccountStore, useWorkoutStore, useTrainingStore, useAthleteStore, useWorkoutLibraryStore].map(
+      hydrated
+    ),
     tokensLoaded(),
     loadPending(),
   ]);
   ready = true;
+  watchLibraryAccount();
 
   // The page closed while a workout was moving to the outbox, so it is in both places.
   const pendingIds = new Set(usePendingStore.getState().pending.map((p) => p.id));

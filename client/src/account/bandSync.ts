@@ -55,7 +55,7 @@ export async function syncBands(userId: string): Promise<void> {
     userId
   );
   training.addEfforts(
-    counted.flatMap((w) => (w.calculated ? [w.calculated.effort] : [])),
+    counted.flatMap((w) => (w.calculated?.effort ? [w.calculated.effort] : [])),
     userId
   );
 }
