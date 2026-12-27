@@ -83,9 +83,46 @@ trap 'rm -rf "${TMP}"' EXIT
 
 export CONTAINER_IMAGE SERVICE_URL CONTAINER_PORT
 
-python3 - "${TMP}/containers.json" <<'PY'
+# Read the live container environment without printing it. A later deploy
+# keeps BEDROCK_ROLE_ARN and the other AI settings when GitHub leaves them unset.
+echo "==> Reading current AI settings…"
+aws lightsail get-container-services \
+  --region "${REGION}" \
+  --service-name "${SERVICE_NAME}" \
+  --output json > "${TMP}/live-service.json"
+
+python3 - "${TMP}/containers.json" "${TMP}/live-service.json" <<'PY'
 import json, os, sys
 path = sys.argv[1]
+live_path = sys.argv[2]
+
+def live_app_env(service_doc):
+  services = service_doc.get("containerServices") or []
+  if not services:
+    return {}
+  svc = services[0]
+  for key in ("nextDeployment", "currentDeployment"):
+    dep = svc.get(key) or {}
+    containers = dep.get("containers") or {}
+    app = containers.get("app") or {}
+    env = app.get("environment") or {}
+    if env:
+      return env
+  return {}
+
+def pick(name, live, default=""):
+  value = os.environ.get(name, "").strip()
+  if value:
+    return value
+  live_value = str(live.get(name) or "").strip()
+  if live_value:
+    return live_value
+  return default
+
+with open(live_path, encoding="utf-8") as f:
+  live = live_app_env(json.load(f))
+
+ai_raw = pick("AI_ENABLED", live, "false")
 doc = {
   "app": {
     "image": os.environ["CONTAINER_IMAGE"],
@@ -98,9 +135,9 @@ doc = {
       "STRAVA_REDIRECT_URI": f"{os.environ['SERVICE_URL']}/strava/callback",
       "CLIENT_RETURN_URL": os.environ["SERVICE_URL"],
       "CORS_ORIGINS": os.environ["SERVICE_URL"],
-      "AI_ENABLED": "true" if os.environ.get("AI_ENABLED", "").strip().lower() == "true" else "false",
-      "BEDROCK_MODEL_ID": os.environ.get("BEDROCK_MODEL_ID", "").strip() or "us.anthropic.claude-haiku-5-5",
-      "BEDROCK_REGION": "us-east-1",
+      "AI_ENABLED": "true" if ai_raw.lower() == "true" else "false",
+      "BEDROCK_MODEL_ID": pick("BEDROCK_MODEL_ID", live, "us.anthropic.claude-haiku-5-5"),
+      "BEDROCK_REGION": pick("BEDROCK_REGION", live, "us-east-1"),
     },
   }
 }
@@ -139,8 +176,9 @@ if data_table:
     env["AWS_SECRET_ACCESS_KEY"] = data_secret
   if token_key:
     env["TOKEN_ENCRYPTION_KEY"] = token_key
-# Role ARN is not a secret. Omit it until an administrator creates the role.
-bedrock_role = os.environ.get("BEDROCK_ROLE_ARN", "").strip()
+# Role ARN is not a secret. Keep a live value when GitHub has not set one yet.
+# Omit it until an administrator creates the role.
+bedrock_role = pick("BEDROCK_ROLE_ARN", live, "")
 if bedrock_role:
   env["BEDROCK_ROLE_ARN"] = bedrock_role
 with open(path, "w", encoding="utf-8") as f:
