@@ -30,6 +30,7 @@ export {
   WEEKLY_TIME_HEADROOM,
   checkLoadLimits,
   intensityForPace,
+  loadWorkoutTotals,
   workoutIntensity,
   type BestEffortDuration,
   type Feeling,
@@ -38,6 +39,7 @@ export {
   type LoadHistorySession,
   type LoadLimitId,
   type LoadViolation,
+  type OtherTraining,
   type WorkoutIntensity,
 } from './loadLimits';
 
@@ -66,3 +68,26 @@ export {
   type ConvertDraftOptions,
   type ConvertDraftResult,
 } from './aiWorkout';
+
+export {
+  TODAY_LABELS,
+  TODAY_PICK_TIMEOUT_MS,
+  TODAY_SHORTLIST,
+  builtInTodayFallback,
+  chooseTodayWorkouts,
+  declaredTodayIntensity,
+  hasManualStep,
+  hasStrokeStep,
+  labelTodayShortlist,
+  rankTodayWorkout,
+  todayCandidateForModel,
+  todayShortlist,
+  usualStrokeRateSpm,
+  type RankedTodayWorkout,
+  type TodayCandidateInput,
+  type TodayChoiceContext,
+  type TodayGoals,
+  type TodayLabel,
+  type TodayRecentSession,
+  type TodayShortlist,
+} from './todayWorkout';

@@ -3,6 +3,7 @@ import {
   checkEditedWorkout,
   declaredIntensityForSave,
   loadHistoryFromAccount,
+  usualStrokeRateFromAccount,
 } from '../loadCheck';
 import { paddle, seconds, workout } from '@/src/workouts/core/__tests__/fixtures';
 import { builtInWorkout } from '@paddleerg/shared';
@@ -94,6 +95,17 @@ test('account history keeps only paddleerg sessions from the last 30 days', () =
     180
   );
   expect(history).toHaveLength(1);
+});
+
+test('usual stroke rate averages paddleerg sessions', () => {
+  const now = Date.parse('2026-12-27T12:00:00Z');
+  const row = (spm: number | null, source: 'paddleerg' | 'file' = 'paddleerg'): AccountWorkout =>
+    ({
+      excludedFromBands: false,
+      summary: { source, averageStrokeRateSpm: spm, startedAt: now },
+    }) as AccountWorkout;
+  expect(usualStrokeRateFromAccount([row(28), row(32), row(null), row(40, 'file')])).toBe(30);
+  expect(usualStrokeRateFromAccount([row(null)])).toBeNull();
 });
 
 test('best paces come from calculated efforts', () => {

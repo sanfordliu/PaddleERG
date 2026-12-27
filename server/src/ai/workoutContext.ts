@@ -14,6 +14,8 @@ import {
   type Feeling,
   type LoadContext,
   type LoadHistorySession,
+  type OtherTraining,
+  usualStrokeRateSpm,
 } from '@paddleerg/shared';
 import { getAccountStore, GOALS_KEY, PROFILE_KEY, SETTINGS_KEY, TRAINING_KEY } from '../account/store';
 import { ageRangeFromBirthYear, readConfirmedGoals } from './known';
@@ -193,7 +195,8 @@ function allowedLoad(history: LoadHistorySession[], now: number): AllowedLoad {
 export async function loadWorkoutBuildContext(
   userId: string,
   feeling: Feeling = 'good',
-  now = Date.now()
+  now = Date.now(),
+  otherTraining: OtherTraining = 'none'
 ): Promise<WorkoutBuildContext> {
   const store = getAccountStore();
   const [profileDoc, settingsDoc, trainingDoc, goalsDoc, recent] = await Promise.all([
@@ -220,7 +223,9 @@ export async function loadWorkoutBuildContext(
     history,
     bestPaceSecondsPer500m: bestPaces(recent),
     thresholdPaceSecondsPer500m: threshold,
+    usualStrokeRateSpm: usualStrokeRateSpm(recent.map((workout) => workout.summary.averageStrokeRateSpm)),
     feeling,
+    otherTraining,
   };
   return {
     sport,

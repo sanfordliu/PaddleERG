@@ -3,11 +3,12 @@ import {
   MEDICAL_HELP_MESSAGE,
   checkLoadLimits,
   intensityForPace,
+  loadWorkoutTotals,
   workoutIntensity,
   type LoadContext,
   type LoadHistorySession,
 } from '../loadLimits';
-import { meters, paddle, rest, seconds, workout } from './fixtures';
+import { meters, paddle, rest, seconds, strokes, workout } from './fixtures';
 
 const NOW = Date.parse('2026-12-27T12:00:00Z');
 const HOUR = 3_600_000;
@@ -252,5 +253,32 @@ describe('checkLoadLimits', () => {
 
   test('rejects a workout whose length cannot be checked', () => {
     expect(ids(open, ctx())).toContain('unknown-length');
+  });
+
+  test('estimates stroke length from the usual stroke rate', () => {
+    const byStroke = workout([{ repeat: 1, steps: [paddle(strokes(600))] }]);
+    expect(loadWorkoutTotals(byStroke, { usualStrokeRateSpm: 30, thresholdPaceSecondsPer500m: 150 }).seconds).toBe(
+      20 * 60
+    );
+    expect(ids(byStroke, ctx({ usualStrokeRateSpm: 30 }))).not.toContain('unknown-length');
+    expect(ids(byStroke, ctx())).toContain('unknown-length');
+  });
+
+  test('estimates a distance session from threshold pace', () => {
+    const openDistance = workout([
+      { repeat: 4, steps: [paddle(meters(500)), rest(seconds(90))] },
+    ]);
+    expect(
+      loadWorkoutTotals(openDistance, { thresholdPaceSecondsPer500m: 150 }).seconds
+    ).toBeGreaterThan(0);
+    expect(ids(openDistance, ctx({ intensity: 'threshold' }))).not.toContain('unknown-length');
+    expect(ids(openDistance, ctx({ intensity: 'threshold', thresholdPaceSecondsPer500m: null }))).toContain(
+      'unknown-length'
+    );
+  });
+
+  test('blocks a hard session after hard training done elsewhere', () => {
+    expect(ids(hard20, ctx({ intensity: 'hard', otherTraining: 'hard' }))).toContain('other-training');
+    expect(ids(easy20, ctx({ otherTraining: 'hard' }))).not.toContain('other-training');
   });
 });

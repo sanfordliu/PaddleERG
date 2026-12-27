@@ -57,9 +57,9 @@ function parseJson(text: string): unknown {
   }
 }
 
-async function send(path: string, init: RequestInit = {}): Promise<Reply> {
+async function send(path: string, init: RequestInit = {}, timeoutMs = TIMEOUT_MS): Promise<Reply> {
   const abort = new AbortController();
-  const timer = setTimeout(() => abort.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
     const res = await fetch(apiUrl(path), {
       ...init,
@@ -113,7 +113,13 @@ async function ensureWebUser(userId: string): Promise<void> {
   if (!me || me.userId !== userId) throw signInError();
 }
 
-async function request<T>(userId: string, path: string, method = 'GET', body?: unknown): Promise<T> {
+async function request<T>(
+  userId: string,
+  path: string,
+  method = 'GET',
+  body?: unknown,
+  timeoutMs = TIMEOUT_MS
+): Promise<T> {
   if (isWebClient() && currentUserId() !== userId) throw signInError();
   for (const force of [false, true]) {
     const headers: Record<string, string> = {};
@@ -121,11 +127,15 @@ async function request<T>(userId: string, path: string, method = 'GET', body?: u
     if (isWebClient()) await ensureWebUser(userId);
     else headers.Authorization = `Bearer ${await tokenFor(userId, force)}`;
 
-    const res = await send(`/api${path}`, {
-      method,
-      headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    const res = await send(
+      `/api${path}`,
+      {
+        method,
+        headers,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      },
+      timeoutMs
+    );
     if (!isWebClient() && res.status === 401 && !force) continue;
     if (!res.ok) throw toError(res);
     if (res.status === 204) return undefined as T;
@@ -258,6 +268,29 @@ export const accountApi = {
       fallback: boolean;
       notice: string | null;
     }>(userId, '/ai/workouts/generate', 'POST', {}),
+  chooseTodayWorkout: (
+    userId: string,
+    body: {
+      feeling: import('@paddleerg/shared').Feeling;
+      otherTraining: import('@paddleerg/shared').OtherTraining;
+      workoutIds: string[];
+    }
+  ) =>
+    request<{
+      restOnly: boolean;
+      medicalHelp: boolean;
+      workout: import('@paddleerg/shared').StructuredWorkout | null;
+      label: import('@paddleerg/shared').TodayLabel | null;
+      reason: string | null;
+      source: 'ai' | 'code' | 'built-in' | 'rest';
+      fallback: boolean;
+      notice: string | null;
+      shortlist: {
+        label: import('@paddleerg/shared').TodayLabel;
+        workout: import('@paddleerg/shared').StructuredWorkout;
+        reason: string;
+      }[];
+    }>(userId, '/ai/workouts/today', 'POST', body, 15_000),
 
   getStrava: (userId: string) =>
     request<{ connected: boolean; athleteId: number | null }>(userId, '/strava'),
