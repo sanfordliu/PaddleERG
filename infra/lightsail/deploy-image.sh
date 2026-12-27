@@ -85,7 +85,8 @@ export CONTAINER_IMAGE SERVICE_URL CONTAINER_PORT
 
 # Read the live container environment without printing it. A later deploy
 # keeps BEDROCK_ROLE_ARN and the other AI settings when GitHub leaves them unset,
-# and keeps a live Cognito pool when GitHub secrets still name a previous pool.
+# keeps a live Cognito pool when GitHub secrets still name a previous pool,
+# and keeps a live data table and role when GitHub variables still name a previous account.
 echo "==> Reading current service settings…"
 aws lightsail get-container-services \
   --region "${REGION}" \
@@ -174,22 +175,39 @@ elif all(github_cognito):
   env["COGNITO_GOOGLE_ENABLED"] = os.environ.get("COGNITO_GOOGLE_ENABLED", "false").strip() or "false"
   env["COGNITO_APPLE_ENABLED"] = os.environ.get("COGNITO_APPLE_ENABLED", "false").strip() or "false"
 # Account storage is also omitted until it is set up. See infra/data/data-setup.md.
-data_table = os.environ.get("DATA_TABLE_NAME", "").strip()
-data_role = os.environ.get("DATA_ROLE_ARN", "").strip()
+# Keep the live table and role when they are already configured. GitHub variables
+# can still name the previous management-account role, and a later deploy must not
+# point production back at that role. GitHub values apply only when the live
+# service has no data-table role yet.
+live_data_table = str(live.get("DATA_TABLE_NAME") or "").strip()
+live_data_role = str(live.get("DATA_ROLE_ARN") or "").strip()
+github_data_table = os.environ.get("DATA_TABLE_NAME", "").strip()
+github_data_role = os.environ.get("DATA_ROLE_ARN", "").strip()
 data_key = os.environ.get("DATA_AWS_ACCESS_KEY_ID", "").strip()
 data_secret = os.environ.get("DATA_AWS_SECRET_ACCESS_KEY", "").strip()
 token_key = os.environ.get("TOKEN_ENCRYPTION_KEY", "").strip()
-if data_table:
-  env["DATA_TABLE_NAME"] = data_table
+live_token_key = str(live.get("TOKEN_ENCRYPTION_KEY") or "").strip()
+if live_data_table and live_data_role:
+  env["DATA_TABLE_NAME"] = live_data_table
+  env["DATA_REGION"] = str(live.get("DATA_REGION") or "us-east-1").strip() or "us-east-1"
+  env["DATA_ROLE_ARN"] = live_data_role
+  if live_token_key:
+    env["TOKEN_ENCRYPTION_KEY"] = live_token_key
+  elif token_key:
+    env["TOKEN_ENCRYPTION_KEY"] = token_key
+elif github_data_table:
+  env["DATA_TABLE_NAME"] = github_data_table
   env["DATA_REGION"] = "us-east-1"
-  if data_role:
-    env["DATA_ROLE_ARN"] = data_role
+  if github_data_role:
+    env["DATA_ROLE_ARN"] = github_data_role
   elif data_key and data_secret:
     # Fallback only: a key that can reach this table and nothing else, never the deploy key.
     env["AWS_ACCESS_KEY_ID"] = data_key
     env["AWS_SECRET_ACCESS_KEY"] = data_secret
   if token_key:
     env["TOKEN_ENCRYPTION_KEY"] = token_key
+  elif live_token_key:
+    env["TOKEN_ENCRYPTION_KEY"] = live_token_key
 # Role ARN is not a secret. Keep a live value when GitHub has not set one yet.
 # Omit it until an administrator creates the role.
 bedrock_role = pick("BEDROCK_ROLE_ARN", live, "")

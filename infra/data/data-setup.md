@@ -1,6 +1,6 @@
 # Account storage setup
 
-Saved workouts and other account data live in one DynamoDB table, `paddleerg-data`. This Terraform root creates that table and the role the server uses to reach it. It cannot read or change Lightsail or Cognito.
+Saved workouts and other account data live in one DynamoDB table, `paddleerg-data`, in the paddleerg AWS account `865389332728`. This Terraform root creates that table and the role the server uses to reach it. It cannot read or change Lightsail or Cognito.
 
 Until these steps are done, `GET /api/config` returns `{"storage": false}` and the rest of the app and the deploy work as before.
 
@@ -69,7 +69,7 @@ terraform init
 terraform apply
 ```
 
-5. In GitHub, under Settings > Secrets and variables > Actions > **Variables**, add `DATA_TABLE_NAME` and `DATA_ROLE_ARN` from the Terraform outputs. They are not secret.
+5. In GitHub, under Settings > Secrets and variables > Actions > **Variables**, add `DATA_TABLE_NAME` and `DATA_ROLE_ARN` from the Terraform outputs. They are not secret. Production `DATA_ROLE_ARN` is `arn:aws:iam::865389332728:role/paddleerg-data`. A later deploy keeps a live table and role when those values are already set, so update the GitHub variable before relying on a deploy to change the role.
 6. Run the **Deploy production** workflow, then check that storage works:
    - `https://<app>/api/config` returns `{"storage": true}`.
    - Signed in on the web app, run this in the browser console. A `usage` reply proves that the server reached the table. A 503 means that it could not. The web app uses an httpOnly session cookie, not bearer tokens in `localStorage`.
