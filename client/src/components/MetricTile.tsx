@@ -17,11 +17,19 @@ import { useAthleteStore } from '@/src/store/athleteStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useTrainingStore } from '@/src/store/trainingStore';
 import { accents } from '@/src/theme';
+import type { StepTarget } from '@/src/workouts/core/format';
+import { targetLabel } from '@/src/workouts/core/labels';
+import { stepTargetApplies, stepTargetValue } from '@/src/workouts/stepTiles';
+import { targetStatus } from '@/src/workouts/targetStatus';
 
 interface Props {
   def: MetricDef;
   metrics: LiveMetrics;
   controlSize?: number;
+  /** Marks a tile the current coached step is using. */
+  highlighted?: boolean;
+  /** Current step target, used to colour matching pace, power or stroke-rate tiles. */
+  stepTarget?: StepTarget | null;
 }
 
 const ZONE_TINT: Record<HrZone, string> = {
@@ -38,17 +46,23 @@ function targetTint(result: TargetResult): string {
   return result.far ? accents.targetOverFar : accents.targetOverNear;
 }
 
-function chromeTypeScale(width: number, height: number) {
+function coachingTint(side: 'in' | 'under' | 'over', far: boolean): string {
+  if (side === 'in') return accents.targetIn;
+  if (side === 'under') return far ? accents.targetUnderFar : accents.targetUnderNear;
+  return far ? accents.targetOverFar : accents.targetOverNear;
+}
+
+function chromeTypeScale(width: number, height: number, tileHeight = 0) {
   const cols = width < height ? 2 : width < 900 ? 2 : 3;
   const rows = Math.ceil(6 / cols);
-  const cellH = (height - 100) / rows;
-  const label = Math.round(Math.min(42, Math.max(20, cellH * 0.09)));
-  const unit = Math.round(Math.min(36, Math.max(18, cellH * 0.075)));
+  const cellH = tileHeight > 0 ? tileHeight : (height - 100) / rows;
+  const label = Math.round(Math.min(42, Math.max(16, cellH * 0.09)));
+  const unit = Math.round(Math.min(36, Math.max(14, cellH * 0.075)));
   const control = Math.round(Math.min(56, Math.max(32, cellH * 0.12)));
   return { label, unit, control };
 }
 
-export function MetricTile({ def, metrics }: Props) {
+export function MetricTile({ def, metrics, highlighted = false, stepTarget = null }: Props) {
   const theme = useTheme();
   const { width, height } = useWindowDimensions();
   const rawValue = def.getValue(metrics);
@@ -62,26 +76,42 @@ export function MetricTile({ def, metrics }: Props) {
   const hrZones = useAthleteStore((s) => s.hrZones);
   const birthYear = useAthleteStore((s) => s.profile.birthYear);
 
-  const target = isTargetMetricId(def.id)
-    ? evaluateTarget(
-        rawValue,
-        targetConfig && resolveTarget(targetConfig, def.id, threshold),
-        def.id
-      )
-    : null;
+  const coaching = stepTargetApplies(def.id, stepTarget) ? stepTarget : null;
+  const coachingValue = coaching ? stepTargetValue(def.id, coaching, metrics) : undefined;
+  const coachingStatus =
+    coaching && coachingValue != null ? targetStatus(coaching, coachingValue) : null;
+  const target = coaching
+    ? null
+    : isTargetMetricId(def.id)
+      ? evaluateTarget(
+          rawValue,
+          targetConfig && resolveTarget(targetConfig, def.id, threshold),
+          def.id
+        )
+      : null;
   const zone =
     def.id === 'heartRate'
       ? evaluateHrZone(rawValue, hrZones, resolveMaxHr(hrZones, birthYear, measuredMaxHr))
       : null;
-  const background = zone
-    ? ZONE_TINT[zone]
-    : target
-      ? targetTint(target)
-      : theme.colors.surface;
+  const background = coachingStatus
+    ? coachingTint(coachingStatus.side, coachingStatus.far)
+    : zone
+      ? ZONE_TINT[zone]
+      : target
+        ? targetTint(target)
+        : theme.colors.surface;
+  const offTarget = coachingStatus ?? target;
 
-  const chrome = chromeTypeScale(width, height);
+  const [tileHeight, setTileHeight] = useState(0);
+  const chrome = chromeTypeScale(width, height, tileHeight);
   const [valueBox, setValueBox] = useState({ width: 0, height: 0 });
   const valueFont = fitFontSize(display, valueBox.width, valueBox.height);
+  const compactTile = tileHeight > 0 && tileHeight < 180;
+
+  const onTileLayout = (e: LayoutChangeEvent) => {
+    const next = e.nativeEvent.layout.height;
+    if (Math.abs(next - tileHeight) > 1) setTileHeight(next);
+  };
 
   const onValueLayout = (e: LayoutChangeEvent) => {
     const { width: w, height: h } = e.nativeEvent.layout;
@@ -92,14 +122,21 @@ export function MetricTile({ def, metrics }: Props) {
 
   return (
     <Surface
+      accessible
+      accessibilityLabel={
+        highlighted ? `${def.label}, in use for this step` : def.label
+      }
+      onLayout={onTileLayout}
       style={[
         styles.tile,
         {
           backgroundColor: background,
-          borderColor: theme.colors.outlineVariant,
+          borderColor: highlighted ? theme.colors.secondary : theme.colors.outlineVariant,
           borderStyle: 'solid',
-          borderWidth: 1,
-          paddingTop: 16,
+          borderWidth: highlighted ? 3 : 1,
+          paddingTop: compactTile ? 8 : highlighted ? 14 : 16,
+          paddingBottom: compactTile ? 8 : 16,
+          paddingHorizontal: compactTile ? 10 : 16,
         },
       ]}
       elevation={1}
@@ -107,10 +144,11 @@ export function MetricTile({ def, metrics }: Props) {
       <View style={styles.header}>
         <Text
           numberOfLines={1}
+          adjustsFontSizeToFit
           style={[
             styles.label,
             {
-              color: theme.colors.onSurfaceVariant,
+              color: highlighted ? theme.colors.onSurface : theme.colors.onSurfaceVariant,
               fontSize: chrome.label,
               lineHeight: Math.round(chrome.label * 1.2),
             },
@@ -132,14 +170,14 @@ export function MetricTile({ def, metrics }: Props) {
             </Text>
           </View>
         ) : null}
-        {target && target.side !== 'in' ? (
+        {offTarget && offTarget.side !== 'in' ? (
           <View
             accessible
             accessibilityLabel={
-              target.side === 'over' ? 'Above target, ease off' : 'Below target, push harder'
+              offTarget.side === 'over' ? 'Above target, ease off' : 'Below target, push harder'
             }>
             <Icon
-              source={target.side === 'over' ? 'arrow-up-bold' : 'arrow-down-bold'}
+              source={offTarget.side === 'over' ? 'arrow-up-bold' : 'arrow-down-bold'}
               size={Math.round(chrome.label * 1.3)}
               color={theme.colors.onSurface}
             />
@@ -170,10 +208,10 @@ export function MetricTile({ def, metrics }: Props) {
             color: theme.colors.onSurface,
             fontSize: chrome.unit,
             lineHeight: Math.round(chrome.unit * 1.2),
-            opacity: def.unit ? 1 : 0,
+            opacity: coaching || def.unit ? 1 : 0,
           },
         ]}>
-        {def.unit || ' '}
+        {coaching ? `Target ${targetLabel(coaching)}` : def.unit || ' '}
       </Text>
     </Surface>
   );
