@@ -1,6 +1,6 @@
 import { getAiConfig, isAiConfigured } from '../config';
 import { estimateTokens } from '../limits';
-import { modelRequestFields, setModelClient } from '../model';
+import { modelRequestFields, setModelClient, toConverseMessages } from '../model';
 import { parseExplanation } from '../parse';
 import { costMicros, reserveMicros } from '../prices';
 import { containsPrivateData } from '../privacy';
@@ -40,6 +40,42 @@ test('AI stays off unless the switch and a model path are set', () => {
   expect(isAiConfigured()).toBe(true);
   process.env.NODE_ENV = 'production';
   expect(getAiConfig().fakeModel).toBe(false);
+});
+
+test('Converse turns keep user and assistant roles alternating', () => {
+  const first = toConverseMessages([
+    { role: 'user', text: 'The athlete opened this chat to set a goal.' },
+    { role: 'assistant', text: 'Tell me the goal in your own words. I can help write it and save it.' },
+    { role: 'user', text: 'I want to achieve 500m in 2' },
+  ]);
+  expect(first.map((message) => message.role)).toEqual(['user', 'assistant', 'user']);
+
+  const withoutGreeting = toConverseMessages([
+    { role: 'user', text: 'The athlete opened this chat to set a goal.' },
+    { role: 'user', text: 'I want to achieve 500m in 2' },
+  ]);
+  expect(withoutGreeting).toHaveLength(1);
+  expect(withoutGreeting[0]?.role).toBe('user');
+  expect(withoutGreeting[0]?.content).toHaveLength(2);
+
+  const afterTools = toConverseMessages([
+    { role: 'user', text: 'The athlete opened this chat to set a goal.' },
+    { role: 'assistant', text: 'Tell me the goal in your own words. I can help write it and save it.' },
+    { role: 'user', text: 'I want to achieve 500m in 2' },
+    {
+      role: 'assistant',
+      text: '',
+      toolCalls: [
+        { id: 'call-goals', name: 'read_goals', input: {} },
+        { id: 'call-activity', name: 'read_activity', input: {} },
+      ],
+    },
+    { role: 'tool', toolCallId: 'call-goals', name: 'read_goals', result: { text: '' } },
+    { role: 'tool', toolCallId: 'call-activity', name: 'read_activity', result: [] },
+  ]);
+  expect(afterTools.map((message) => message.role)).toEqual(['user', 'assistant', 'user', 'assistant', 'user']);
+  expect(afterTools[4]?.content).toHaveLength(2);
+  expect(afterTools[4]?.content.every((part) => 'toolResult' in part)).toBe(true);
 });
 
 test('Haiku turns thinking off and Nemotron turns reasoning off', () => {
