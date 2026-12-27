@@ -14,6 +14,8 @@ import {
   takeGoalsTurn,
 } from '../ai/goals';
 import { confirmGoalsBody, goalsTurnBody, safetyBody } from '../ai/goalsSchema';
+import { generateWorkouts } from '../ai/workouts';
+import { generateWorkoutsBody } from '../ai/workoutSchema';
 import { bandExplainBody, consentBody } from '../ai/schema';
 import { readAiUsage } from '../ai/spend';
 import { AccountError } from '../account/errors';
@@ -353,23 +355,29 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.get('/library', costly, async (_req, res) => {
     const items = await getAccountStore().listJsonDocuments(userOf(res), 'LIBRARY#');
     res.json({
-      workouts: items.map(({ sk, version, updatedAt, data }) => ({
-        id: sk.slice('LIBRARY#'.length),
-        version,
-        updatedAt,
-        workout: data,
-      })),
+      workouts: items.map(({ sk, version, updatedAt, data }) => {
+        const stored = data as { workout?: unknown; ai?: unknown } | null;
+        const wrapped = Boolean(stored && typeof stored === 'object' && stored.workout && stored.ai);
+        return {
+          id: sk.slice('LIBRARY#'.length),
+          version,
+          updatedAt,
+          workout: wrapped ? stored!.workout : data,
+          ai: wrapped ? stored!.ai : null,
+        };
+      }),
     });
   });
   router.put('/library/:id', costly, body(ACCOUNT_LIMITS.recordBody), async (req, res) => {
     const id = workoutId(req);
     const body = parse(libraryWorkoutBody, req.body);
     const version = body.version ?? null;
+    const stored = body.ai ? { workout: body.workout, ai: body.ai } : body.workout;
     res.json(
       await getAccountStore().putJsonDocument(
         userOf(res),
         libraryKey(id),
-        body.workout,
+        stored,
         version,
       ),
     );
@@ -451,6 +459,10 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.post('/ai/goals/turn', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(goalsTurnBody, req.body);
     res.json(await takeGoalsTurn(userOf(res), input));
+  });
+  router.post('/ai/workouts/generate', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const input = parse(generateWorkoutsBody, req.body ?? {});
+    res.json(await generateWorkouts(userOf(res), input));
   });
   router.delete('/ai/goals/conversation', costly, async (_req, res) => {
     await discardConversation(userOf(res));

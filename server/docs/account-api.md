@@ -26,7 +26,7 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `GET/PUT /api/layout` | Metric tile order |
 | `GET/PUT /api/training` | Training band state (`bands`, `since`, `applied`, `asking`) |
 | `POST/GET /api/training/band-changes` | Individual band change history |
-| `GET/PUT/DELETE /api/library/:id` | Full copies of the structured workouts the athlete built, including later AI workouts once those are saved the same way |
+| `GET/PUT/DELETE /api/library/:id` | Full copies of the structured workouts the athlete built. AI workouts also keep the draft beside the workout so a later band change can offer a pace update unless the athlete edited it |
 | `GET/DELETE /api/strava` | Whether Strava is linked on the account |
 | `POST /api/strava/upload` | Upload TCX using stored Strava tokens |
 | `GET /api/ai` | Whether AI is available, the user's consent, and usage |
@@ -36,6 +36,7 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `GET /api/goals` | Confirmed goals, any in-progress conversation, and whether AI is available |
 | `PUT /api/goals` | Confirms or later changes structured goals. Nothing is used until this succeeds |
 | `POST /api/ai/goals/turn` | One conversation turn. Reply: message, next question with optional quick answers, and goal fields so far |
+| `POST /api/ai/workouts/generate` | Three workout drafts from goals, bands and history. Code converts them, sets paces and names, and checks load limits. A failed check is retried once, then a built-in workout is offered |
 | `DELETE /api/ai/goals/conversation` | Drops an unfinished conversation and keeps confirmed goals |
 | `GET/PUT /api/safety` | Whether the athlete acknowledged the safety notice |
 
