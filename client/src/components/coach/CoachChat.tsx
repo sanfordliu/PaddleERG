@@ -278,7 +278,13 @@ const styles = StyleSheet.create({
     minHeight: 44,
     maxHeight: 120,
     paddingHorizontal: space.sm,
-    paddingVertical: space.sm,
+    // Equal inset around a 22px line keeps the placeholder centered in the 44px field.
+    paddingTop: 11,
+    paddingBottom: 11,
+    // react-native-web defaults TextInput to 14px, and iOS Safari zooms focused fields under 16px.
+    fontSize: 16,
+    lineHeight: 22,
+    textAlignVertical: 'center',
   },
   send: {
     minHeight: 44,
