@@ -5,18 +5,9 @@ import { requireUser } from '../account/auth';
 import { ACCOUNT_LIMITS, isStorageConfigured } from '../account/config';
 import { isAiConfigured } from '../ai/config';
 import { explainBands } from '../ai/explain';
-import {
-  discardConversation,
-  putGoals,
-  putSafety,
-  readGoalsState,
-  readSafety,
-  takeGoalsTurn,
-} from '../ai/goals';
-import { goalsTurnBody, putGoalsBody, safetyBody } from '../ai/goalsSchema';
+import { putSafety, readGoalsState, readSafety, saveGoalText } from '../ai/goals';
+import { goalTextBody, safetyBody } from '../ai/goalsSchema';
 import { chatBody, takeChatTurn } from '../ai/chat';
-import { generateWorkouts } from '../ai/workouts';
-import { generateWorkoutsBody } from '../ai/workoutSchema';
 import { chooseTodayWorkout } from '../ai/today';
 import { chooseTodayBody } from '../ai/todaySchema';
 import { bandExplainBody, consentBody } from '../ai/schema';
@@ -457,28 +448,16 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     });
   });
   router.put('/goals', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
-    const input = parse(putGoalsBody, req.body);
-    res.json(await putGoals(userOf(res), input));
-  });
-  router.post('/ai/goals/turn', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
-    const input = parse(goalsTurnBody, req.body);
-    res.json(await takeGoalsTurn(userOf(res), input));
+    const input = parse(goalTextBody, req.body);
+    res.json(await saveGoalText(userOf(res), input));
   });
   router.post('/ai/chat', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(chatBody, req.body);
     res.json(await takeChatTurn(userOf(res), input));
   });
-  router.post('/ai/workouts/generate', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
-    const input = parse(generateWorkoutsBody, req.body ?? {});
-    res.json(await generateWorkouts(userOf(res), input));
-  });
   router.post('/ai/workouts/today', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(chooseTodayBody, req.body ?? {});
     res.json(await chooseTodayWorkout(userOf(res), input));
-  });
-  router.delete('/ai/goals/conversation', costly, async (_req, res) => {
-    await discardConversation(userOf(res));
-    res.status(204).end();
   });
   router.get('/mcp', async (_req, res) => {
     const prefs = await readMcpPrefs(userOf(res));

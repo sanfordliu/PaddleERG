@@ -1,16 +1,13 @@
 import {
   BEST_EFFORT_DURATIONS,
-  BUILT_IN_WORKOUTS,
   HARD_SESSIONS_IN_7_DAYS,
   NEW_USER_MAX_SECONDS,
   NEW_USER_WORKOUTS,
   SESSION_LENGTH_HEADROOM,
   WEEKLY_TIME_HEADROOM,
-  checkLoadLimits,
   draftIntensity,
   type AiWorkoutDraft,
   type BestEffortDuration,
-  type BuiltInWorkout,
   type Feeling,
   type LoadContext,
   type LoadHistorySession,
@@ -258,13 +255,6 @@ export async function loadWorkoutBuildContext(
       feeling,
     },
   };
-}
-
-export function builtInOffers(load: LoadContext): BuiltInWorkout[] {
-  return BUILT_IN_WORKOUTS.filter((entry) => {
-    const result = checkLoadLimits(entry.workout, { ...load, intensity: entry.intensity });
-    return result.ok;
-  });
 }
 
 export function intensityForDraft(draft: AiWorkoutDraft, threshold: number | null) {

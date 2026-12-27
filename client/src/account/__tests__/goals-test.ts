@@ -17,36 +17,8 @@ jest.mock('expo-secure-store', () => ({
 import { Platform } from 'react-native';
 import { useAuthStore } from '@/src/store/authStore';
 import { accountApi } from '../api';
-import {
-  displayGoalValue,
-  EMPTY_GOALS,
-  goalsReadyToConfirm,
-  normalizeGoals,
-} from '../goals';
 
 beforeEach(() => mockMemory.clear());
-
-test('a summary is unused until it has a goal', () => {
-  expect(goalsReadyToConfirm(EMPTY_GOALS)).toBe(false);
-  expect(goalsReadyToConfirm({ ...EMPTY_GOALS, goal: 'Finish a 5 km paddle' })).toBe(true);
-  expect(displayGoalValue(null)).toBe('—');
-  expect(displayGoalValue(3)).toBe('3');
-});
-
-test('form text becomes structured goal fields', () => {
-  const goals = normalizeGoals({
-    ...EMPTY_GOALS,
-    goal: '  Finish a 5 km paddle  ',
-    daysPerWeek: 3,
-    minutesPerSession: 40,
-    experience: 'intermediate',
-    sport: 'Kayaking',
-    otherTraining: '  ',
-  });
-  expect(goals.goal).toBe('Finish a 5 km paddle');
-  expect(goals.otherTraining).toBeNull();
-  expect(normalizeGoals({ ...EMPTY_GOALS, daysPerWeek: 12, sport: 'Nope' as never }).daysPerWeek).toBeNull();
-});
 
 test('account goal helpers call the signed-in routes', async () => {
   Platform.OS = 'ios';
@@ -69,14 +41,13 @@ test('account goal helpers call the signed-in routes', async () => {
       headers: new Headers(),
       text: async () =>
         JSON.stringify({
-          confirmed: null,
+          text: 'Race a 5 km',
+          textVersion: 1,
+          textUpdatedAt: 1,
           version: 1,
           updatedAt: 1,
-          conversation: null,
           ai: { available: false, consent: false },
           acknowledged: true,
-          reply: null,
-          notice: null,
           enabled: false,
           hasToken: false,
           createdAt: null,
@@ -87,7 +58,6 @@ test('account goal helpers call the signed-in routes', async () => {
   }) as typeof fetch;
   try {
     await accountApi.getGoals('user-1');
-    await accountApi.putGoals('user-1', { goals: { ...EMPTY_GOALS, goal: 'Race' }, version: null });
     await accountApi.putGoals('user-1', { text: 'Race a 5 km', version: null });
     await accountApi.getSafety('user-1');
     await accountApi.putSafety('user-1');
@@ -101,4 +71,6 @@ test('account goal helpers call the signed-in routes', async () => {
   const joined = calls.map((c) => `${c.method} ${c.url}`).join('\n');
   expect(joined).toContain('/api/goals');
   expect(joined).toContain('/api/safety');
+  expect(joined).not.toContain('/api/ai/goals');
+  expect(joined).not.toContain('/api/ai/workouts/generate');
 });

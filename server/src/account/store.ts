@@ -41,12 +41,10 @@ import type { WorkoutChanges, WorkoutUpload } from './schema';
  *   PARTS#<id>#<upload>       Which chunks are stored, so checking an upload never reads them.
  *   USAGE                     Totals for the per-user limits, and the marker for a full delete.
  *   AI#prefs                  Whether the user turned AI explanations on.
- *   AICONV#goals              In-progress goals conversation. Removed after 30 days.
  *   AIDAY#<YYYY-MM-DD>        AI calls used that UTC day.
  *   AIUSE#<YYYY-MM>           AI spend that UTC month, in micros.
  *   AILOCK                    One in-flight AI call, with an expiry.
- *   GOALS#confirmed           Confirmed training goals. Kept until AI data or the account is deleted.
- *   GOALS#text                Free-form goal text. Migrated from confirmed goals on first read.
+ *   GOALS#text                Free-form goal text.
  *   SAFETY#prefs              Whether the athlete acknowledged the safety notice.
  *
  * App-wide AI spend uses pk `APP#ai` and sk `SPEND#<YYYY-MM>`. It is not user data.
@@ -82,8 +80,6 @@ export const libraryKey = (id: string) => `LIBRARY#${id}`;
 export const bandChangeKey = (kind: string, at: number) =>
   `BANDCHG#${kind}#${String(at).padStart(13, '0')}`;
 export const AI_PREFS_KEY = 'AI#prefs';
-export const GOALS_CONV_KEY = 'AICONV#goals';
-export const GOALS_KEY = 'GOALS#confirmed';
 export const GOAL_TEXT_KEY = 'GOALS#text';
 export const MCP_PREFS_KEY = 'MCP#prefs';
 export const mcpTokenPk = (hash: string) => `MCPTOKEN#${hash}`;

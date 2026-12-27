@@ -237,18 +237,11 @@ export const accountApi = {
   deleteAi: (userId: string) => request<void>(userId, '/ai', 'DELETE'),
 
   getGoals: (userId: string) => request<import('@/src/account/goals').GoalsState>(userId, '/goals'),
-  putGoals: (
-    userId: string,
-    body:
-      | { goals: import('@/src/account/goals').GoalDraft; version: number | null }
-      | { text: string; version: number | null }
-  ) =>
+  putGoals: (userId: string, body: { text: string; version: number | null }) =>
     request<{
-      confirmed?: import('@/src/account/goals').GoalDraft;
-      text?: string | null;
+      text: string | null;
       version: number;
       updatedAt: number;
-      textVersion?: number | null;
     }>(userId, '/goals', 'PUT', body),
   getSafety: (userId: string) => request<{ acknowledged: boolean }>(userId, '/safety'),
   putSafety: (userId: string) =>
