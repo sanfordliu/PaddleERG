@@ -257,16 +257,21 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (isWebClient()) {
         const legacy = await loadTokens();
         let sessionUser: SessionUser | null = loadSessionUser();
-        if (legacy?.accessToken && legacy.refreshToken) {
-          try {
-            sessionUser = await importAuthSession(legacy);
-            storeTokens(null);
-          } catch {
-            sessionUser = (await fetchAuthMe()) ?? sessionUser;
+        try {
+          if (legacy?.accessToken && legacy.refreshToken) {
+            try {
+              sessionUser = await importAuthSession(legacy);
+              storeTokens(null);
+            } catch {
+              sessionUser = (await fetchAuthMe()) ?? sessionUser;
+            }
+          } else if (!sessionUser) {
+            sessionUser = await fetchAuthMe();
+            if (sessionUser) storeSessionUser(sessionUser);
           }
-        } else if (!sessionUser) {
-          sessionUser = await fetchAuthMe();
-          if (sessionUser) storeSessionUser(sessionUser);
+        } catch {
+          // A failed session check must not leave the app waiting to start.
+          sessionUser = sessionUser ?? null;
         }
         set({ sessionUser, tokens: null, tokensLoaded: true });
       } else {

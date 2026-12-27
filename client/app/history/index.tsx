@@ -127,7 +127,7 @@ function History({ wide }: { wide: boolean }) {
       {loading && !workouts.length ? <Loading /> : null}
       {!loading && !error && empty ? (
         <Text variant="bodyLarge" style={styles.center}>
-          No workouts yet. Finish a workout and tap Save, and it shows up here.
+          No workouts yet. Finish a workout and it shows up here.
         </Text>
       ) : null}
       {cursor ? (

@@ -70,7 +70,7 @@ export default function EditWorkoutScreen() {
 
 function closeEditor() {
   if (router.canGoBack()) router.back();
-  else router.replace('/workouts');
+  else router.replace('/');
 }
 
 function WorkoutEditor({

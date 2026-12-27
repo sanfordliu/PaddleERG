@@ -98,7 +98,7 @@ export default function TodayWorkoutScreen() {
 
   const close = () => {
     if (router.canGoBack()) router.back();
-    else router.replace('/workouts');
+    else router.replace('/');
   };
 
   useEffect(() => {
