@@ -210,6 +210,7 @@ const versioned = z.strictObject({
 export const settingsBody = versioned.extend({
   shareOnSave: z.boolean().optional(),
   stravaSportType: z.string().min(1).max(64).optional(),
+  coachingAiDisclaimerAccepted: z.boolean().optional(),
 });
 
 export const profileBody = versioned.extend({

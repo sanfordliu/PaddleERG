@@ -102,7 +102,15 @@ export function createFakeServer() {
     const next = {
       version: (current?.version ?? 0) + 1,
       updatedAt: Date.now(),
-      data: body && key === 'settings' ? { shareOnSave: body.shareOnSave, stravaSportType: body.stravaSportType }
+      data: body && key === 'settings'
+        ? {
+            ...(current?.data && typeof current.data === 'object' ? (current.data as Record<string, unknown>) : {}),
+            ...(body.shareOnSave !== undefined ? { shareOnSave: body.shareOnSave } : {}),
+            ...(body.stravaSportType !== undefined ? { stravaSportType: body.stravaSportType } : {}),
+            ...(body.coachingAiDisclaimerAccepted !== undefined
+              ? { coachingAiDisclaimerAccepted: body.coachingAiDisclaimerAccepted }
+              : {}),
+          }
         : body && key === 'profile' ? { profile: body.profile, bands: body.bands, hrZones: body.hrZones }
         : body && key === 'layout' ? { tileIds: body.tileIds }
         : body && key === 'training' ? body
