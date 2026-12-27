@@ -9,6 +9,7 @@ import { ItemMenu } from '@/src/components/workouts/ItemMenu';
 import { NumberStepper } from '@/src/components/workouts/NumberStepper';
 import { StartBlocked } from '@/src/components/workouts/StartBlocked';
 import { StepCard } from '@/src/components/workouts/StepCard';
+import { builtInWorkout } from '@paddleerg/shared';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { space } from '@/src/theme';
 import {
@@ -44,10 +45,11 @@ export default function EditWorkoutScreen() {
   const { id } = useLocalSearchParams<{ id?: string }>();
   const hydrated = useWorkoutLibraryStore((s) => s.hydrated);
   const saved = useWorkoutLibraryStore((s) => s.workouts.find((w) => w.id === id));
+  const builtIn = id ? builtInWorkout(id)?.workout : undefined;
 
-  if (id && !hydrated) return null;
+  if (id && !saved && !builtIn && !hydrated) return null;
   // Keyed so that opening another workout starts from its own values.
-  return <WorkoutEditor key={id ?? 'new'} saved={saved} />;
+  return <WorkoutEditor key={id ?? 'new'} saved={saved} builtIn={builtIn} />;
 }
 
 function closeEditor() {
@@ -55,7 +57,13 @@ function closeEditor() {
   else router.replace('/workouts');
 }
 
-function WorkoutEditor({ saved }: { saved: StructuredWorkout | undefined }) {
+function WorkoutEditor({
+  saved,
+  builtIn,
+}: {
+  saved: StructuredWorkout | undefined;
+  builtIn: StructuredWorkout | undefined;
+}) {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const wide = width >= SIDE_PANEL_BREAKPOINT;
@@ -63,11 +71,12 @@ function WorkoutEditor({ saved }: { saved: StructuredWorkout | undefined }) {
   const deleteWorkout = useWorkoutLibraryStore((s) => s.deleteWorkout);
   const { blocked, start } = useStartWorkout();
 
+  const source = saved ?? builtIn;
   const [id] = useState(() => saved?.id ?? newWorkoutId());
-  const [name, setName] = useState(saved?.name ?? '');
-  const [skipLastRest, setSkipLastRest] = useState(saved?.skipLastRest ?? true);
+  const [name, setName] = useState(source?.name ?? '');
+  const [skipLastRest, setSkipLastRest] = useState(source?.skipLastRest ?? true);
   const [blocks, setBlocks] = useState<DraftBlock[]>(() =>
-    saved ? toDraft(saved.blocks) : [newRepeatBlock()]
+    source ? toDraft(source.blocks) : [newRepeatBlock()]
   );
   const [openStep, setOpenStep] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<'leave' | 'delete' | null>(null);

@@ -3,6 +3,9 @@ module.exports = {
   preset: 'ts-jest',
   testEnvironment: 'node',
   roots: ['<rootDir>/src'],
+  moduleNameMapper: {
+    '^@paddleerg/shared$': '<rootDir>/../shared/src/index.ts',
+  },
   testMatch: ['**/__tests__/**/*-test.ts', '**/?(*.)+(spec|test).ts'],
   collectCoverageFrom: [
     'src/strava/**/*.ts',

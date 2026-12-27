@@ -5,6 +5,9 @@
     "paths": {
       "@/*": [
         "./*"
+      ],
+      "@paddleerg/shared": [
+        "../shared/src/index.ts"
       ]
     },
     "types": ["web-bluetooth", "jest"]
