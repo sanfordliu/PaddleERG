@@ -237,8 +237,15 @@ export const bandChangeBody = versioned.extend({
   change: z.unknown(),
 });
 
+const libraryAi = z.strictObject({
+  draft: z.unknown(),
+  edited: z.boolean(),
+  thresholdPaceSecondsPer500m: z.number().min(60).max(900).nullable(),
+});
+
 export const libraryWorkoutBody = versioned.extend({
   workout: z.unknown(),
+  ai: libraryAi.nullable().optional(),
 });
 
 export const stravaUploadBody = z.strictObject({

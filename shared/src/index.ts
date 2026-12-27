@@ -47,3 +47,22 @@ export {
   isBuiltInWorkoutId,
   type BuiltInWorkout,
 } from './builtInWorkouts';
+
+export {
+  AI_EFFORTS,
+  AI_WORKOUT_LIMITS,
+  PACE_BAND_MID,
+  aiWorkoutName,
+  convertAiDraft,
+  draftIntensity,
+  midBandPace,
+  parseAiDraft,
+  workoutMatchesDraft,
+  type AiDraftBlock,
+  type AiDraftStep,
+  type AiEffort,
+  type AiEndsBy,
+  type AiWorkoutDraft,
+  type ConvertDraftOptions,
+  type ConvertDraftResult,
+} from './aiWorkout';

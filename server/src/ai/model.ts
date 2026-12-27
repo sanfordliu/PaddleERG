@@ -57,6 +57,11 @@ export async function checkBedrockIdentity(): Promise<{ ok: boolean; arn: string
 class FakeModel implements ModelClient {
   async complete(request: ModelRequest): Promise<ModelReply> {
     const goals = request.system.includes('goals conversation');
+    const workouts = request.system.includes('design paddle-erg workouts');
+    const easy = (seconds: number, why: string) => ({
+      blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: seconds }] }],
+      why,
+    });
     const text = goals
       ? JSON.stringify({
           message: 'Thanks. I have enough to summarise this goal.',
@@ -74,12 +79,33 @@ class FakeModel implements ModelClient {
             sport: null,
           },
         })
-      : JSON.stringify({
-          meaning: 'These bands describe easy through hard paddling from the calculated threshold.',
-          basedOn: 'Code worked out the numbers from saved workouts and your profile.',
-          improve: 'A hard effort of 10 minutes or more would make the pace bands more reliable.',
-          oddWorkout: null,
-        });
+      : workouts
+        ? JSON.stringify({
+            workouts: [
+              easy(20 * 60, 'An easy session that fits a new training week.'),
+              {
+                blocks: [
+                  { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 300 }] },
+                  {
+                    repeat: 4,
+                    steps: [
+                      { effort: 'steady', endsBy: 'time', amount: 180 },
+                      { effort: 'rest', endsBy: 'time', amount: 60 },
+                    ],
+                  },
+                  { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 180 }] },
+                ],
+                why: 'Steady repeats with easy paddling around them.',
+              },
+              easy(15 * 60, 'A shorter easy session.'),
+            ],
+          })
+        : JSON.stringify({
+            meaning: 'These bands describe easy through hard paddling from the calculated threshold.',
+            basedOn: 'Code worked out the numbers from saved workouts and your profile.',
+            improve: 'A hard effort of 10 minutes or more would make the pace bands more reliable.',
+            oddWorkout: null,
+          });
     return {
       text,
       inputTokens: Math.min(AI_LIMITS.maxInputTokens, Math.ceil(request.user.length / 4) + 80),

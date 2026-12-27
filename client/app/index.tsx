@@ -41,6 +41,7 @@ export default function WorkoutScreen() {
   const { width, height } = useWindowDimensions();
   const stackHeader = width < HEADER_STACK_BREAKPOINT;
   const coachVisible = useCoachVisible();
+  const leadIn = useWorkoutStore((s) => s.leadIn);
   useWorkoutEffects();
   const connection = useWorkoutStore((s) => s.connection);
   const hrConnection = useWorkoutStore((s) => s.hrConnection);
@@ -146,8 +147,6 @@ export default function WorkoutScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [awaitingShareReady, stravaConnected, sessionSaved, shareOnSave]);
 
-  if (coachVisible) return <CoachScreen />;
-
   const save = async (effortRating: number | null) => {
     clearShareStatus();
     setSaving(true);
@@ -159,7 +158,7 @@ export default function WorkoutScreen() {
     }
   };
 
-  const showLibrary = phase === 'idle';
+  const showLibrary = phase === 'idle' && !leadIn;
   const showWorkoutGroup =
     connected || showLibrary || canResume || workoutActive || workoutPaused;
 
@@ -201,7 +200,7 @@ export default function WorkoutScreen() {
                     onPress={resumeWorkout}
                   />
                 ) : null}
-                {connected && !workoutInProgress && !workoutFinished ? (
+                {connected && !workoutInProgress && !workoutFinished && !leadIn ? (
                   <IconButton
                     icon="play"
                     mode="contained"
@@ -295,9 +294,11 @@ export default function WorkoutScreen() {
           />
         ) : null}
 
-        {phase === 'idle' ? <ImportNotice /> : null}
+        {phase === 'idle' && !leadIn ? <ImportNotice /> : null}
 
-        {phase === 'idle' || (workoutFinished && sessionSaved) ? <BandNotice /> : null}
+        {((phase === 'idle' && !leadIn) || (workoutFinished && sessionSaved)) ? <BandNotice /> : null}
+
+        {coachVisible ? <CoachScreen /> : null}
 
         {summaryOnly ? null : (
           <View style={styles.board}>

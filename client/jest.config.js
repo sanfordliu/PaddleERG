@@ -19,6 +19,8 @@ module.exports = {
     'src/workouts/core/**/*.ts',
     '!src/workouts/core/format.ts',
     'src/workouts/draft.ts',
+    'src/workouts/loadCheck.ts',
+    'src/store/workoutLibraryStore.ts',
     'src/workouts/targetStatus.ts',
     '!**/__tests__/**',
     '!**/*.d.ts',

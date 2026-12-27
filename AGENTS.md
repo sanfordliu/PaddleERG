@@ -1,7 +1,7 @@
 # paddleerg monorepo
 
 - **`client/`** — Expo / React Native app. See [`client/AGENTS.md`](client/AGENTS.md) for Expo conventions.
-- **`shared/`** — Workout format, validator, totals, load limits and built-in workouts. Plain TypeScript with no React Native imports, used by the client and the server.
+- **`shared/`** — Workout format, validator, totals, load limits, built-in workouts and AI draft conversion. Plain TypeScript with no React Native imports, used by the client and the server.
 - **`server/`** — Strava OAuth API (Express; also serves the web export in production). Secrets only in `server/.env` or Lightsail env (never client / `EXPO_PUBLIC_*`).
 - **`infra/lightsail/`** — Terraform + `deploy.sh` for AWS Lightsail Containers (`paddleerg`).
 - **`infra/cognito/`** — Separate Terraform root for the Cognito user pool. It cannot read or change Lightsail.
