@@ -15,6 +15,8 @@ import { Button, Text, useTheme } from 'react-native-paper';
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { refreshLibraryFromAccount } from '@/src/account/libraryAccount';
 import type { PlanState } from '@/src/account/plan';
+import { WaitingDots } from '@/src/components/coach/WaitingDots';
+import { assistantReplyWaiting } from '@/src/components/coach/waiting';
 import { formatPace } from '@/src/metrics/catalog';
 import { currentUserId } from '@/src/store/authStore';
 import { space } from '@/src/theme';
@@ -174,6 +176,7 @@ function CoachThread({
           contentContainerStyle={styles.listContent}>
           {({ message }) => {
             const mine = message.role === 'user';
+            const waiting = assistantReplyWaiting(message);
             return (
               <MessagePrimitive.Root
                 style={[
@@ -184,15 +187,19 @@ function CoachThread({
                     borderColor: theme.colors.outlineVariant,
                   },
                 ]}>
-                <MessagePrimitive.Parts>
-                  {({ part }) =>
-                    part.type === 'text' ? (
-                      <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
-                        {part.text}
-                      </Text>
-                    ) : null
-                  }
-                </MessagePrimitive.Parts>
+                {waiting ? (
+                  <WaitingDots color={theme.colors.onSurfaceVariant} />
+                ) : (
+                  <MessagePrimitive.Parts>
+                    {({ part }) =>
+                      part.type === 'text' ? (
+                        <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
+                          {part.text}
+                        </Text>
+                      ) : null
+                    }
+                  </MessagePrimitive.Parts>
+                )}
               </MessagePrimitive.Root>
             );
           }}
