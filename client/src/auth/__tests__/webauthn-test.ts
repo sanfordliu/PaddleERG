@@ -1,5 +1,8 @@
 import {
   credentialToJson,
+  MISSING_PASSKEY_REQUEST_OPTIONS,
+  NO_PASSKEY_ON_ACCOUNT,
+  passkeyOptionsFromSignInResult,
   passkeyRequestFromChallenge,
   toCreationOptions,
   toRequestOptions,
@@ -51,6 +54,51 @@ describe('webauthn helpers', () => {
     expect(
       passkeyRequestFromChallenge({ CREDENTIAL_REQUEST_OPTIONS: '{"challenge":"abc"}' })
     ).toBe('{"challenge":"abc"}');
-    expect(() => passkeyRequestFromChallenge({})).toThrow(/passkey request options/);
+    expect(() => passkeyRequestFromChallenge({})).toThrow(MISSING_PASSKEY_REQUEST_OPTIONS);
+  });
+
+  test('explains when Cognito offers no passkey for the account', () => {
+    expect(() =>
+      passkeyOptionsFromSignInResult({
+        challengeName: 'SELECT_CHALLENGE',
+        challengeParameters: {},
+        availableChallenges: ['PASSWORD_SRP', 'PASSWORD', 'EMAIL_OTP'],
+      })
+    ).toThrow(NO_PASSKEY_ON_ACCOUNT);
+    expect(() =>
+      passkeyOptionsFromSignInResult({
+        challengeName: 'SELECT_CHALLENGE',
+        challengeParameters: {},
+      })
+    ).toThrow(NO_PASSKEY_ON_ACCOUNT);
+  });
+
+  test('keeps a missing-options error when WEB_AUTHN was expected', () => {
+    expect(
+      passkeyOptionsFromSignInResult({
+        challengeName: 'WEB_AUTHN',
+        challengeParameters: { CREDENTIAL_REQUEST_OPTIONS: '{"challenge":"abc"}' },
+      })
+    ).toBe('{"challenge":"abc"}');
+    expect(() =>
+      passkeyOptionsFromSignInResult({
+        challengeName: 'WEB_AUTHN',
+        challengeParameters: {},
+      })
+    ).toThrow(MISSING_PASSKEY_REQUEST_OPTIONS);
+    expect(() =>
+      passkeyOptionsFromSignInResult({
+        challengeName: 'SELECT_CHALLENGE',
+        challengeParameters: {},
+        availableChallenges: ['WEB_AUTHN', 'PASSWORD'],
+      })
+    ).toThrow(MISSING_PASSKEY_REQUEST_OPTIONS);
+    expect(
+      passkeyOptionsFromSignInResult({
+        challengeName: 'SELECT_CHALLENGE',
+        challengeParameters: { CREDENTIAL_REQUEST_OPTIONS: '{"challenge":"abc"}' },
+        availableChallenges: ['WEB_AUTHN', 'PASSWORD'],
+      })
+    ).toBe('{"challenge":"abc"}');
   });
 });

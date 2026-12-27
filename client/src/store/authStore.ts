@@ -32,7 +32,7 @@ import {
   type SessionUser,
 } from '@/src/auth/api';
 import { authAuthorizeUrl, HIDDEN_AUTH_METHODS, type SocialProvider } from '@/src/auth/config';
-import { createPasskey, getPasskey, passkeyRequestFromChallenge } from '@/src/auth/webauthn';
+import { createPasskey, getPasskey, passkeyOptionsFromSignInResult } from '@/src/auth/webauthn';
 
 const TOKEN_KEY = 'paddleerg-auth-tokens';
 /** Set when this tab starts social sign-in so a foreign sid link cannot claim a session. */
@@ -405,7 +405,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       if (!isChallengeResult(result)) {
         throw new Error('Passkey sign-in is not available for this account');
       }
-      const credential = await getPasskey(passkeyRequestFromChallenge(result.challengeParameters ?? {}));
+      const credential = await getPasskey(passkeyOptionsFromSignInResult(result));
       const signedIn = await applySignIn(
         await completePasskeySignIn(email, result.session, credential)
       );

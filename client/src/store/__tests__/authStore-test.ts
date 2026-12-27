@@ -9,6 +9,9 @@ const mockSignInPassword = jest.fn();
 const mockStartPasskeyRegistration = jest.fn();
 const mockCompletePasskeyRegistration = jest.fn();
 const mockCreatePasskey = jest.fn();
+const mockStartPasskeySignIn = jest.fn();
+const mockCompletePasskeySignIn = jest.fn();
+const mockGetPasskey = jest.fn();
 jest.mock('@/src/auth/api', () => ({
   ...jest.requireActual('@/src/auth/api'),
   refreshAuthTokens: (...args: unknown[]) => mockRefresh(...args),
@@ -17,12 +20,14 @@ jest.mock('@/src/auth/api', () => ({
   signInWithPassword: (...args: unknown[]) => mockSignInPassword(...args),
   startPasskeyRegistration: (...args: unknown[]) => mockStartPasskeyRegistration(...args),
   completePasskeyRegistration: (...args: unknown[]) => mockCompletePasskeyRegistration(...args),
+  startPasskeySignIn: (...args: unknown[]) => mockStartPasskeySignIn(...args),
+  completePasskeySignIn: (...args: unknown[]) => mockCompletePasskeySignIn(...args),
   signOutRemote: async () => {},
 }));
 jest.mock('@/src/auth/webauthn', () => ({
+  ...jest.requireActual('@/src/auth/webauthn'),
   createPasskey: (...args: unknown[]) => mockCreatePasskey(...args),
-  getPasskey: jest.fn(),
-  passkeyRequestFromChallenge: jest.fn(),
+  getPasskey: (...args: unknown[]) => mockGetPasskey(...args),
 }));
 const mockStored = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
@@ -49,6 +54,9 @@ beforeEach(() => {
   mockStartPasskeyRegistration.mockReset();
   mockCompletePasskeyRegistration.mockReset();
   mockCreatePasskey.mockReset();
+  mockStartPasskeySignIn.mockReset();
+  mockCompletePasskeySignIn.mockReset();
+  mockGetPasskey.mockReset();
   mockStored.clear();
   useAuthStore.setState({
     tokens: null,
@@ -93,6 +101,37 @@ test('password sign-in does not leave a leftover Signed in status', async () => 
   await auth().signInPassword('a@b.c', 'Abcdefg1');
   expect(auth().tokens?.accessToken).toBe('a');
   expect(auth().status).toBeNull();
+});
+
+test('passkey sign-in explains when the account has no passkey', async () => {
+  mockStartPasskeySignIn.mockResolvedValue({
+    status: 'challenge',
+    challengeName: 'SELECT_CHALLENGE',
+    session: 'sess',
+    challengeParameters: {},
+    availableChallenges: ['PASSWORD_SRP', 'PASSWORD', 'EMAIL_OTP'],
+  });
+  await expect(auth().signInPasskey('a@b.c')).rejects.toThrow(
+    'This account has no passkey yet. Sign in another way, then add a passkey.'
+  );
+  expect(auth().error).toBe(
+    'This account has no passkey yet. Sign in another way, then add a passkey.'
+  );
+  expect(mockGetPasskey).not.toHaveBeenCalled();
+});
+
+test('passkey sign-in keeps a missing-options error for WEB_AUTHN', async () => {
+  mockStartPasskeySignIn.mockResolvedValue({
+    status: 'challenge',
+    challengeName: 'WEB_AUTHN',
+    session: 'sess',
+    challengeParameters: {},
+  });
+  await expect(auth().signInPasskey('a@b.c')).rejects.toThrow(
+    'Cognito did not return passkey request options'
+  );
+  expect(auth().error).toBe('Cognito did not return passkey request options');
+  expect(mockGetPasskey).not.toHaveBeenCalled();
 });
 
 test('registers a passkey with the native access token', async () => {
