@@ -1,57 +1,92 @@
-import { StyleSheet, View } from 'react-native';
+import { useEffect } from 'react';
+import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, IconButton, Text, useTheme } from 'react-native-paper';
+import { IconButton, Text, useTheme } from 'react-native-paper';
 import { ConnectButton } from '@/src/components/ConnectButton';
 import { Notice } from '@/src/components/Notice';
+import { WorkoutsLibrary } from '@/src/components/workouts/WorkoutsLibrary';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
-import { workoutScreenHref } from '@/src/workouts/freePaddle';
+import { useFinishNotice } from '@/src/workouts/finishNotice';
 
 export default function HomeScreen() {
   const theme = useTheme();
+  const { width } = useWindowDimensions();
+  const compactHeader = width < 700;
   const connection = useWorkoutStore((s) => s.connection);
   const hrConnection = useWorkoutStore((s) => s.hrConnection);
   const error = useWorkoutStore((s) => s.error);
   const clearError = useWorkoutStore((s) => s.clearError);
-  const reconnecting = connection === 'reconnecting';
-  const hrReconnecting = hrConnection === 'reconnecting';
+  const phase = useWorkoutStore((s) => s.phase);
+  const leadIn = useWorkoutStore((s) => s.leadIn);
+  const finished = useFinishNotice((s) => s.text);
+  const clearFinished = useFinishNotice((s) => s.setText);
+
+  useEffect(() => {
+    if (phase !== 'idle' || leadIn) router.replace('/workout');
+  }, [phase, leadIn]);
 
   return (
     <SafeAreaView
       style={[styles.safe, { backgroundColor: theme.colors.background }]}
       edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.shell}>
-        <View style={styles.brandRow}>
-          <IconButton
-            icon="kayaking"
-            size={26}
-            iconColor={theme.colors.onBackground}
-            style={styles.brandIcon}
-          />
-          <Text
-            variant="headlineSmall"
-            style={[styles.brand, { color: theme.colors.onBackground }]}>
-            paddleerg
-          </Text>
+        <View style={[styles.header, compactHeader && styles.headerStacked]}>
+          <View style={styles.brandRow}>
+            <IconButton
+              icon="kayaking"
+              size={26}
+              iconColor={theme.colors.onBackground}
+              style={styles.brandIcon}
+            />
+            <Text
+              variant="headlineSmall"
+              style={[styles.brand, { color: theme.colors.onBackground }]}>
+              paddleerg
+            </Text>
+            {compactHeader ? (
+              <IconButton
+                icon="cog-outline"
+                mode="contained-tonal"
+                iconColor={theme.colors.onSurface}
+                accessibilityLabel="Settings"
+                onPress={() => router.push('/settings')}
+                style={styles.settingsEnd}
+              />
+            ) : null}
+          </View>
+          <View style={styles.headerActions}>
+            <ConnectButton
+              kind="erg"
+              label={connection === 'reconnecting' ? 'Choose ERG' : 'Connect ERG'}
+              connectedLabel="ERG connected"
+            />
+            <ConnectButton
+              kind="hr"
+              label={hrConnection === 'reconnecting' ? 'Choose HR' : 'Connect HR'}
+              connectedLabel="HR connected"
+            />
+            {compactHeader ? null : (
+              <IconButton
+                icon="cog-outline"
+                mode="contained-tonal"
+                iconColor={theme.colors.onSurface}
+                accessibilityLabel="Settings"
+                onPress={() => router.push('/settings')}
+              />
+            )}
+          </View>
         </View>
 
         {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
+        {finished ? (
+          <Notice tone="success" message={finished} onDismiss={() => clearFinished(null)} />
+        ) : null}
 
-        <View style={styles.actions}>
-          <ConnectButton kind="erg" label={reconnecting ? 'Choose ERG' : 'Connect ERG'} />
-          <ConnectButton kind="hr" label={hrReconnecting ? 'Choose HR' : 'Connect HR'} />
-          <Button
-            mode="contained"
-            icon="play"
-            buttonColor={theme.colors.tertiary}
-            textColor={theme.colors.onTertiary}
-            contentStyle={styles.startContent}
-            accessibilityLabel="Start workout"
-            onPress={() => router.push(workoutScreenHref())}>
-            Start workout
-          </Button>
-        </View>
+        <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+          <WorkoutsLibrary />
+        </ScrollView>
       </View>
     </SafeAreaView>
   );
@@ -65,17 +100,19 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.lg,
     paddingTop: space.sm,
     paddingBottom: space.md,
-    gap: space.lg,
+    gap: space.md,
   },
+  header: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  headerStacked: { flexDirection: 'column', alignItems: 'stretch' },
   brandRow: { flexDirection: 'row', alignItems: 'center', marginLeft: -8 },
   brandIcon: { margin: 0 },
   brand: { fontWeight: '800', letterSpacing: -0.4 },
-  actions: {
-    width: '100%',
-    maxWidth: 420,
-    alignSelf: 'center',
-    gap: space.md,
-    marginTop: space.xl,
-  },
-  startContent: { minHeight: 48 },
+  settingsEnd: { marginLeft: 'auto' },
+  headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },
+  scroll: { paddingBottom: space.lg },
 });

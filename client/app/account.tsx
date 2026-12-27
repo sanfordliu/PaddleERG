@@ -74,7 +74,7 @@ export default function AccountScreen() {
           <Button
             mode="contained-tonal"
             icon="history"
-            onPress={() => router.push({ pathname: '/workout', params: { tab: 'history' } })}>
+            onPress={() => router.push('/history')}>
             History
           </Button>
         ) : null}

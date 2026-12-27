@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Button, IconButton, Text, TouchableRipple, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
-import { StartBlocked } from '@/src/components/workouts/StartBlocked';
 import { useAccountStore } from '@/src/account/accountStore';
 import { apiUrl } from '@/src/strava/config';
 import { currentUserId } from '@/src/store/authStore';
@@ -12,8 +11,8 @@ import { useTrainingStore } from '@/src/store/trainingStore';
 import { BUILT_IN_WORKOUTS, convertAiDraft, workoutMatchesDraft } from '@paddleerg/shared';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { space } from '@/src/theme';
-import type { StructuredWorkout } from '@/src/workouts/core/format';
 import { totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
+import { FREE_PADDLE_NAME } from '@/src/workouts/freePaddle';
 import { useStartWorkout } from '@/src/workouts/useStartWorkout';
 
 const TWO_COLUMN_BREAKPOINT = 900;
@@ -26,7 +25,8 @@ export function WorkoutsLibrary() {
   const workouts = useWorkoutLibraryStore((s) => s.workouts);
   const unreadable = useWorkoutLibraryStore((s) => s.unreadable.length);
   const hydrated = useWorkoutLibraryStore((s) => s.hydrated);
-  const { blocked, start } = useStartWorkout();
+  const { blocked, start, startFreePaddle } = useStartWorkout();
+  const canStart = blocked == null;
 
   return (
     <View style={styles.column}>
@@ -34,21 +34,15 @@ export function WorkoutsLibrary() {
         mode="contained"
         icon="plus"
         contentStyle={styles.newButton}
-        style={wide ? styles.newButtonWide : null}
+        style={wide ? styles.newButtonWide : styles.newButtonFull}
         onPress={() => router.push('/workouts/edit')}>
         New workout
       </Button>
-      <Button
-        mode="contained-tonal"
-        icon="calendar-today"
-        contentStyle={styles.newButton}
-        style={wide ? styles.newButtonWide : null}
-        onPress={() => router.push('/workouts/today')}>
-        Choose today’s workout
-      </Button>
       <CreateAiButton wide={wide} />
       <PaceUpdateNotice />
-      <StartBlocked reason={blocked} />
+      {blocked === 'session' ? (
+        <Notice message="Finish the current workout before starting another." />
+      ) : null}
       {unreadable > 0 ? (
         <Notice
           tone="warning"
@@ -56,51 +50,55 @@ export function WorkoutsLibrary() {
         />
       ) : null}
 
-      <Text variant="titleSmall" style={{ color: theme.colors.secondary }}>
-        Built-in
+      <Text variant="titleSmall" style={{ color: theme.colors.onSurfaceVariant }}>
+        Workouts
       </Text>
       <View style={styles.list}>
+        <WorkoutCard
+          name={FREE_PADDLE_NAME}
+          lines={['Just start paddling', 'No steps or targets']}
+          wide={wide}
+          canStart={canStart}
+          onStart={startFreePaddle}
+        />
         {BUILT_IN_WORKOUTS.map(({ workout }) => (
           <WorkoutCard
             key={workout.id}
-            workout={workout}
+            name={workout.name}
+            lines={[workoutDescription(workout), totalsLabel(workout)]}
             wide={wide}
-            canStart={blocked == null}
+            canStart={canStart}
             onStart={() => start(workout)}
+            onOpen={() =>
+              router.push({ pathname: '/workouts/edit', params: { id: workout.id } })
+            }
+          />
+        ))}
+        {workouts.map((workout) => (
+          <WorkoutCard
+            key={workout.id}
+            name={workout.name}
+            lines={[workoutDescription(workout), totalsLabel(workout)]}
+            wide={wide}
+            canStart={canStart}
+            onStart={() => start(workout)}
+            onOpen={() =>
+              router.push({ pathname: '/workouts/edit', params: { id: workout.id } })
+            }
           />
         ))}
       </View>
-      <Text variant="bodySmall" style={[styles.hint, { color: theme.colors.onSurfaceVariant }]}>
-        Tap a built-in workout to save a copy you can edit. The original stays here.
-      </Text>
-
-      {workouts.length > 0 ? (
-        <>
-          <Text variant="titleSmall" style={{ color: theme.colors.secondary }}>
-            Saved
-          </Text>
-          <View style={styles.list}>
-            {workouts.map((workout) => (
-              <WorkoutCard
-                key={workout.id}
-                workout={workout}
-                wide={wide}
-                canStart={blocked == null}
-                onStart={() => start(workout)}
-              />
-            ))}
-          </View>
-          <Text
-            variant="bodySmall"
-            style={[styles.hint, { color: theme.colors.onSurfaceVariant }]}>
-            Tap a workout to edit it. Tap the green button to start it.
-          </Text>
-        </>
-      ) : hydrated ? (
-        <Text variant="bodyLarge" style={styles.hint}>
+      {workouts.length === 0 && hydrated ? (
+        <Text variant="bodySmall" style={[styles.hint, { color: theme.colors.onSurfaceVariant }]}>
           No saved workouts yet. Tap New workout to build one from steps and repeats.
         </Text>
       ) : null}
+      <Text
+        accessibilityRole="link"
+        onPress={() => router.push('/history')}
+        style={[styles.history, { color: theme.colors.onSurfaceVariant }]}>
+        History
+      </Text>
     </View>
   );
 }
@@ -129,7 +127,7 @@ function CreateAiButton({ wide }: { wide: boolean }) {
       mode="contained-tonal"
       icon="auto-fix"
       contentStyle={styles.newButton}
-      style={wide ? styles.newButtonWide : null}
+      style={wide ? styles.newButtonWide : styles.newButtonFull}
       onPress={() => router.push({ pathname: '/coach', params: { intent: 'workout' } })}>
       Create with AI
     </Button>
@@ -182,17 +180,33 @@ function PaceUpdateNotice() {
 }
 
 function WorkoutCard({
-  workout,
+  name,
+  lines,
   wide,
   canStart,
   onStart,
+  onOpen,
 }: {
-  workout: StructuredWorkout;
+  name: string;
+  lines: string[];
   wide: boolean;
   canStart: boolean;
   onStart: () => void;
+  onOpen?: () => void;
 }) {
   const theme = useTheme();
+  const body = (
+    <View style={styles.cardTextInner}>
+      <Text variant="titleMedium" style={styles.name}>
+        {name}
+      </Text>
+      {lines.map((line) => (
+        <Text key={line} variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+          {line}
+        </Text>
+      ))}
+    </View>
+  );
   return (
     <View
       style={[
@@ -200,31 +214,25 @@ function WorkoutCard({
         wide ? styles.cardWide : null,
         { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
       ]}>
-      <TouchableRipple
-        style={styles.cardText}
-        accessibilityRole="button"
-        accessibilityLabel={`Edit ${workout.name}`}
-        onPress={() => router.push({ pathname: '/workouts/edit', params: { id: workout.id } })}>
-        <View style={styles.cardTextInner}>
-          <Text variant="titleMedium" style={styles.name}>
-            {workout.name}
-          </Text>
-          <Text variant="bodyMedium" numberOfLines={2}>
-            {workoutDescription(workout)}
-          </Text>
-          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-            {totalsLabel(workout)}
-          </Text>
-        </View>
-      </TouchableRipple>
+      {onOpen ? (
+        <TouchableRipple
+          style={styles.cardText}
+          accessibilityRole="button"
+          accessibilityLabel={`Edit ${name}`}
+          onPress={onOpen}>
+          {body}
+        </TouchableRipple>
+      ) : (
+        <View style={styles.cardText}>{body}</View>
+      )}
       <IconButton
         icon="play"
         mode="contained"
-        size={28}
-        containerColor={theme.colors.tertiary}
-        iconColor={theme.colors.onTertiary}
+        size={22}
+        containerColor={canStart ? theme.colors.primary : theme.colors.secondaryContainer}
+        iconColor={canStart ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
         disabled={!canStart}
-        accessibilityLabel={`Start ${workout.name}`}
+        accessibilityLabel={`Start ${name}`}
         onPress={onStart}
       />
     </View>
@@ -237,23 +245,24 @@ const styles = StyleSheet.create({
     maxWidth: 1100,
     alignSelf: 'center',
     gap: space.md,
-    paddingHorizontal: space.sm,
   },
   newButton: { minHeight: 48 },
-  newButtonWide: { alignSelf: 'flex-start', minWidth: 240 },
+  newButtonWide: { alignSelf: 'flex-start', minWidth: 220 },
+  newButtonFull: { alignSelf: 'stretch' },
   list: { flexDirection: 'row', flexWrap: 'wrap', gap: space.md },
   card: {
     width: '100%',
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
-    borderRadius: 12,
+    borderRadius: 16,
     overflow: 'hidden',
     paddingRight: space.sm,
   },
-  cardWide: { width: '49%' },
+  cardWide: { width: '48.5%' },
   cardText: { flex: 1 },
   cardTextInner: { paddingVertical: space.md, paddingHorizontal: space.lg, gap: 2 },
   name: { fontWeight: '700' },
-  hint: { textAlign: 'center', paddingVertical: space.lg },
+  hint: { textAlign: 'center' },
+  history: { textAlign: 'center', fontWeight: '700', paddingVertical: space.lg },
 });

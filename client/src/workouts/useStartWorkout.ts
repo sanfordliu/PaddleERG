@@ -9,17 +9,28 @@ export function useStartWorkout(): {
   /** Why a workout cannot start now, or null if it can. */
   blocked: 'erg' | 'session' | null;
   start: (workout: StructuredWorkout) => void;
+  startFreePaddle: () => void;
 } {
   const connected = useWorkoutStore((s) => s.connection === 'connected');
   const idle = useWorkoutStore((s) => s.phase === 'idle');
+  const leadIn = useWorkoutStore((s) => s.leadIn);
   const startStructuredWorkout = useWorkoutStore((s) => s.startStructuredWorkout);
+  const startWorkout = useWorkoutStore((s) => s.startWorkout);
+  const openLive = () => router.push('/workout');
   return {
-    blocked: !idle ? 'session' : !connected ? 'erg' : null,
+    blocked: !idle || leadIn ? 'session' : !connected ? 'erg' : null,
     start: (workout) => {
       void useSafetyGate.getState().requestStart(() => {
         primeCues();
         startStructuredWorkout(workout);
-        router.dismissTo('/workout');
+        openLive();
+      });
+    },
+    startFreePaddle: () => {
+      void useSafetyGate.getState().requestStart(() => {
+        primeCues();
+        startWorkout();
+        openLive();
       });
     },
   };
