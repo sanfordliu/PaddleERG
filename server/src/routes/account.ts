@@ -14,6 +14,7 @@ import {
   takeGoalsTurn,
 } from '../ai/goals';
 import { goalsTurnBody, putGoalsBody, safetyBody } from '../ai/goalsSchema';
+import { chatBody, takeChatTurn } from '../ai/chat';
 import { generateWorkouts } from '../ai/workouts';
 import { generateWorkoutsBody } from '../ai/workoutSchema';
 import { chooseTodayWorkout } from '../ai/today';
@@ -462,6 +463,10 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.post('/ai/goals/turn', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(goalsTurnBody, req.body);
     res.json(await takeGoalsTurn(userOf(res), input));
+  });
+  router.post('/ai/chat', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const input = parse(chatBody, req.body);
+    res.json(await takeChatTurn(userOf(res), input));
   });
   router.post('/ai/workouts/generate', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(generateWorkoutsBody, req.body ?? {});

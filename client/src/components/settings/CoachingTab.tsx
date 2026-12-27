@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { Button, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { useAccountStore } from '@/src/account/accountStore';
@@ -16,6 +16,7 @@ const CONSENT =
 /** Free-form goal, AI consent, and the two coaching actions. */
 export function CoachingTab() {
   const theme = useTheme();
+  const focused = useIsFocused();
   useAuthStore((s) => s.sessionUser);
   useAuthStore((s) => s.tokens);
   const userId = currentUserId();
@@ -45,7 +46,7 @@ export function CoachingTab() {
   useEffect(() => {
     let active = true;
     void (async () => {
-      if (!userId || !live) return;
+      if (!focused || !userId || !live) return;
       try {
         const [state, mcp] = await Promise.all([accountApi.getGoals(userId), accountApi.getMcp(userId)]);
         if (!active) return;
@@ -62,7 +63,7 @@ export function CoachingTab() {
     return () => {
       active = false;
     };
-  }, [live, userId]);
+  }, [focused, live, userId]);
 
   const run = async (work: () => Promise<void>) => {
     setBusy(true);
@@ -141,14 +142,14 @@ export function CoachingTab() {
             <Button
               mode="contained-tonal"
               icon="flag-outline"
-              onPress={() => router.push('/goals')}
+              onPress={() => router.push({ pathname: '/coach', params: { intent: 'goal' } })}
               disabled={!consent}>
               Set goal with AI
             </Button>
             <Button
               mode="contained-tonal"
               icon="auto-fix"
-              onPress={() => router.push('/workouts/create')}
+              onPress={() => router.push({ pathname: '/coach', params: { intent: 'workout' } })}
               disabled={!consent}>
               Create workout with AI
             </Button>

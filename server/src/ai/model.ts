@@ -15,8 +15,36 @@ export interface ModelReply {
   outputTokens: number;
 }
 
+export interface ModelTool {
+  name: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface ModelToolCall {
+  id: string;
+  name: string;
+  input: unknown;
+}
+
+export type ModelChatMessage =
+  | { role: 'user'; text: string }
+  | { role: 'assistant'; text: string; toolCalls?: ModelToolCall[] }
+  | { role: 'tool'; toolCallId: string; name: string; result: unknown };
+
+export interface ModelChatRequest {
+  system: string;
+  messages: ModelChatMessage[];
+  tools: ModelTool[];
+}
+
+export interface ModelChatReply extends ModelReply {
+  toolCalls: ModelToolCall[];
+}
+
 export interface ModelClient {
   complete(request: ModelRequest): Promise<ModelReply>;
+  completeChat?(request: ModelChatRequest): Promise<ModelChatReply>;
 }
 
 let override: ModelClient | null = null;
@@ -55,6 +83,53 @@ export async function checkBedrockIdentity(): Promise<{ ok: boolean; arn: string
 }
 
 class FakeModel implements ModelClient {
+  async completeChat(request: ModelChatRequest): Promise<ModelChatReply> {
+    const last = request.messages[request.messages.length - 1];
+    const lastUser = [...request.messages].reverse().find((message) => message.role === 'user');
+    const text = lastUser && lastUser.role === 'user' ? lastUser.text : '';
+    if (last?.role === 'tool') {
+      return {
+        text: 'Saved. You can keep talking, or open a saved workout in the editor.',
+        toolCalls: [],
+        inputTokens: 40,
+        outputTokens: 20,
+      };
+    }
+    if (/save|write|goal/i.test(text) && request.tools.some((tool) => tool.name === 'write_goals')) {
+      return {
+        text: '',
+        toolCalls: [{ id: 'call-goal', name: 'write_goals', input: { text } }],
+        inputTokens: 40,
+        outputTokens: 20,
+      };
+    }
+    if (/workout|session|train/i.test(text) && request.tools.some((tool) => tool.name === 'write_workouts')) {
+      return {
+        text: '',
+        toolCalls: [
+          {
+            id: 'call-workout',
+            name: 'write_workouts',
+            input: {
+              draft: {
+                blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 1200 }] }],
+                why: 'An easy session that fits today.',
+              },
+            },
+          },
+        ],
+        inputTokens: 40,
+        outputTokens: 20,
+      };
+    }
+    return {
+      text: 'I can help write your goal or build a workout. Code still sets paces and names.',
+      toolCalls: [],
+      inputTokens: 40,
+      outputTokens: 24,
+    };
+  }
+
   async complete(request: ModelRequest): Promise<ModelReply> {
     const goals = request.system.includes('goals conversation');
     const workouts = request.system.includes('design paddle-erg workouts');
@@ -144,6 +219,84 @@ class BedrockModel implements ModelClient {
     const text = response.output?.message?.content?.map((part) => part.text ?? '').join('') ?? '';
     return {
       text,
+      inputTokens: response.usage?.inputTokens ?? 0,
+      outputTokens: response.usage?.outputTokens ?? 0,
+    };
+  }
+
+  async completeChat(request: ModelChatRequest): Promise<ModelChatReply> {
+    if (process.env.NODE_ENV === 'test') {
+      throw new Error('Tests must use a fake model and never call Bedrock');
+    }
+    const { modelId, region, roleArn } = getAiConfig();
+    if (!roleArn) throw new Error('Bedrock role is not set');
+    const client = new BedrockRuntimeClient({
+      region,
+      credentials: credentials(),
+      maxAttempts: 1,
+    });
+    const extra = extraFields(modelId);
+    const messages = request.messages.map((message) => {
+      if (message.role === 'user') {
+        return { role: 'user' as const, content: [{ text: message.text }] };
+      }
+      if (message.role === 'tool') {
+        return {
+          role: 'user' as const,
+          content: [
+            {
+              toolResult: {
+                toolUseId: message.toolCallId,
+                content: [
+                  {
+                    json:
+                      message.result &&
+                      typeof message.result === 'object' &&
+                      !Array.isArray(message.result)
+                        ? (message.result as Record<string, unknown>)
+                        : { result: message.result },
+                  },
+                ],
+              },
+            },
+          ],
+        };
+      }
+      const content: Record<string, unknown>[] = [];
+      if (message.text) content.push({ text: message.text });
+      for (const call of message.toolCalls ?? []) {
+        content.push({ toolUse: { toolUseId: call.id, name: call.name, input: call.input } });
+      }
+      return { role: 'assistant' as const, content };
+    });
+    const response = await client.send(
+      new ConverseCommand({
+        modelId,
+        system: [{ text: request.system }],
+        messages: messages as never,
+        toolConfig: {
+          tools: request.tools.map((tool) => ({
+            toolSpec: {
+              name: tool.name,
+              description: tool.description,
+              inputSchema: { json: tool.inputSchema },
+            },
+          })),
+        } as never,
+        inferenceConfig: { maxTokens: AI_LIMITS.maxOutputTokens, temperature: 0.2 },
+        ...(Object.keys(extra).length ? { additionalModelRequestFields: extra as never } : {}),
+      })
+    );
+    const parts = response.output?.message?.content ?? [];
+    const text = parts.map((part) => part.text ?? '').join('');
+    const toolCalls = parts.flatMap((part) => {
+      const use = (part as { toolUse?: { toolUseId?: string; name?: string; input?: unknown } }).toolUse;
+      if (!use?.toolUseId || !use.name) return [];
+      return [{ id: use.toolUseId, name: use.name, input: use.input ?? {} }];
+    });
+    return {
+      text,
+      toolCalls,
       inputTokens: response.usage?.inputTokens ?? 0,
       outputTokens: response.usage?.outputTokens ?? 0,
     };

@@ -58,10 +58,12 @@ test('generate workouts calls the signed-in route', async () => {
     } as Response;
   }) as typeof fetch;
   try {
+    await accountApi.chat('user-1', { intent: 'workout', messages: [{ role: 'user', text: 'Easy session' }] });
     await accountApi.generateWorkouts('user-1');
   } finally {
     globalThis.fetch = original;
   }
+  expect(calls.join('\n')).toContain('/api/ai/chat');
   expect(calls.join('\n')).toContain('/api/ai/workouts/generate');
 });
 

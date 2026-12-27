@@ -14,7 +14,7 @@ jest.mock('@/src/ble/adapter', () => ({
 }));
 
 import { useAccountStore } from '@/src/account/accountStore';
-import { watchLibraryAccount } from '@/src/account/libraryAccount';
+import { refreshLibraryFromAccount, watchLibraryAccount } from '@/src/account/libraryAccount';
 import { resetDocumentSync, syncAccountDocuments } from '@/src/account/settingsSync';
 import { useAuthStore } from '@/src/store/authStore';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
@@ -83,6 +83,19 @@ test('sync sends a workout that was saved while the account was unreachable', as
   expect(await listed.json()).toMatchObject({
     workouts: [{ id: 'library-plan-1', workout: plan }],
   });
+});
+
+test('refresh loads a workout the coaching chat saved on the account', async () => {
+  const saved = { ...plan, id: 'chat-plan-1' };
+  await server.fetch('http://localhost/api/library/chat-plan-1', {
+    method: 'PUT',
+    headers: { Authorization: 'Bearer token-u1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ workout: saved, ai: null, version: null }),
+  });
+  await refreshLibraryFromAccount();
+  expect(useWorkoutLibraryStore.getState().workouts.some((workout) => workout.id === 'chat-plan-1')).toBe(
+    true
+  );
 });
 
 test('deleting a planned workout removes it from the account', async () => {

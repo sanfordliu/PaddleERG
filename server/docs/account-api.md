@@ -36,6 +36,7 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `GET /api/goals` | Free-form goal text, confirmed structured goals if still stored, any in-progress conversation, and whether AI is available. The first read copies existing confirmed goals into the text |
 | `PUT /api/goals` | Saves free-form goal text (`{ text, version }`), or confirms structured goals for the current conversation. Workout generation and today's workout read the text |
 | `POST /api/ai/goals/turn` | One conversation turn. Reply: message, next question with optional quick answers, and goal fields so far |
+| `POST /api/ai/chat` | One shared coaching chat turn. The server calls the same MCP tools, Bedrock stays on the server, and a saved workout goes to the account library |
 | `POST /api/ai/workouts/generate` | Three workout drafts from goals, bands and history. Code converts them, sets paces and names, and checks load limits. A failed check is retried once, then a built-in workout is offered |
 | `POST /api/ai/workouts/today` | Rechecks up to five ranked workout IDs against history and load limits. The model returns one label A to E and a short reason. Names are not sent. Slow, failed or invalid replies fall back to the code’s choice or a built-in workout |
 | `DELETE /api/ai/goals/conversation` | Drops an unfinished conversation and keeps confirmed goals |

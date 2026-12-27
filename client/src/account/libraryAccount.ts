@@ -1,8 +1,8 @@
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { useAccountStore } from '@/src/account/accountStore';
 import { currentUserId } from '@/src/store/authStore';
-import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
-import type { StructuredWorkout } from '@/src/workouts/core/format';
+import { parseLibraryAi, useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
+import { parseWorkout, type StructuredWorkout } from '@/src/workouts/core/format';
 
 const versions = new Map<string, number>();
 
@@ -52,6 +52,23 @@ export async function removeLibraryWorkout(id: string): Promise<void> {
     if (e instanceof AccountRequestError && e.kind === 'not-found') {
       useWorkoutLibraryStore.getState().confirmDeleted(id);
     }
+  }
+}
+
+/** Reloads saved workouts from the account, including ones the coaching chat saved. */
+export async function refreshLibraryFromAccount(): Promise<void> {
+  const userId = liveUser();
+  if (!userId) return;
+  const remote = await accountApi.listLibrary(userId);
+  const store = useWorkoutLibraryStore.getState();
+  const deleted = new Set(store.deletedIds);
+  const known = new Set(store.workouts.map((workout) => workout.id));
+  for (const entry of remote.workouts) {
+    rememberLibraryVersion(entry.id, entry.version);
+    if (deleted.has(entry.id) || known.has(entry.id)) continue;
+    const parsed = parseWorkout(entry.workout);
+    if (!parsed.ok) continue;
+    store.saveWorkout(parsed.workout, parseLibraryAi(entry.ai));
   }
 }
 
