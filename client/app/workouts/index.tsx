@@ -4,6 +4,8 @@ import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Button, IconButton, Text, TouchableRipple, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
+import { useCoachingAiGate } from '@/src/components/coach/useCoachingAiGate';
+import { CoachingDisclaimerModal } from '@/src/components/settings/CoachingDisclaimerModal';
 import { StartBlocked } from '@/src/components/workouts/StartBlocked';
 import { useAccountStore } from '@/src/account/accountStore';
 import { apiUrl } from '@/src/strava/config';
@@ -27,6 +29,7 @@ export default function WorkoutsScreen() {
   const unreadable = useWorkoutLibraryStore((s) => s.unreadable.length);
   const hydrated = useWorkoutLibraryStore((s) => s.hydrated);
   const { blocked, start } = useStartWorkout();
+  const gate = useCoachingAiGate();
 
   const close = () => {
     if (router.canGoBack()) router.back();
@@ -52,7 +55,14 @@ export default function WorkoutsScreen() {
           onPress={() => router.push('/workouts/today')}>
           Choose today’s workout
         </Button>
-        <CreateAiButton wide={wide} />
+        <CreateAiButton wide={wide} busy={gate.busy} onPress={() => gate.request('workout')} />
+        {gate.notice ? <Notice message={gate.notice} /> : null}
+        <CoachingDisclaimerModal
+          visible={gate.visible}
+          busy={gate.busy}
+          onCancel={gate.cancel}
+          onAccept={() => void gate.accept()}
+        />
         <PaceUpdateNotice />
         <StartBlocked reason={blocked} />
         {unreadable > 0 ? (
@@ -112,7 +122,15 @@ export default function WorkoutsScreen() {
   );
 }
 
-function CreateAiButton({ wide }: { wide: boolean }) {
+function CreateAiButton({
+  wide,
+  busy,
+  onPress,
+}: {
+  wide: boolean;
+  busy: boolean;
+  onPress: () => void;
+}) {
   const live = useAccountStore((s) => s.live);
   const userId = currentUserId();
   const [aiOn, setAiOn] = useState(false);
@@ -137,8 +155,9 @@ function CreateAiButton({ wide }: { wide: boolean }) {
       icon="auto-fix"
       contentStyle={styles.newButton}
       style={wide ? styles.newButtonWide : null}
-      onPress={() => router.push({ pathname: '/coach', params: { intent: 'workout' } })}>
-      Create with AI
+      disabled={busy}
+      onPress={onPress}>
+      Create workout with AI
     </Button>
   );
 }

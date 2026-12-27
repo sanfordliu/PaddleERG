@@ -11,7 +11,7 @@ interface Props {
   onAccept: () => void;
 }
 
-/** First Coaching AI tap: Accept records the disclaimer, Cancel stays on Coaching. */
+/** First Coaching AI tap: Accept records the disclaimer, Cancel stays on the current screen. */
 export function CoachingDisclaimerModal({ visible, busy, onCancel, onAccept }: Props) {
   return (
     <AppModal

@@ -1,23 +1,18 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { router, useIsFocused } from 'expo-router';
+import { useIsFocused } from 'expo-router';
 import { Button, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { useAccountStore } from '@/src/account/accountStore';
-import {
-  acceptCoachingDisclaimer,
-  isCoachingDisclaimerAccepted,
-} from '@/src/account/coachingDisclaimer';
 import { Notice } from '@/src/components/Notice';
+import { useCoachingAiGate } from '@/src/components/coach/useCoachingAiGate';
 import { CoachingDisclaimerModal } from '@/src/components/settings/CoachingDisclaimerModal';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
 import { currentUserId, useAuthStore } from '@/src/store/authStore';
 import { apiUrl } from '@/src/strava/config';
 import { space } from '@/src/theme';
 
-type AiIntent = 'goal' | 'workout';
-
-/** Free-form goal, AI consent, and the two coaching actions. */
+/** Free-form goal, hidden AI consent, and MCP access. */
 export function CoachingTab() {
   const theme = useTheme();
   const focused = useIsFocused();
@@ -25,13 +20,12 @@ export function CoachingTab() {
   useAuthStore((s) => s.tokens);
   const userId = currentUserId();
   const live = useAccountStore((s) => s.live);
+  const gate = useCoachingAiGate();
   const [text, setText] = useState('');
   const [version, setVersion] = useState<number | null>(null);
   const [available, setAvailable] = useState(false);
+  /** Stored Coaching AI consent. Hidden on this screen; still loaded and kept. */
   const [consent, setConsent] = useState(false);
-  const [disclaimerAccepted, setDisclaimerAccepted] = useState(false);
-  const [disclaimerVisible, setDisclaimerVisible] = useState(false);
-  const [pendingIntent, setPendingIntent] = useState<AiIntent | null>(null);
   const [mcpEnabled, setMcpEnabled] = useState(false);
   const [hasToken, setHasToken] = useState(false);
   const [shownToken, setShownToken] = useState<string | null>(null);
@@ -41,16 +35,11 @@ export function CoachingTab() {
 
   const load = async () => {
     if (!userId || !live) return;
-    const [state, mcp, accepted] = await Promise.all([
-      accountApi.getGoals(userId),
-      accountApi.getMcp(userId),
-      isCoachingDisclaimerAccepted(userId),
-    ]);
+    const [state, mcp] = await Promise.all([accountApi.getGoals(userId), accountApi.getMcp(userId)]);
     setText(state.text ?? '');
     setVersion(state.textVersion);
     setAvailable(state.ai.available);
     setConsent(state.ai.consent);
-    setDisclaimerAccepted(accepted);
     setMcpEnabled(mcp.enabled);
     setHasToken(mcp.hasToken);
   };
@@ -60,17 +49,12 @@ export function CoachingTab() {
     void (async () => {
       if (!focused || !userId || !live) return;
       try {
-        const [state, mcp, accepted] = await Promise.all([
-          accountApi.getGoals(userId),
-          accountApi.getMcp(userId),
-          isCoachingDisclaimerAccepted(userId),
-        ]);
+        const [state, mcp] = await Promise.all([accountApi.getGoals(userId), accountApi.getMcp(userId)]);
         if (!active) return;
         setText(state.text ?? '');
         setVersion(state.textVersion);
         setAvailable(state.ai.available);
         setConsent(state.ai.consent);
-        setDisclaimerAccepted(accepted);
         setMcpEnabled(mcp.enabled);
         setHasToken(mcp.hasToken);
       } catch (e) {
@@ -103,47 +87,6 @@ export function CoachingTab() {
       await load();
     });
 
-  const toggleConsent = (enabled: boolean) =>
-    run(async () => {
-      if (!userId) return;
-      await accountApi.putAiConsent(userId, enabled);
-      setConsent(enabled);
-    });
-
-  const openChat = (intent: AiIntent) => {
-    router.push({ pathname: '/coach', params: { intent } });
-  };
-
-  const requestAi = (intent: AiIntent) => {
-    if (!consent || !userId) return;
-    void run(async () => {
-      const accepted = disclaimerAccepted || (await isCoachingDisclaimerAccepted(userId));
-      if (accepted) {
-        setDisclaimerAccepted(true);
-        openChat(intent);
-        return;
-      }
-      setPendingIntent(intent);
-      setDisclaimerVisible(true);
-    });
-  };
-
-  const cancelDisclaimer = () => {
-    setDisclaimerVisible(false);
-    setPendingIntent(null);
-  };
-
-  const acceptDisclaimer = () =>
-    run(async () => {
-      if (!userId || !pendingIntent) return;
-      await acceptCoachingDisclaimer(userId);
-      const intent = pendingIntent;
-      setDisclaimerAccepted(true);
-      setDisclaimerVisible(false);
-      setPendingIntent(null);
-      openChat(intent);
-    });
-
   return (
     <View>
       <SettingsSection
@@ -154,15 +97,18 @@ export function CoachingTab() {
         ) : !userId ? (
           <Notice message="Sign in to save a goal with your account and activity history." />
         ) : null}
-        {notice ? <Notice message={notice} /> : null}
+        {notice || gate.notice ? <Notice message={notice ?? gate.notice ?? ''} /> : null}
+        {userId && live && !available ? (
+          <Notice message="AI is switched off. You can still write and save a goal yourself." />
+        ) : null}
         {userId && live ? (
           <View style={styles.block}>
             {available ? (
               <Button
                 mode="contained-tonal"
                 icon="flag-outline"
-                onPress={() => requestAi('goal')}
-                disabled={!consent || busy}>
+                onPress={() => gate.request('goal')}
+                disabled={busy || gate.busy}>
                 Set goal with AI
               </Button>
             ) : null}
@@ -177,32 +123,17 @@ export function CoachingTab() {
             <Button mode="contained" onPress={() => void save()} disabled={busy}>
               Save goal
             </Button>
-          </View>
-        ) : null}
-      </SettingsSection>
-
-      <SettingsSection title="Coaching AI">
-        {userId && live && !available ? (
-          <Notice message="AI is switched off. You can still write and save a goal yourself." />
-        ) : null}
-        {userId && live && available ? (
-          <View style={styles.block}>
-            <View style={styles.row}>
-              <Text variant="bodyLarge">Use AI for coaching</Text>
+            <View
+              accessibilityElementsHidden
+              importantForAccessibility="no-hide-descendants"
+              pointerEvents="none"
+              style={styles.hidden}>
               <Switch
                 value={consent}
-                onValueChange={(value) => void toggleConsent(value)}
-                disabled={busy}
+                disabled
                 accessibilityLabel="Use AI for coaching"
               />
             </View>
-            <Button
-              mode="contained-tonal"
-              icon="auto-fix"
-              onPress={() => requestAi('workout')}
-              disabled={!consent || busy}>
-              Create workout with AI
-            </Button>
           </View>
         ) : null}
       </SettingsSection>
@@ -269,10 +200,10 @@ export function CoachingTab() {
       </SettingsSection>
 
       <CoachingDisclaimerModal
-        visible={disclaimerVisible}
-        busy={busy}
-        onCancel={cancelDisclaimer}
-        onAccept={() => void acceptDisclaimer()}
+        visible={gate.visible}
+        busy={gate.busy}
+        onCancel={gate.cancel}
+        onAccept={() => void gate.accept()}
       />
     </View>
   );
@@ -281,4 +212,5 @@ export function CoachingTab() {
 const styles = StyleSheet.create({
   block: { gap: space.md, marginHorizontal: space.md },
   row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.md },
+  hidden: { display: 'none', height: 0, width: 0, overflow: 'hidden', opacity: 0 },
 });

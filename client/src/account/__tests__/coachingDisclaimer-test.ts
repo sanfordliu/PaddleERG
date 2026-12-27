@@ -19,6 +19,7 @@ import { useAuthStore } from '@/src/store/authStore';
 import {
   acceptCoachingDisclaimer,
   COACHING_AI_DISCLAIMER,
+  ensureCoachingAiConsent,
   isCoachingDisclaimerAccepted,
 } from '../coachingDisclaimer';
 
@@ -87,6 +88,43 @@ test('acceptance is read from and written to account settings', async () => {
       },
     ]);
     expect(await isCoachingDisclaimerAccepted('user-1')).toBe(true);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test('hidden coaching consent stays stored and can be turned on', async () => {
+  signIn();
+  let consent = false;
+  const puts: unknown[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET';
+    if (String(url).includes('/api/ai/consent') && method === 'PUT') {
+      puts.push(JSON.parse(String(init?.body)));
+      consent = true;
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ consent: true }),
+      } as Response;
+    }
+    if (String(url).endsWith('/api/ai') && method === 'GET') {
+      return {
+        ok: true,
+        status: 200,
+        headers: new Headers(),
+        text: async () => JSON.stringify({ available: true, consent, usage: {} }),
+      } as Response;
+    }
+    return { ok: true, status: 200, headers: new Headers(), text: async () => '{}' } as Response;
+  }) as typeof fetch;
+  try {
+    await ensureCoachingAiConsent('user-1');
+    expect(puts).toEqual([{ enabled: true }]);
+    await ensureCoachingAiConsent('user-1');
+    expect(puts).toEqual([{ enabled: true }]);
   } finally {
     globalThis.fetch = original;
   }

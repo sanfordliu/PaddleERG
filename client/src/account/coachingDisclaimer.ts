@@ -20,6 +20,13 @@ export async function isCoachingDisclaimerAccepted(userId: string): Promise<bool
   return settingsData(doc?.data).coachingAiDisclaimerAccepted === true;
 }
 
+/** Turns the stored Coaching AI consent on. The Settings toggle is hidden; the value stays. */
+export async function ensureCoachingAiConsent(userId: string): Promise<void> {
+  const status = await accountApi.getAi(userId);
+  if (status.consent) return;
+  await accountApi.putAiConsent(userId, true);
+}
+
 /** Records acceptance on the account settings document. */
 export async function acceptCoachingDisclaimer(userId: string): Promise<void> {
   const save = async () => {
