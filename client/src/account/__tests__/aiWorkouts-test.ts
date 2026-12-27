@@ -64,3 +64,48 @@ test('generate workouts calls the signed-in route', async () => {
   }
   expect(calls.join('\n')).toContain('/api/ai/workouts/generate');
 });
+
+test('choose today calls the signed-in route', async () => {
+  Platform.OS = 'ios';
+  useAuthStore.setState({
+    tokens: {
+      accessToken: 'token-user-1',
+      idToken: '',
+      refreshToken: 'r',
+      expiresAt: Date.now() / 1000 + 3600,
+      sub: 'user-1',
+    },
+  });
+  const calls: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (url: string) => {
+    calls.push(String(url));
+    return {
+      ok: true,
+      status: 200,
+      headers: new Headers(),
+      text: async () =>
+        JSON.stringify({
+          restOnly: false,
+          medicalHelp: false,
+          workout: null,
+          label: 'A',
+          reason: 'Easy today.',
+          source: 'code',
+          fallback: true,
+          notice: null,
+          shortlist: [],
+        }),
+    } as Response;
+  }) as typeof fetch;
+  try {
+    await accountApi.chooseTodayWorkout('user-1', {
+      feeling: 'good',
+      otherTraining: 'none',
+      workoutIds: ['builtin-easy-20'],
+    });
+  } finally {
+    globalThis.fetch = original;
+  }
+  expect(calls.join('\n')).toContain('/api/ai/workouts/today');
+});

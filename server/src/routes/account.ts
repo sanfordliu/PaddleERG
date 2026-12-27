@@ -16,6 +16,8 @@ import {
 import { confirmGoalsBody, goalsTurnBody, safetyBody } from '../ai/goalsSchema';
 import { generateWorkouts } from '../ai/workouts';
 import { generateWorkoutsBody } from '../ai/workoutSchema';
+import { chooseTodayWorkout } from '../ai/today';
+import { chooseTodayBody } from '../ai/todaySchema';
 import { bandExplainBody, consentBody } from '../ai/schema';
 import { readAiUsage } from '../ai/spend';
 import { AccountError } from '../account/errors';
@@ -463,6 +465,10 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.post('/ai/workouts/generate', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(generateWorkoutsBody, req.body ?? {});
     res.json(await generateWorkouts(userOf(res), input));
+  });
+  router.post('/ai/workouts/today', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const input = parse(chooseTodayBody, req.body ?? {});
+    res.json(await chooseTodayWorkout(userOf(res), input));
   });
   router.delete('/ai/goals/conversation', costly, async (_req, res) => {
     await discardConversation(userOf(res));

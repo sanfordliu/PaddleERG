@@ -44,6 +44,14 @@ export default function WorkoutsScreen() {
           onPress={() => router.push('/workouts/edit')}>
           New workout
         </Button>
+        <Button
+          mode="contained-tonal"
+          icon="calendar-today"
+          contentStyle={styles.newButton}
+          style={wide ? styles.newButtonWide : null}
+          onPress={() => router.push('/workouts/today')}>
+          Choose today’s workout
+        </Button>
         <CreateAiButton wide={wide} />
         <PaceUpdateNotice />
         <StartBlocked reason={blocked} />

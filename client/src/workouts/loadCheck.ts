@@ -45,6 +45,15 @@ export function loadHistoryFromAccount(
     }));
 }
 
+export function usualStrokeRateFromAccount(workouts: readonly AccountWorkout[]): number | null {
+  const rates = workouts
+    .filter((workout) => workout.summary.source === 'paddleerg' && !workout.excludedFromBands)
+    .map((workout) => workout.summary.averageStrokeRateSpm);
+  const values = rates.filter((rate): rate is number => rate != null && rate >= 5 && rate <= 200);
+  if (values.length === 0) return null;
+  return Math.round((values.reduce((sum, rate) => sum + rate, 0) / values.length) * 10) / 10;
+}
+
 export function bestPacesFromAccount(
   workouts: readonly AccountWorkout[]
 ): Partial<Record<BestEffortDuration, number>> {

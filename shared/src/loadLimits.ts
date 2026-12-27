@@ -52,6 +52,8 @@ export interface LoadHistorySession {
   hard: boolean;
 }
 
+export type OtherTraining = 'none' | 'easy' | 'hard';
+
 export interface LoadContext {
   now: number;
   history: readonly LoadHistorySession[];
@@ -59,7 +61,11 @@ export interface LoadContext {
   bestPaceSecondsPer500m?: Partial<Record<BestEffortDuration, number>>;
   /** Threshold pace in seconds per 500 m, used to read a step's effort. */
   thresholdPaceSecondsPer500m?: number | null;
+  /** Usual stroke rate, used to estimate steps that end by strokes. */
+  usualStrokeRateSpm?: number | null;
   feeling?: Feeling;
+  /** Training done outside PaddleERG in the last two days. */
+  otherTraining?: OtherTraining;
   /** Built-in workouts declare their effort when they have no pace target. */
   intensity?: WorkoutIntensity;
 }
@@ -73,7 +79,8 @@ export type LoadLimitId =
   | 'new-user'
   | 'hard-sessions'
   | 'weekly-time'
-  | 'pace';
+  | 'pace'
+  | 'other-training';
 
 export interface LoadViolation {
   id: LoadLimitId;
@@ -154,10 +161,52 @@ function sessionsIn(
   return history.filter((session) => inWindow(session, now, days));
 }
 
-function stepSeconds(end: StructuredWorkout['blocks'][number]['steps'][number]['end'], pace: number | null): number | null {
+function stepSeconds(
+  end: StructuredWorkout['blocks'][number]['steps'][number]['end'],
+  pace: number | null,
+  strokeRateSpm?: number | null
+): number | null {
   if (end.type === 'time') return end.seconds;
   if (end.type === 'distance' && pace) return (end.meters / 500) * pace;
+  if (end.type === 'strokes' && strokeRateSpm != null && strokeRateSpm > 0) {
+    return (end.count / strokeRateSpm) * 60;
+  }
   return null;
+}
+
+/** Session totals, estimating distance from threshold pace and strokes from the usual rate. */
+export function loadWorkoutTotals(
+  workout: Pick<StructuredWorkout, 'blocks' | 'skipLastRest'>,
+  context: Pick<LoadContext, 'thresholdPaceSecondsPer500m' | 'usualStrokeRateSpm'>
+): { seconds: number | null; paddleMeters: number | null } {
+  const known = workoutTotals(workout);
+  if (known.seconds != null) {
+    return { seconds: known.seconds, paddleMeters: known.paddleMeters };
+  }
+  const fallbackPace =
+    context.thresholdPaceSecondsPer500m != null && context.thresholdPaceSecondsPer500m > 0
+      ? context.thresholdPaceSecondsPer500m
+      : null;
+  let seconds: number | null = 0;
+  let paddleMeters: number | null = 0;
+  for (const { kind, end, target } of expandWorkout(workout)) {
+    const pace = target?.type === 'pace' ? target.secondsPer500m : fallbackPace;
+    const stepTime = stepSeconds(end, pace, context.usualStrokeRateSpm);
+    seconds = seconds == null || stepTime == null ? null : seconds + stepTime;
+    if (kind === 'paddle') {
+      let meters: number | null = null;
+      if (end.type === 'distance') meters = end.meters;
+      else if (end.type === 'time' && pace) meters = (end.seconds / pace) * 500;
+      else if (end.type === 'strokes' && pace && context.usualStrokeRateSpm) {
+        meters = ((end.count / context.usualStrokeRateSpm) * 60 * 500) / pace;
+      }
+      paddleMeters = paddleMeters == null || meters == null ? null : paddleMeters + meters;
+    }
+  }
+  return {
+    seconds: seconds == null ? null : Math.round(seconds),
+    paddleMeters: paddleMeters == null ? known.paddleMeters : Math.round(paddleMeters),
+  };
 }
 
 function closestDuration(seconds: number): BestEffortDuration {
@@ -220,14 +269,22 @@ export function checkLoadLimits(
   }
 
   const violations: LoadViolation[] = [];
-  const totals = workoutTotals(workout);
+  const totals = loadWorkoutTotals(workout, context);
   const recent = sessionsIn(context.history, context.now, LOOKBACK_DAYS);
   const newUser = recent.length < NEW_USER_WORKOUTS;
+  const otherTraining = context.otherTraining ?? 'none';
 
   if (TIRED.has(feeling) && intensity !== 'easy') {
     violations.push({
       id: 'feeling',
       message: 'When you feel tired or sore, choose an easy workout or rest.',
+    });
+  }
+
+  if (otherTraining === 'hard' && isHardIntensity(intensity)) {
+    violations.push({
+      id: 'other-training',
+      message: 'After hard training in the last two days, choose an easy or steady workout or rest.',
     });
   }
 
@@ -319,7 +376,7 @@ export function checkLoadLimits(
   for (const step of expandWorkout(workout)) {
     if (step.kind !== 'paddle' || step.target?.type !== 'pace') continue;
     const pace = step.target.secondsPer500m;
-    const seconds = stepSeconds(step.end, pace);
+    const seconds = stepSeconds(step.end, pace, context.usualStrokeRateSpm);
     const durationBest =
       seconds != null ? best?.[closestDuration(seconds)] : fastestBest(best);
     if (durationBest != null && durationBest > 0 && pace < durationBest) {

@@ -58,11 +58,14 @@ class FakeModel implements ModelClient {
   async complete(request: ModelRequest): Promise<ModelReply> {
     const goals = request.system.includes('goals conversation');
     const workouts = request.system.includes('design paddle-erg workouts');
+    const today = request.system.includes("pick today's paddle-erg workout");
     const easy = (seconds: number, why: string) => ({
       blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: seconds }] }],
       why,
     });
-    const text = goals
+    const text = today
+      ? 'A\nThis session fits today’s load and recent training.'
+      : goals
       ? JSON.stringify({
           message: 'Thanks. I have enough to summarise this goal.',
           nextQuestion: null,
