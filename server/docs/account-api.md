@@ -21,7 +21,7 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `GET /api/workouts/:id/samples/:index` | One chunk of samples |
 | `PATCH /api/workouts/:id` | Changes effort, notes, sport, `excludedFromBands` or `calculated` |
 | `DELETE /api/workouts/:id` | Deletes a workout. Safe to repeat |
-| `GET/PUT /api/settings` | Share-on-save and Strava sport type (`version` for conflicts) |
+| `GET/PUT /api/settings` | Share-on-save, Strava sport type, and whether Coaching AI disclaimer was accepted (`version` for conflicts). A later save that omits a field keeps the stored value |
 | `GET/PUT /api/profile` | Athlete profile (birth year, resting heart rate), tile targets, HR zones, and the maximum heart rate with its source (`user`, `measured` or `age`) |
 | `GET/PUT /api/layout` | Metric tile order |
 | `GET/PUT /api/training` | Training band state (`bands`, `since`, `applied`, `asking`) |

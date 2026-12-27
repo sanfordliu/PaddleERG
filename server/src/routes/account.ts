@@ -288,11 +288,16 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     res.json((await getAccountStore().getJsonDocument(userOf(res), SETTINGS_KEY)) ?? null);
   });
   router.put('/settings', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
-    const body = parse(settingsBody, req.body);
-    const version = body.version ?? null;
-    const { shareOnSave, stravaSportType, version: _v, ...rest } = body;
-    const data = { shareOnSave, stravaSportType, ...rest };
-    res.json(await getAccountStore().putJsonDocument(userOf(res), SETTINGS_KEY, data, version));
+    const parsed = parse(settingsBody, req.body);
+    const version = parsed.version ?? null;
+    const userId = userOf(res);
+    const current = await getAccountStore().getJsonDocument(userId, SETTINGS_KEY);
+    const previous =
+      current?.data && typeof current.data === 'object' ? (current.data as Record<string, unknown>) : {};
+    const { version: _v, ...incoming } = parsed;
+    const defined = Object.fromEntries(Object.entries(incoming).filter(([, value]) => value !== undefined));
+    const data = { ...previous, ...defined };
+    res.json(await getAccountStore().putJsonDocument(userId, SETTINGS_KEY, data, version));
   });
 
   router.get('/profile', async (_req, res) => {
