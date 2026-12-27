@@ -77,6 +77,11 @@ test('account goal helpers call the signed-in routes', async () => {
           acknowledged: true,
           reply: null,
           notice: null,
+          enabled: false,
+          hasToken: false,
+          createdAt: null,
+          path: '/mcp',
+          token: 'pemcp_test',
         }),
     } as Response;
   }) as typeof fetch;
@@ -88,6 +93,10 @@ test('account goal helpers call the signed-in routes', async () => {
     await accountApi.discardGoalsConversation('user-1');
     await accountApi.getSafety('user-1');
     await accountApi.putSafety('user-1');
+    await accountApi.getMcp('user-1');
+    await accountApi.putMcp('user-1', true);
+    await accountApi.createMcpToken('user-1');
+    await accountApi.revokeMcpToken('user-1');
   } finally {
     globalThis.fetch = original;
   }

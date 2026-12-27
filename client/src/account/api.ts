@@ -298,6 +298,25 @@ export const accountApi = {
       }[];
     }>(userId, '/ai/workouts/today', 'POST', body, 15_000),
 
+  getMcp: (userId: string) =>
+    request<{ enabled: boolean; hasToken: boolean; createdAt: number | null; path: string }>(userId, '/mcp'),
+  putMcp: (userId: string, enabled: boolean) =>
+    request<{ enabled: boolean; hasToken: boolean; createdAt: number | null; path: string }>(userId, '/mcp', 'PUT', {
+      enabled,
+    }),
+  createMcpToken: (userId: string) =>
+    request<{ token: string; enabled: boolean; hasToken: boolean; createdAt: number | null; path: string }>(
+      userId,
+      '/mcp/token',
+      'POST'
+    ),
+  revokeMcpToken: (userId: string) =>
+    request<{ enabled: boolean; hasToken: boolean; createdAt: number | null; path: string }>(
+      userId,
+      '/mcp/token',
+      'DELETE'
+    ),
+
   getStrava: (userId: string) =>
     request<{ connected: boolean; athleteId: number | null }>(userId, '/strava'),
   clearStrava: (userId: string) => request<void>(userId, '/strava', 'DELETE'),

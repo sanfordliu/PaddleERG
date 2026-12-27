@@ -45,5 +45,11 @@ describe('SPA static fallback', () => {
     expect(res.body).toEqual({ error: 'Session not found or already used' });
     expect(res.text).not.toContain('<title>spa</title>');
   });
+
+  test('does not SPA-fallback /mcp', async () => {
+    const res = await request(createApp()).post('/mcp').send({ jsonrpc: '2.0', id: 1, method: 'ping' });
+    expect(res.status).not.toBe(200);
+    expect(res.text).not.toContain('<title>spa</title>');
+  });
 });
 

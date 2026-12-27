@@ -40,6 +40,10 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `POST /api/ai/workouts/today` | Rechecks up to five ranked workout IDs against history and load limits. The model returns one label A to E and a short reason. Names are not sent. Slow, failed or invalid replies fall back to the code’s choice or a built-in workout |
 | `DELETE /api/ai/goals/conversation` | Drops an unfinished conversation and keeps confirmed goals |
 | `GET/PUT /api/safety` | Whether the athlete acknowledged the safety notice |
+| `GET/PUT /api/mcp` | Whether MCP access is on, and whether a token exists. The token itself is never returned after create |
+| `POST /api/mcp/token` | Creates a token, shown once. The server stores only a hash |
+| `DELETE /api/mcp/token` | Revokes the token so Claude and other MCP clients stop working |
+| `POST /mcp` | MCP JSON-RPC. Send the token in `Authorization: Bearer`. A missing or invalid token gets 401 |
 
 Request fields are defined in [`schema.ts`](../src/account/schema.ts). Unknown fields are rejected, so add a field there before the app sends it.
 

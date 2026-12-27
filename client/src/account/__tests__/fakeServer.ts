@@ -193,6 +193,13 @@ export function createFakeServer() {
             : [503, { error: 'AI is switched off', code: 'ai_off' }]
         : [401, { error: 'Sign in', code: 'unauthorized' }];
     }
+    else if (pathname === '/api/mcp' || pathname === '/api/mcp/token') {
+      reply = user
+        ? pathname === '/api/mcp/token' && method === 'POST'
+          ? [200, { token: 'pemcp_test', enabled: true, hasToken: true, createdAt: 1, path: '/mcp' }]
+          : [200, { enabled: false, hasToken: false, createdAt: null, path: '/mcp' }]
+        : [401, { error: 'Sign in', code: 'unauthorized' }];
+    }
     else if (pathname === '/api/ai' || pathname === '/api/ai/consent' || pathname === '/api/ai/bands/explain') {
       reply = user
         ? pathname === '/api/ai' && method === 'GET'
