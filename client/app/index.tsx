@@ -26,6 +26,7 @@ import { useSharePreferenceStore } from '@/src/store/sharePreferenceStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useDeviceStorageStore, useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
+import { useSafetyGate } from '@/src/safety/gate';
 import { primeCues } from '@/src/workouts/cues';
 import { useWorkoutEffects } from '@/src/workouts/useWorkoutEffects';
 
@@ -52,7 +53,13 @@ export default function WorkoutScreen() {
   const lastSavedSummary = useWorkoutStore((s) => s.lastSavedSummary);
   const sessionStartedAt = useWorkoutStore((s) => s.recording?.startedAt);
   const sessionSaved = useWorkoutStore((s) => s.sessionSaved);
-  const startWorkout = useWorkoutStore((s) => s.startWorkout);
+  const startSession = useWorkoutStore((s) => s.startWorkout);
+  const startWorkout = () => {
+    void useSafetyGate.getState().requestStart(() => {
+      primeCues();
+      startSession();
+    });
+  };
   const pauseWorkout = useWorkoutStore((s) => s.pauseWorkout);
   const resumeSession = useWorkoutStore((s) => s.resumeWorkout);
   const resumeWorkout = () => {
@@ -169,6 +176,13 @@ export default function WorkoutScreen() {
             onPress={() => router.push('/history')}
           />
         ) : null}
+        <IconButton
+          icon="flag-outline"
+          mode="contained-tonal"
+          iconColor={theme.colors.onSurface}
+          accessibilityLabel="Goals"
+          onPress={() => router.push('/goals')}
+        />
         <IconButton
           icon="format-list-bulleted"
           mode="contained-tonal"

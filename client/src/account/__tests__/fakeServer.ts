@@ -172,6 +172,20 @@ export function createFakeServer() {
     else if (pathname === '/api/library' || pathname.startsWith('/api/library/')) {
       reply = user ? answerLibrary(user, method, pathname, init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
     }
+    else if (
+      pathname === '/api/goals' ||
+      pathname === '/api/ai/goals/turn' ||
+      pathname === '/api/ai/goals/conversation' ||
+      pathname === '/api/safety'
+    ) {
+      reply = user
+        ? pathname === '/api/goals' && method === 'GET'
+          ? [200, { confirmed: null, version: null, updatedAt: null, conversation: null, ai: { available: false, consent: false } }]
+          : pathname === '/api/safety'
+            ? [200, { acknowledged: method === 'PUT' }]
+            : [503, { error: 'AI is switched off', code: 'ai_off' }]
+        : [401, { error: 'Sign in', code: 'unauthorized' }];
+    }
     else if (pathname === '/api/ai' || pathname === '/api/ai/consent' || pathname === '/api/ai/bands/explain') {
       reply = user
         ? pathname === '/api/ai' && method === 'GET'

@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { useSafetyGate } from '@/src/safety/gate';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import type { StructuredWorkout } from './core/format';
 import { primeCues } from './cues';
@@ -15,9 +16,11 @@ export function useStartWorkout(): {
   return {
     blocked: !idle ? 'session' : !connected ? 'erg' : null,
     start: (workout) => {
-      primeCues();
-      startStructuredWorkout(workout);
-      router.dismissTo('/');
+      void useSafetyGate.getState().requestStart(() => {
+        primeCues();
+        startStructuredWorkout(workout);
+        router.dismissTo('/');
+      });
     },
   };
 }
