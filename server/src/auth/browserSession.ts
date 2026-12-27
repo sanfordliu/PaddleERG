@@ -2,6 +2,7 @@ import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import type { AuthTokens } from '../cognito/idp';
 import { refreshTokens } from '../cognito/idp';
+import { refreshUsernameFromTokens } from '../cognito/jwt';
 import { getAccessTokenVerifier } from '../account/auth';
 import { isStorageConfigured } from '../account/config';
 import { isTokenEncryptionConfigured } from '../account/crypto';
@@ -97,7 +98,8 @@ async function refreshIfNeeded(tokens: AuthTokens, email: string | null, userId:
     await getAccessTokenVerifier().verify(tokens.accessToken);
     return { access: tokens.accessToken, tokens, userId, email };
   } catch {
-    const username = email ?? userId;
+    const username = refreshUsernameFromTokens(tokens, userId);
+    if (!username) throw new Error('missing_cognito_username');
     const next = await refreshTokens(tokens.refreshToken, username);
     const payload = decodeJwtPayload(next.accessToken);
     const nextUser = typeof payload?.sub === 'string' ? payload.sub : userId;

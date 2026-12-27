@@ -1,5 +1,5 @@
 import { secretHash } from '../secretHash';
-import { claimsFromIdToken, decodeJwtPayload } from '../jwt';
+import { claimsFromIdToken, decodeJwtPayload, refreshUsernameFromTokens } from '../jwt';
 import { normalizeEmail, passwordMeetsPolicy, requireString } from '../validate';
 import { isCognitoConfigured, getCognitoConfig } from '../config';
 import { createAuthSession, takeAuthSession } from '../sessions';
@@ -36,6 +36,53 @@ describe('cognito helpers', () => {
     });
     expect(claimsFromIdToken(undefined)).toEqual({});
     expect(claimsFromIdToken('not-a-jwt')).toEqual({});
+    expect(claimsFromIdToken(unsignedJwt({ email: 'a@b.c', sub: 'uuid-1' }))).toEqual({
+      email: 'a@b.c',
+      sub: 'uuid-1',
+      username: undefined,
+    });
+  });
+
+  test('refresh username uses Cognito username, not the email alias', () => {
+    const uuid = '34e81438-c061-708b-b79e-f51c55f0da59';
+    const idToken = unsignedJwt({
+      email: 'a@b.c',
+      sub: uuid,
+      'cognito:username': uuid,
+    });
+    const accessToken = unsignedJwt({ sub: uuid, username: uuid });
+    expect(
+      refreshUsernameFromTokens({
+        idToken,
+        accessToken,
+        username: 'a@b.c',
+        email: 'a@b.c',
+      })
+    ).toBe(uuid);
+
+    const emailUsername = unsignedJwt({
+      email: 'a@b.c',
+      sub: 'sub-email-pool',
+      'cognito:username': 'a@b.c',
+    });
+    expect(
+      refreshUsernameFromTokens({
+        idToken: emailUsername,
+        accessToken: unsignedJwt({ sub: 'sub-email-pool', username: 'a@b.c' }),
+      })
+    ).toBe('a@b.c');
+
+    expect(
+      refreshUsernameFromTokens(
+        {
+          idToken: unsignedJwt({ email: 'a@b.c' }),
+          accessToken: unsignedJwt({}),
+          username: 'a@b.c',
+          email: 'a@b.c',
+        },
+        uuid
+      )
+    ).toBe(uuid);
   });
 
   test('email and password validation', () => {
