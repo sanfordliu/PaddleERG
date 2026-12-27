@@ -3,12 +3,16 @@ FROM node:22-bookworm AS build
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+COPY shared/package.json ./shared/
 COPY client/package.json ./client/
 COPY server/package.json ./server/
 RUN npm ci
 
+COPY shared ./shared
 COPY client ./client
 COPY server ./server
+
+RUN npm run build -w @paddleerg/shared
 
 # Same-origin API paths in the web bundle (empty base URL).
 ENV EXPO_PUBLIC_API_URL=
@@ -26,10 +30,12 @@ FROM node:22-bookworm-slim AS runtime
 WORKDIR /app
 
 COPY package.json package-lock.json ./
+COPY shared/package.json ./shared/
 COPY server/package.json ./server/
 RUN npm ci -w @paddleerg/server --omit=dev \
   && npm cache clean --force
 
+COPY --from=build /app/shared/dist ./shared/dist
 COPY --from=build /out/dist ./server/dist
 COPY --from=build /out/public ./server/public
 

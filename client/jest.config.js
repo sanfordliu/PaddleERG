@@ -1,6 +1,9 @@
 /** @type {import('jest').Config} */
 module.exports = {
   preset: 'jest-expo',
+  moduleNameMapper: {
+    '^@paddleerg/shared$': '<rootDir>/../shared/src/index.ts',
+  },
   testMatch: ['**/__tests__/**/*-test.[jt]s?(x)', '**/?(*.)+(spec|test).[jt]s?(x)'],
   collectCoverageFrom: [
     'src/metrics/**/*.{ts,tsx}',
@@ -14,6 +17,7 @@ module.exports = {
     'src/components/settings/numberInput.ts',
     'src/store/workoutSession.ts',
     'src/workouts/core/**/*.ts',
+    '!src/workouts/core/format.ts',
     'src/workouts/draft.ts',
     'src/workouts/targetStatus.ts',
     '!**/__tests__/**',

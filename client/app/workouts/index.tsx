@@ -6,6 +6,7 @@ import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { StartBlocked } from '@/src/components/workouts/StartBlocked';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { space } from '@/src/theme';
+import { BUILT_IN_WORKOUTS } from '@paddleerg/shared';
 import type { StructuredWorkout } from '@/src/workouts/core/format';
 import { totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
 import { useStartWorkout } from '@/src/workouts/useStartWorkout';
@@ -44,6 +45,24 @@ export default function WorkoutsScreen() {
             message={`${unreadable} saved ${unreadable === 1 ? 'workout' : 'workouts'} can’t be opened in this version of the app. Nothing was deleted.`}
           />
         ) : null}
+
+        <Text variant="titleSmall" style={{ color: theme.colors.secondary }}>
+          Built-in
+        </Text>
+        <View style={styles.list}>
+          {BUILT_IN_WORKOUTS.map(({ workout }) => (
+            <WorkoutCard
+              key={workout.id}
+              workout={workout}
+              wide={wide}
+              canStart={blocked == null}
+              onStart={() => start(workout)}
+            />
+          ))}
+        </View>
+        <Text variant="bodySmall" style={[styles.hint, { color: theme.colors.onSurfaceVariant }]}>
+          Tap a built-in workout to save a copy you can edit. The original stays here.
+        </Text>
 
         {workouts.length > 0 ? (
           <>
