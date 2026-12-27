@@ -114,14 +114,59 @@ export async function getPasskey(options: unknown): Promise<Record<string, unkno
   return credentialToJson(credential);
 }
 
+export const NO_PASSKEY_ON_ACCOUNT =
+  'This account has no passkey yet. Sign in another way, then add a passkey.';
+
+export const MISSING_PASSKEY_REQUEST_OPTIONS =
+  'Cognito did not return passkey request options';
+
+function credentialRequestOptions(
+  challengeParameters: Record<string, string> | undefined
+): string | undefined {
+  if (!challengeParameters) return undefined;
+  return (
+    challengeParameters.CREDENTIAL_REQUEST_OPTIONS ??
+    challengeParameters.credentialRequestOptions
+  );
+}
+
 export function passkeyRequestFromChallenge(
   challengeParameters: Record<string, string>
 ): unknown {
-  const raw =
-    challengeParameters.CREDENTIAL_REQUEST_OPTIONS ??
-    challengeParameters.credentialRequestOptions;
+  const raw = credentialRequestOptions(challengeParameters);
   if (!raw) {
-    throw new Error('Cognito did not return passkey request options');
+    throw new Error(MISSING_PASSKEY_REQUEST_OPTIONS);
+  }
+  return raw;
+}
+
+/** Cognito offered passkey sign-in for this account. */
+function cognitoOfferedPasskey(
+  challengeName: string,
+  availableChallenges?: readonly string[]
+): boolean {
+  return challengeName === 'WEB_AUTHN' || Boolean(availableChallenges?.includes('WEB_AUTHN'));
+}
+
+/**
+ * Options for a passkey sign-in start. SELECT_CHALLENGE without WEB_AUTHN means
+ * the account has no passkey Cognito will use. WEB_AUTHN without options is a
+ * missing challenge, not a missing passkey.
+ */
+export function passkeyOptionsFromSignInResult(result: {
+  challengeName: string;
+  challengeParameters?: Record<string, string>;
+  availableChallenges?: string[];
+}): unknown {
+  if (result.challengeName === 'WEB_AUTHN') {
+    return passkeyRequestFromChallenge(result.challengeParameters ?? {});
+  }
+  if (!cognitoOfferedPasskey(result.challengeName, result.availableChallenges)) {
+    throw new Error(NO_PASSKEY_ON_ACCOUNT);
+  }
+  const raw = credentialRequestOptions(result.challengeParameters);
+  if (!raw) {
+    throw new Error(MISSING_PASSKEY_REQUEST_OPTIONS);
   }
   return raw;
 }
