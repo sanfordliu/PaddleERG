@@ -85,6 +85,8 @@ export const AI_PREFS_KEY = 'AI#prefs';
 export const GOALS_CONV_KEY = 'AICONV#goals';
 export const GOALS_KEY = 'GOALS#confirmed';
 export const GOAL_TEXT_KEY = 'GOALS#text';
+export const MCP_PREFS_KEY = 'MCP#prefs';
+export const mcpTokenPk = (hash: string) => `MCPTOKEN#${hash}`;
 export const SAFETY_KEY = 'SAFETY#prefs';
 export const AI_LOCK_KEY = 'AILOCK';
 export const aiDayKey = (day: string) => `AIDAY#${day}`;
@@ -516,7 +518,7 @@ export class AccountStore {
       } else if (kind === 'SAMPLES') {
         const samples = decodeSamples(item.data as Uint8Array);
         yield { type: 'samples', workoutId, uploadId, index: Number(index), samples };
-      } else if (kind === 'STRAVA') {
+      } else if (kind === 'STRAVA' || kind === 'MCP') {
         continue;
       } else if (kind === 'SETTINGS' || kind === 'PROFILE' || kind === 'LAYOUT' || kind === 'TRAINING') {
         yield {
@@ -590,6 +592,11 @@ export class AccountStore {
       for (const sk of keys) {
         if (sk.startsWith('SESSION#')) {
           await this.deleteSessionToken(sk.slice('SESSION#'.length));
+        }
+        if (sk === MCP_PREFS_KEY) {
+          const prefs = await this.getJsonDocument(userId, MCP_PREFS_KEY);
+          const hash = (prefs?.data as { tokenHash?: unknown } | undefined)?.tokenHash;
+          if (typeof hash === 'string' && hash) await this.deleteLookup(mcpTokenPk(hash), 'v1');
         }
       }
       await this.deleteKeys(userId, keys);
@@ -817,6 +824,37 @@ export class AccountStore {
       updatedAt: Number(Item.updatedAt ?? 0),
       data: unpack(Item.data as Uint8Array),
     };
+  }
+
+  async putLookup(pk: string, sk: string, item: Record<string, unknown>): Promise<void> {
+    await this.db.send(
+      new UpdateCommand({
+        TableName: this.table,
+        Key: { pk, sk },
+        UpdateExpression: 'SET userId = :userId, updatedAt = :now',
+        ExpressionAttributeValues: { ':userId': item.userId, ':now': Date.now() },
+      })
+    );
+  }
+
+  async getLookup(pk: string, sk: string): Promise<Record<string, unknown> | null> {
+    const { Item } = await this.db.send(
+      new GetCommand({
+        TableName: this.table,
+        Key: { pk, sk },
+        ConsistentRead: true,
+      })
+    );
+    return Item ?? null;
+  }
+
+  async deleteLookup(pk: string, sk: string): Promise<void> {
+    await this.db.send(
+      new DeleteCommand({
+        TableName: this.table,
+        Key: { pk, sk },
+      })
+    );
   }
 
   async listJsonDocuments(userId: string, prefix: string) {

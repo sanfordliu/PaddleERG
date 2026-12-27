@@ -1,6 +1,6 @@
 import express, { Router, type NextFunction, type Request, type Response } from 'express';
 import { rateLimit } from 'express-rate-limit';
-import type { z } from 'zod';
+import { z } from 'zod';
 import { requireUser } from '../account/auth';
 import { ACCOUNT_LIMITS, isStorageConfigured } from '../account/config';
 import { isAiConfigured } from '../ai/config';
@@ -48,6 +48,7 @@ import {
   TRAINING_KEY,
 } from '../account/store';
 import { guardBrowserMutations } from '../http/browserMutations';
+import { createMcpToken, readMcpPrefs, revokeMcpToken, setMcpEnabled } from '../mcp/tokens';
 
 export interface AccountRateLimits {
   /** Before sign-in is checked, per address and minute. */
@@ -474,6 +475,35 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     await discardConversation(userOf(res));
     res.status(204).end();
   });
+  router.get('/mcp', async (_req, res) => {
+    const prefs = await readMcpPrefs(userOf(res));
+    res.json({
+      enabled: prefs.enabled,
+      hasToken: Boolean(prefs.tokenHash),
+      createdAt: prefs.createdAt,
+      path: '/mcp',
+    });
+  });
+  router.put('/mcp', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const input = parse(z.strictObject({ enabled: z.boolean() }), req.body);
+    const prefs = await setMcpEnabled(userOf(res), input.enabled);
+    res.json({ enabled: prefs.enabled, hasToken: Boolean(prefs.tokenHash), createdAt: prefs.createdAt, path: '/mcp' });
+  });
+  router.post('/mcp/token', costly, async (_req, res) => {
+    const created = await createMcpToken(userOf(res));
+    res.json({
+      token: created.token,
+      enabled: created.prefs.enabled,
+      hasToken: true,
+      createdAt: created.prefs.createdAt,
+      path: '/mcp',
+    });
+  });
+  router.delete('/mcp/token', costly, async (_req, res) => {
+    const prefs = await revokeMcpToken(userOf(res));
+    res.json({ enabled: prefs.enabled, hasToken: false, createdAt: null, path: '/mcp' });
+  });
+
   router.get('/safety', async (_req, res) => {
     res.json(await readSafety(userOf(res)));
   });

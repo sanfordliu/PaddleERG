@@ -7,6 +7,7 @@ import { useAccountStore } from '@/src/account/accountStore';
 import { Notice } from '@/src/components/Notice';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
 import { currentUserId, useAuthStore } from '@/src/store/authStore';
+import { apiUrl } from '@/src/strava/config';
 import { space } from '@/src/theme';
 
 const CONSENT =
@@ -23,17 +24,22 @@ export function CoachingTab() {
   const [version, setVersion] = useState<number | null>(null);
   const [available, setAvailable] = useState(false);
   const [consent, setConsent] = useState(false);
+  const [mcpEnabled, setMcpEnabled] = useState(false);
+  const [hasToken, setHasToken] = useState(false);
+  const [shownToken, setShownToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const muted = { color: theme.colors.onSurfaceVariant };
 
   const load = async () => {
     if (!userId || !live) return;
-    const state = await accountApi.getGoals(userId);
+    const [state, mcp] = await Promise.all([accountApi.getGoals(userId), accountApi.getMcp(userId)]);
     setText(state.text ?? '');
     setVersion(state.textVersion);
     setAvailable(state.ai.available);
     setConsent(state.ai.consent);
+    setMcpEnabled(mcp.enabled);
+    setHasToken(mcp.hasToken);
   };
 
   useEffect(() => {
@@ -41,12 +47,14 @@ export function CoachingTab() {
     void (async () => {
       if (!userId || !live) return;
       try {
-        const state = await accountApi.getGoals(userId);
+        const [state, mcp] = await Promise.all([accountApi.getGoals(userId), accountApi.getMcp(userId)]);
         if (!active) return;
         setText(state.text ?? '');
         setVersion(state.textVersion);
         setAvailable(state.ai.available);
         setConsent(state.ai.consent);
+        setMcpEnabled(mcp.enabled);
+        setHasToken(mcp.hasToken);
       } catch (e) {
         if (active) setNotice(e instanceof AccountRequestError ? e.message : 'Could not load coaching details.');
       }
@@ -146,6 +154,67 @@ export function CoachingTab() {
             </Button>
           </View>
         ) : null}
+      </SettingsSection>
+
+      <SettingsSection
+        title="MCP server"
+        hint="Claude and other MCP clients can use this server with a token. The in-app chat uses your sign-in instead.">
+        {userId && live ? (
+          <View style={styles.block}>
+            <Text variant="bodyMedium" style={muted}>
+              Server URL: {apiUrl('/mcp')}
+            </Text>
+            <View style={styles.row}>
+              <Text variant="bodyLarge">Allow MCP access</Text>
+              <Switch
+                value={mcpEnabled}
+                onValueChange={(value) =>
+                  void run(async () => {
+                    if (!userId) return;
+                    const next = await accountApi.putMcp(userId, value);
+                    setMcpEnabled(next.enabled);
+                  })
+                }
+                disabled={busy}
+                accessibilityLabel="Allow MCP access"
+              />
+            </View>
+            {shownToken ? (
+              <Notice message={`Copy this token now. It will not be shown again. ${shownToken}`} />
+            ) : null}
+            <Button
+              mode="contained-tonal"
+              onPress={() =>
+                void run(async () => {
+                  if (!userId) return;
+                  const created = await accountApi.createMcpToken(userId);
+                  setShownToken(created.token);
+                  setHasToken(true);
+                  setMcpEnabled(created.enabled);
+                })
+              }
+              disabled={busy}>
+              {hasToken ? 'Replace token' : 'Create token'}
+            </Button>
+            {hasToken ? (
+              <Button
+                mode="outlined"
+                onPress={() =>
+                  void run(async () => {
+                    if (!userId) return;
+                    await accountApi.revokeMcpToken(userId);
+                    setHasToken(false);
+                    setShownToken(null);
+                  })
+                }
+                disabled={busy}>
+                Revoke token
+              </Button>
+            ) : null}
+          </View>
+        ) : (
+          <Notice message="Sign in to manage MCP access." />
+        )}
       </SettingsSection>
     </View>
   );

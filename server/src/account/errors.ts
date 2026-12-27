@@ -15,7 +15,8 @@ export type AccountErrorCode =
   | 'ai_consent'
   | 'ai_limit'
   | 'ai_busy'
-  | 'ai_unavailable';
+  | 'ai_unavailable'
+  | 'mcp_off';
 
 /** An expected failure. The message and details are safe to return to the signed-in user. */
 export class AccountError extends Error {
