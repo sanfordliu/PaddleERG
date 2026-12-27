@@ -4,6 +4,7 @@ import { Button, Text, TextInput, useTheme } from 'react-native-paper';
 import { SelectMenu } from '@/src/components/SelectMenu';
 import { HrZonesRow } from '@/src/components/settings/HrZonesRow';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
+import { BandExplainSection } from '@/src/components/settings/BandExplainSection';
 import { TrainingBandsSection } from '@/src/components/settings/TrainingBandsSection';
 import { TargetRow } from '@/src/components/settings/TargetRow';
 import { ageFromBirthYear } from '@/src/metrics/bandDefaults';
@@ -168,6 +169,8 @@ export function AthleteTab() {
       </SettingsSection>
 
       <TrainingBandsSection />
+
+      <BandExplainSection />
 
       <SettingsSection
         title="Heart rate zones"

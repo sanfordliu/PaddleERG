@@ -163,7 +163,7 @@ export function createFakeServer() {
     if (special === 'drop') throw new TypeError('Failed to fetch');
     let reply: [number, object?];
     if (special) reply = special;
-    else if (pathname === '/api/config') reply = [200, { storage: server.storage }];
+    else if (pathname === '/api/config') reply = [200, { storage: server.storage, ai: false }];
     else if (pathname === '/auth/me') reply = user ? [200, { user: { userId: user, email: null } }] : [401, { error: 'Sign in', code: 'unauthorized' }];
     else if (pathname === '/api/settings') reply = user ? answerDocument(user, method, 'settings', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
     else if (pathname === '/api/profile') reply = user ? answerDocument(user, method, 'profile', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
@@ -171,6 +171,13 @@ export function createFakeServer() {
     else if (pathname === '/api/training') reply = user ? answerDocument(user, method, 'training', init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
     else if (pathname === '/api/library' || pathname.startsWith('/api/library/')) {
       reply = user ? answerLibrary(user, method, pathname, init.body ? JSON.parse(String(init.body)) : null) : [401, { error: 'Sign in', code: 'unauthorized' }];
+    }
+    else if (pathname === '/api/ai' || pathname === '/api/ai/consent' || pathname === '/api/ai/bands/explain') {
+      reply = user
+        ? pathname === '/api/ai' && method === 'GET'
+          ? [200, { available: false, consent: false, usage: { dayCalls: 0, dayLimit: 30, monthMicros: 0, monthLimitMicros: 1_000_000, dayResetsOn: '2026-12-28', monthResetsOn: '2027-01-01' } }]
+          : [503, { error: 'AI is switched off', code: 'ai_off' }]
+        : [401, { error: 'Sign in', code: 'unauthorized' }];
     }
     else if (pathname === '/api/strava') reply = user ? (method === 'DELETE' ? [204] : [200, { connected: false, athleteId: null }]) : [401, { error: 'Sign in', code: 'unauthorized' }];
     else if (!pathname.startsWith('/api/workouts')) reply = [200, { configured: true, methods: {} }];

@@ -40,6 +40,12 @@ import type { WorkoutChanges, WorkoutUpload } from './schema';
  *   SAMPLES#<id>#<upload>#<n> 10 minutes of samples. Compressed.
  *   PARTS#<id>#<upload>       Which chunks are stored, so checking an upload never reads them.
  *   USAGE                     Totals for the per-user limits, and the marker for a full delete.
+ *   AI#prefs                  Whether the user turned AI explanations on.
+ *   AIDAY#<YYYY-MM-DD>        AI calls used that UTC day.
+ *   AIUSE#<YYYY-MM>           AI spend that UTC month, in micros.
+ *   AILOCK                    One in-flight AI call, with an expiry.
+ *
+ * App-wide AI spend uses pk `APP#ai` and sk `SPEND#<YYYY-MM>`. It is not user data.
  *
  * Keys hold the upload ID so that a slow delete of old data can never remove a newer upload.
  *
@@ -71,6 +77,12 @@ export const sessionUserKey = (sid: string) => `SESSION#${sid}`;
 export const libraryKey = (id: string) => `LIBRARY#${id}`;
 export const bandChangeKey = (kind: string, at: number) =>
   `BANDCHG#${kind}#${String(at).padStart(13, '0')}`;
+export const AI_PREFS_KEY = 'AI#prefs';
+export const AI_LOCK_KEY = 'AILOCK';
+export const aiDayKey = (day: string) => `AIDAY#${day}`;
+export const aiMonthKey = (month: string) => `AIUSE#${month}`;
+export const APP_AI_PK = 'APP#ai';
+export const appSpendKey = (month: string) => `SPEND#${month}`;
 const listKey = (state: string, time: number, id: string) =>
   `${state}${String(time).padStart(13, '0')}#${id}`;
 
@@ -522,6 +534,14 @@ export class AccountStore {
           version: item.version,
           data: unpack(item.data as Uint8Array),
         };
+      } else if (kind === 'AI' || kind === 'AIUSE' || kind === 'AIDAY' || kind === 'AILOCK') {
+        yield {
+          type: 'ai',
+          key: sk,
+          version: item.version ?? null,
+          updatedAt: item.updatedAt ?? null,
+          data: item.data ? unpack(item.data as Uint8Array) : { ...item, pk: undefined, sk: undefined },
+        };
       } else {
         yield { type: 'other', key: sk, ...item };
       }
@@ -962,6 +982,183 @@ export class AccountStore {
         ExpressionAttributeValues: { ':now': Date.now() },
       })
     );
+  }
+
+  async getAiConsent(userId: string): Promise<boolean> {
+    const doc = await this.getJsonDocument(userId, AI_PREFS_KEY);
+    return Boolean((doc?.data as { enabled?: unknown } | undefined)?.enabled === true);
+  }
+
+  async putAiConsent(userId: string, enabled: boolean): Promise<void> {
+    const current = await this.getJsonDocument(userId, AI_PREFS_KEY);
+    await this.putJsonDocument(userId, AI_PREFS_KEY, { enabled }, current?.version ?? null);
+  }
+
+  async getAiUsage(
+    userId: string,
+    day: string,
+    month: string
+  ): Promise<{ dayCalls: number; monthMicros: number }> {
+    const [dayItem, monthItem] = await Promise.all([
+      this.db.send(
+        new GetCommand({
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: aiDayKey(day) },
+          ConsistentRead: true,
+        })
+      ),
+      this.db.send(
+        new GetCommand({
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: aiMonthKey(month) },
+          ConsistentRead: true,
+        })
+      ),
+    ]);
+    return {
+      dayCalls: Number(dayItem.Item?.calls ?? 0),
+      monthMicros: Number(monthItem.Item?.micros ?? 0),
+    };
+  }
+
+  async reserveAiCall(
+    userId: string,
+    opts: {
+      day: string;
+      month: string;
+      reservedMicros: number;
+      userMonthLimit: number;
+      appMonthLimit: number;
+      dailyCalls: number;
+      lockMs: number;
+      now: number;
+      dayResetsOn: string;
+      monthResetsOn: string;
+    }
+  ): Promise<void> {
+    await this.ensureWritable(userId);
+    const userMonthMax = opts.userMonthLimit - opts.reservedMicros;
+    const appMonthMax = opts.appMonthLimit - opts.reservedMicros;
+    const failed = await this.transact([
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: USAGE },
+          UpdateExpression: 'SET aiCheckedAt = :now',
+          ConditionExpression: 'attribute_not_exists(deletingAt)',
+          ExpressionAttributeValues: { ':now': opts.now },
+        },
+      },
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: aiDayKey(opts.day) },
+          UpdateExpression: 'ADD calls :one',
+          ConditionExpression: 'attribute_not_exists(calls) OR calls < :limit',
+          ExpressionAttributeValues: { ':one': 1, ':limit': opts.dailyCalls },
+        },
+      },
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: aiMonthKey(opts.month) },
+          UpdateExpression: 'ADD micros :reserve, calls :one',
+          ConditionExpression: 'attribute_not_exists(micros) OR micros <= :max',
+          ExpressionAttributeValues: {
+            ':reserve': opts.reservedMicros,
+            ':one': 1,
+            ':max': userMonthMax,
+          },
+        },
+      },
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: APP_AI_PK, sk: appSpendKey(opts.month) },
+          UpdateExpression: 'ADD micros :reserve',
+          ConditionExpression: 'attribute_not_exists(micros) OR micros <= :max',
+          ExpressionAttributeValues: { ':reserve': opts.reservedMicros, ':max': appMonthMax },
+        },
+      },
+      {
+        Put: {
+          TableName: this.table,
+          Item: {
+            pk: userKey(userId),
+            sk: AI_LOCK_KEY,
+            expiresAt: opts.now + opts.lockMs,
+            reservedMicros: opts.reservedMicros,
+            month: opts.month,
+          },
+          ConditionExpression: 'attribute_not_exists(pk) OR expiresAt < :now',
+          ExpressionAttributeValues: { ':now': opts.now },
+        },
+      },
+    ]);
+    if (!failed) return;
+    if (failed[0]) {
+      throw new AccountError(409, 'account_deleting', 'Your account is being deleted. Try again soon');
+    }
+    if (failed[4]) {
+      throw new AccountError(429, 'ai_busy', 'An AI explanation is already running. Try again soon');
+    }
+    if (failed[1]) {
+      throw new AccountError(
+        429,
+        'ai_limit',
+        `You have used today's ${opts.dailyCalls} AI calls. They reset on ${opts.dayResetsOn}`
+      );
+    }
+    if (failed[2]) {
+      throw new AccountError(
+        429,
+        'ai_limit',
+        `You have reached this month's $1 AI limit. It resets on ${opts.monthResetsOn}`
+      );
+    }
+    throw new AccountError(
+      429,
+      'ai_limit',
+      `AI is paused because this month's app limit was reached. It resets on ${opts.monthResetsOn}`
+    );
+  }
+
+  async settleAiCall(
+    userId: string,
+    opts: { month: string; reservedMicros: number; actualMicros: number }
+  ): Promise<void> {
+    const delta = opts.actualMicros - opts.reservedMicros;
+    await this.transact([
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: aiMonthKey(opts.month) },
+          UpdateExpression: 'ADD micros :delta',
+          ExpressionAttributeValues: { ':delta': delta },
+        },
+      },
+      {
+        Update: {
+          TableName: this.table,
+          Key: { pk: APP_AI_PK, sk: appSpendKey(opts.month) },
+          UpdateExpression: 'ADD micros :delta',
+          ExpressionAttributeValues: { ':delta': delta },
+        },
+      },
+      {
+        Delete: {
+          TableName: this.table,
+          Key: { pk: userKey(userId), sk: AI_LOCK_KEY },
+        },
+      },
+    ]);
+  }
+
+  async deleteAiData(userId: string): Promise<void> {
+    await this.ensureWritable(userId);
+    const keys: string[] = [];
+    for await (const sk of this.queryKeys(userId, 'AI')) keys.push(sk);
+    await this.deleteKeys(userId, keys);
   }
 
   /** Returns null on success, or which items' conditions failed. Retries write conflicts. */

@@ -12,10 +12,12 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
-    "@paddleerg/shared": "1.0.0",
+    "@aws-sdk/client-bedrock-runtime": "^3.1197.0",
     "@aws-sdk/client-dynamodb": "^3.1197.0",
+    "@aws-sdk/client-sts": "^3.1197.0",
     "@aws-sdk/credential-providers": "^3.1197.0",
     "@aws-sdk/lib-dynamodb": "^3.1197.0",
+    "@paddleerg/shared": "1.0.0",
     "@vendia/serverless-express": "^4.12.6",
     "aws-jwt-verify": "^5.2.1",
     "cors": "^2.8.6",

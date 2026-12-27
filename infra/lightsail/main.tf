@@ -29,6 +29,10 @@ resource "aws_lightsail_container_service_deployment_version" "app" {
       STRAVA_REDIRECT_URI  = "${local.service_url}/strava/callback"
       CLIENT_RETURN_URL    = local.service_url
       CORS_ORIGINS         = local.service_url
+      AI_ENABLED           = var.ai_enabled ? "true" : "false"
+      BEDROCK_ROLE_ARN     = var.bedrock_role_arn
+      BEDROCK_MODEL_ID     = var.bedrock_model_id
+      BEDROCK_REGION       = var.aws_region
     }
 
     ports = {

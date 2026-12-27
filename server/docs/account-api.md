@@ -29,6 +29,10 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `GET/PUT/DELETE /api/library/:id` | Full copies of the structured workouts the athlete built, including later AI workouts once those are saved the same way |
 | `GET/DELETE /api/strava` | Whether Strava is linked on the account |
 | `POST /api/strava/upload` | Upload TCX using stored Strava tokens |
+| `GET /api/ai` | Whether AI is available, the user's consent, and usage |
+| `PUT /api/ai/consent` | Turns AI explanations on or off for this user |
+| `POST /api/ai/bands/explain` | Explains finished band numbers. Sends no names, IDs, samples or Strava data |
+| `DELETE /api/ai` | Deletes this user's AI consent and usage |
 
 Request fields are defined in [`schema.ts`](../src/account/schema.ts). Unknown fields are rejected, so add a field there before the app sends it.
 
@@ -77,7 +81,9 @@ Errors are `{error, code}`. `error` can be shown to the user.
 | 409 | `workout_conflict` | A different workout has this ID. Keep the device copy |
 | 409 | `quota_exceeded` | The account is full |
 | 409 | `account_deleting` | Repeat the full delete until it is done |
-| 429, 503 | `busy`, `auth_unavailable` | Retry later |
+| 403 | `ai_consent` | Turn on AI explanations first |
+| 429 | `ai_limit`, `ai_busy` | Wait until the reset date, or until the current call finishes |
+| 429, 503 | `busy`, `auth_unavailable`, `ai_off`, `ai_unavailable` | Retry later. Bands still work with AI off |
 | 503 | `storage_unconfigured` | Storage is off. Keep workouts on the device |
 
 `DELETE /api/account/data` returns 200 with `{"done": true}`, or 202 with `{"done": false}` when there is more to delete. Repeat it until it is done.

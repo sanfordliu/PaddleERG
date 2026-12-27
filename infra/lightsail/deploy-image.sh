@@ -98,6 +98,9 @@ doc = {
       "STRAVA_REDIRECT_URI": f"{os.environ['SERVICE_URL']}/strava/callback",
       "CLIENT_RETURN_URL": os.environ["SERVICE_URL"],
       "CORS_ORIGINS": os.environ["SERVICE_URL"],
+      "AI_ENABLED": "true" if os.environ.get("AI_ENABLED", "").strip().lower() == "true" else "false",
+      "BEDROCK_MODEL_ID": os.environ.get("BEDROCK_MODEL_ID", "").strip() or "us.anthropic.claude-haiku-5-5",
+      "BEDROCK_REGION": "us-east-1",
     },
   }
 }
@@ -136,6 +139,10 @@ if data_table:
     env["AWS_SECRET_ACCESS_KEY"] = data_secret
   if token_key:
     env["TOKEN_ENCRYPTION_KEY"] = token_key
+# Role ARN is not a secret. Omit it until an administrator creates the role.
+bedrock_role = os.environ.get("BEDROCK_ROLE_ARN", "").strip()
+if bedrock_role:
+  env["BEDROCK_ROLE_ARN"] = bedrock_role
 with open(path, "w", encoding="utf-8") as f:
   json.dump(doc, f)
 PY
