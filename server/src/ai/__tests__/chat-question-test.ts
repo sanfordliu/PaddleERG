@@ -39,6 +39,9 @@ test('question cards keep multiple-choice answers and fall back by intent', () =
 test('a plan goal without a timeframe or weekly frequency still needs a question', () => {
   expect(planNeedsClarification([{ role: 'user', text: '500 m in 2 mins' }])).toBe(true);
   expect(
+    planNeedsClarification([{ role: 'user', text: 'I want to paddle 500 meters in 2 minutes.' }])
+  ).toBe(true);
+  expect(
     planNeedsClarification([
       { role: 'user', text: '500 m in 2 mins' },
       { role: 'assistant', text: 'How long do you have to reach this goal?' },
