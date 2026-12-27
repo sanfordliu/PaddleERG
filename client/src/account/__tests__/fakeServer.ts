@@ -24,7 +24,7 @@ export function createFakeServer() {
   const server = {
     storage: true as boolean,
     offline: false,
-    intercept: null as ((method: string, path: string) => [number, object] | 'drop' | null) | null,
+    intercept: null as ((method: string, path: string) => [number, object | null] | 'drop' | null) | null,
     requests: [] as { user: string | null; method: string; path: string }[],
     workouts: (user: string) =>
       [...(users.get(user) ?? new Map<string, Stored>())].filter(([, w]) => w.complete),
@@ -174,7 +174,7 @@ export function createFakeServer() {
     if (server.offline) throw new TypeError('Failed to fetch');
     const special = server.intercept?.(method, pathname);
     if (special === 'drop') throw new TypeError('Failed to fetch');
-    let reply: [number, object?];
+    let reply: [number, (object | null)?];
     if (special) reply = special;
     else if (pathname === '/api/config') reply = [200, { storage: server.storage, ai: false }];
     else if (pathname === '/auth/me') reply = user ? [200, { user: { userId: user, email: null } }] : [401, { error: 'Sign in', code: 'unauthorized' }];

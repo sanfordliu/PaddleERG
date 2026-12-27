@@ -45,7 +45,7 @@ test('later plan sessions follow the next workout', () => {
   expect(
     planSessionPace({
       ...workout,
-      blocks: [{ repeat: 1, steps: [{ kind: 'paddle', end: { type: 'time', seconds: 600 } }] }],
+      blocks: [{ repeat: 1, steps: [{ kind: 'paddle', end: { type: 'time', seconds: 600 }, target: null }] }],
     })
   ).toBeNull();
   expect(previousPlanWorkout(plan.sessions[0], 150)).toBeNull();
