@@ -85,6 +85,12 @@ jobs:
           DATA_AWS_ACCESS_KEY_ID: ${{ secrets.DATA_AWS_ACCESS_KEY_ID }}
           DATA_AWS_SECRET_ACCESS_KEY: ${{ secrets.DATA_AWS_SECRET_ACCESS_KEY }}
           TOKEN_ENCRYPTION_KEY: ${{ secrets.TOKEN_ENCRYPTION_KEY }}
+          # Optional. Prefer GitHub variables; secrets work too. Empty keeps the live
+          # Lightsail value, or the defaults below. Do not echo these in the job.
+          AI_ENABLED: ${{ vars.AI_ENABLED || secrets.AI_ENABLED }}
+          BEDROCK_ROLE_ARN: ${{ vars.BEDROCK_ROLE_ARN || secrets.BEDROCK_ROLE_ARN }}
+          BEDROCK_MODEL_ID: ${{ vars.BEDROCK_MODEL_ID || secrets.BEDROCK_MODEL_ID }}
+          BEDROCK_REGION: ${{ vars.BEDROCK_REGION || secrets.BEDROCK_REGION }}
           AWS_REGION: us-east-1
           LIGHTSAIL_SERVICE_NAME: paddleerg
         run: infra/lightsail/deploy-image.sh

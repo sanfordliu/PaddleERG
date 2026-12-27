@@ -23,6 +23,15 @@ typecheck + Jest, then an image roll with `deploy-image.sh`.
 | `DATA_AWS_SECRET_ACCESS_KEY` | Matching secret for the data-table key. |
 | `TOKEN_ENCRYPTION_KEY` | Optional until account storage is wired. 32 random bytes, base64 (`openssl rand -base64 32`). Required for DynamoDB browser sessions and server-side Strava tokens once `DATA_TABLE_NAME` is set. |
 
+AI settings can be repository **variables** or secrets. Leave them unset until each value exists. A `main` deploy still succeeds while they are unset. The job must not print them.
+
+| Variable or secret | Notes |
+|---|---|
+| `BEDROCK_ROLE_ARN` | Optional until `paddleerg-bedrock` exists. Not a secret. If unset, the deploy keeps the role ARN already on the Lightsail service. |
+| `BEDROCK_MODEL_ID` | Optional. Default `us.anthropic.claude-haiku-5-5`. |
+| `BEDROCK_REGION` | Optional. Default `us-east-1`. |
+| `AI_ENABLED` | Optional. Stays `false` until the role exists and turning AI on is approved. Set to `true` only for that approved turn-on. |
+
 `deploy-image.sh` omits Cognito environment variables when the required `COGNITO_*` secrets are unset. A production deploy with those secrets unset still starts the app the same way it does today.
 
 2. Ensure the Lightsail service `paddleerg` already exists (`npm run deploy:lightsail` once locally).
