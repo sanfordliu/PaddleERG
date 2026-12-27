@@ -136,6 +136,25 @@ function fake(complete: ModelClient['complete']): ModelClient {
     const after = await request(app).get('/api/goals').set('Authorization', auth(user)).expect(200);
     expect(after.body.confirmed.daysPerWeek).toBe(4);
     expect(after.body.conversation).toBeNull();
+    expect(after.body.text).toContain('Finish a 5 km paddle');
+    expect(after.body.text).toContain('Days per week: 4');
+  });
+
+  test('free-form goal text is stored and existing confirmed goals are copied on first read', async () => {
+    const user = randomUUID();
+    await request(app).put('/api/goals').set('Authorization', auth(user)).send({ goals: confirmed }).expect(200);
+    const copied = await request(app).get('/api/goals').set('Authorization', auth(user)).expect(200);
+    expect(copied.body.text).toContain('Finish a 5 km paddle');
+
+    const saved = await request(app)
+      .put('/api/goals')
+      .set('Authorization', auth(user))
+      .send({ text: 'Build a steady 10 km base this winter.', version: copied.body.textVersion })
+      .expect(200);
+    expect(saved.body.text).toBe('Build a steady 10 km base this winter.');
+
+    const after = await request(app).get('/api/goals').set('Authorization', auth(user)).expect(200);
+    expect(after.body.text).toBe('Build a steady 10 km base this winter.');
   });
 
   test('another user cannot read confirmed goals or a conversation', async () => {
@@ -203,6 +222,7 @@ function fake(complete: ModelClient['complete']): ModelClient {
     await request(app).delete('/api/ai').set('Authorization', auth(user)).expect(204);
     const after = await request(app).get('/api/goals').set('Authorization', auth(user)).expect(200);
     expect(after.body.confirmed).toBeNull();
+    expect(after.body.text).toBeNull();
   });
 
   test('safety acknowledgement is stored on the account', async () => {

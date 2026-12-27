@@ -110,14 +110,15 @@ export default function TodayWorkoutScreen() {
         if (!active) return;
         setAiAvailable(status.available);
         setConsent(status.consent);
+        const text = goalState.text?.trim() || goalState.confirmed?.goal || null;
         setGoals(
-          goalState.confirmed
+          text
             ? {
-                goal: goalState.confirmed.goal,
-                minutesPerSession: goalState.confirmed.minutesPerSession,
-                daysPerWeek: goalState.confirmed.daysPerWeek,
-                likedWorkouts: goalState.confirmed.likedWorkouts,
-                dislikedWorkouts: goalState.confirmed.dislikedWorkouts,
+                goal: text,
+                minutesPerSession: goalState.confirmed?.minutesPerSession ?? null,
+                daysPerWeek: goalState.confirmed?.daysPerWeek ?? null,
+                likedWorkouts: goalState.confirmed?.likedWorkouts ?? null,
+                dislikedWorkouts: goalState.confirmed?.dislikedWorkouts ?? null,
               }
             : null
         );

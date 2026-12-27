@@ -6,14 +6,14 @@ import { ACCOUNT_LIMITS, isStorageConfigured } from '../account/config';
 import { isAiConfigured } from '../ai/config';
 import { explainBands } from '../ai/explain';
 import {
-  confirmGoals,
   discardConversation,
+  putGoals,
   putSafety,
   readGoalsState,
   readSafety,
   takeGoalsTurn,
 } from '../ai/goals';
-import { confirmGoalsBody, goalsTurnBody, safetyBody } from '../ai/goalsSchema';
+import { goalsTurnBody, putGoalsBody, safetyBody } from '../ai/goalsSchema';
 import { generateWorkouts } from '../ai/workouts';
 import { generateWorkoutsBody } from '../ai/workoutSchema';
 import { chooseTodayWorkout } from '../ai/today';
@@ -455,8 +455,8 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     });
   });
   router.put('/goals', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
-    const input = parse(confirmGoalsBody, req.body);
-    res.json(await confirmGoals(userOf(res), input));
+    const input = parse(putGoalsBody, req.body);
+    res.json(await putGoals(userOf(res), input));
   });
   router.post('/ai/goals/turn', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(goalsTurnBody, req.body);

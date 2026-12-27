@@ -10,18 +10,7 @@ const draft = {
 };
 
 const context: WorkoutModelContext = {
-  goals: {
-    goal: 'Finish a 5 km paddle',
-    targetDate: null,
-    daysPerWeek: 3,
-    minutesPerSession: 30,
-    experience: 'intermediate',
-    otherTraining: null,
-    injuriesOrLimits: null,
-    likedWorkouts: null,
-    dislikedWorkouts: null,
-    sport: 'Kayaking',
-  },
+  goals: { text: 'Finish a 5 km paddle. Train 3 days a week for 30 minutes.' },
   bands: {
     sport: 'Kayaking',
     thresholdPaceSecondsPer500m: 150,

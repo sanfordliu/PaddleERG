@@ -17,9 +17,9 @@ import {
   type OtherTraining,
   usualStrokeRateSpm,
 } from '@paddleerg/shared';
-import { getAccountStore, GOALS_KEY, PROFILE_KEY, SETTINGS_KEY, TRAINING_KEY } from '../account/store';
-import { ageRangeFromBirthYear, readConfirmedGoals } from './known';
-import type { ConfirmedGoals } from './goalsSchema';
+import { getAccountStore, PROFILE_KEY, SETTINGS_KEY, TRAINING_KEY } from '../account/store';
+import { readGoalText } from './goalText';
+import { ageRangeFromBirthYear } from './known';
 
 const DAY_MS = 86_400_000;
 const SPORTS = new Set(['StandUpPaddling', 'Rowing', 'Canoeing', 'Kayaking']);
@@ -49,7 +49,7 @@ export interface WorkoutBandsForModel {
 }
 
 export interface WorkoutModelContext {
-  goals: ConfirmedGoals | null;
+  goals: { text: string } | null;
   bands: WorkoutBandsForModel;
   ageRange: ReturnType<typeof ageRangeFromBirthYear>;
   recentTraining: RecentTrainingSummary[];
@@ -199,16 +199,16 @@ export async function loadWorkoutBuildContext(
   otherTraining: OtherTraining = 'none'
 ): Promise<WorkoutBuildContext> {
   const store = getAccountStore();
-  const [profileDoc, settingsDoc, trainingDoc, goalsDoc, recent] = await Promise.all([
+  const [profileDoc, settingsDoc, trainingDoc, goalText, recent] = await Promise.all([
     store.getJsonDocument(userId, PROFILE_KEY),
     store.getJsonDocument(userId, SETTINGS_KEY),
     store.getJsonDocument(userId, TRAINING_KEY),
-    store.getJsonDocument(userId, GOALS_KEY),
+    readGoalText(userId),
     listRecent(userId, now),
   ]);
-  const goals = readConfirmedGoals(goalsDoc?.data);
+  const goals = goalText.text ? { text: goalText.text } : null;
   const settings = settingsDoc?.data as { stravaSportType?: unknown } | undefined;
-  const sport = goals?.sport ?? asSport(settings?.stravaSportType);
+  const sport = asSport(settings?.stravaSportType);
   const threshold = readThreshold(trainingDoc?.data, sport);
   const maxHr = readMaxHr(profileDoc?.data);
   const profile = (profileDoc?.data as { profile?: { birthYear?: unknown } } | undefined)?.profile;
