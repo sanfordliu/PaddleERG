@@ -28,7 +28,7 @@ AI settings can be repository **variables** or secrets. Leave them unset until e
 | Variable or secret | Notes |
 |---|---|
 | `BEDROCK_ROLE_ARN` | Optional until `paddleerg-bedrock` exists. Not a secret. If unset, the deploy keeps the role ARN already on the Lightsail service. |
-| `BEDROCK_MODEL_ID` | Optional. Default `us.anthropic.claude-haiku-5-5`. |
+| `BEDROCK_MODEL_ID` | Optional. Default `nvidia.nemotron-super-3-120b`. A deploy keeps the live Lightsail value when this is unset. |
 | `BEDROCK_REGION` | Optional. Default `us-east-1`. |
 | `AI_ENABLED` | Optional. Stays `false` until the role exists and turning AI on is approved. Set to `true` only for that approved turn-on. |
 

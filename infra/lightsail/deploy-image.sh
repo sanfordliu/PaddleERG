@@ -138,7 +138,7 @@ doc = {
       "CLIENT_RETURN_URL": os.environ["SERVICE_URL"],
       "CORS_ORIGINS": os.environ["SERVICE_URL"],
       "AI_ENABLED": "true" if ai_raw.lower() == "true" else "false",
-      "BEDROCK_MODEL_ID": pick("BEDROCK_MODEL_ID", live, "us.anthropic.claude-haiku-5-5"),
+      "BEDROCK_MODEL_ID": pick("BEDROCK_MODEL_ID", live, "nvidia.nemotron-super-3-120b"),
       "BEDROCK_REGION": pick("BEDROCK_REGION", live, "us-east-1"),
     },
   }

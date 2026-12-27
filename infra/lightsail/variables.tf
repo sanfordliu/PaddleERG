@@ -62,6 +62,6 @@ variable "bedrock_role_arn" {
 
 variable "bedrock_model_id" {
   type        = string
-  description = "Bedrock model or inference profile ID. Default is Claude Haiku 5.5 US geo."
-  default     = "us.anthropic.claude-haiku-5-5"
+  description = "Bedrock model or inference profile ID. Default is NVIDIA Nemotron 3 Super 120B."
+  default     = "nvidia.nemotron-super-3-120b"
 }

@@ -1,11 +1,11 @@
 import { AI_LIMITS } from './limits';
-import { BACKUP_MODEL_ID, DEFAULT_MODEL_ID } from './config';
+import { DEFAULT_MODEL_ID } from './config';
 
 /** US geo / on-demand prices in USD per 1M tokens, checked December 27, 2026. */
 const PRICES: Record<string, { input: number; output: number }> = {
-  [DEFAULT_MODEL_ID]: { input: 0.11, output: 0.55 },
+  'us.anthropic.claude-haiku-5-5': { input: 0.11, output: 0.55 },
   'anthropic.claude-haiku-5-5': { input: 0.11, output: 0.55 },
-  [BACKUP_MODEL_ID]: { input: 0.15, output: 0.65 },
+  [DEFAULT_MODEL_ID]: { input: 0.15, output: 0.65 },
 };
 
 const FALLBACK = { input: 0.15, output: 0.65 };

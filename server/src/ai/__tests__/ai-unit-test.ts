@@ -78,6 +78,12 @@ test('Converse turns keep user and assistant roles alternating', () => {
   expect(afterTools[4]?.content.every((part) => 'toolResult' in part)).toBe(true);
 });
 
+test('an empty model setting uses Nemotron Super', () => {
+  delete process.env.BEDROCK_MODEL_ID;
+  expect(getAiConfig().modelId).toBe('nvidia.nemotron-super-3-120b');
+  expect(costMicros(getAiConfig().modelId, 1000, 1000)).toBe(800);
+});
+
 test('Haiku turns thinking off and Nemotron turns reasoning off', () => {
   expect(modelRequestFields('us.anthropic.claude-haiku-5-5')).toEqual({
     thinking: { type: 'disabled' },
