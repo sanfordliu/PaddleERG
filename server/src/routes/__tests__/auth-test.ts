@@ -1,4 +1,10 @@
 import request from 'supertest';
+import {
+  configureCognito as configureTestCognito,
+  token,
+  trustTestKeys,
+} from '../../account/__tests__/fixtures';
+import { _clearAllBrowserSessions } from '../../auth/browserSession';
 import { createApp } from '../../app';
 import * as idp from '../../cognito/idp';
 import * as oauth from '../../cognito/oauth';
@@ -239,6 +245,7 @@ describe('auth routes', () => {
           .send({ accessToken: 'a', credential: { id: 'c' } })
       ).status
     ).toBe(200);
+    expect((await request(app).post('/auth/passkey/register/start').send({})).status).toBe(401);
     expect((await request(app).post('/auth/signout').send({ accessToken: 'a' })).status).toBe(200);
   });
 
@@ -246,5 +253,33 @@ describe('auth routes', () => {
     configureCognito();
     const res = await request(createApp()).get('/auth/callback?error=access_denied');
     expect(res.headers.location).toBe('http://app.test/auth-callback?error=access_denied');
+  });
+
+  test('passkey register reads the browser session cookie', async () => {
+    configureTestCognito();
+    trustTestKeys();
+    _clearAllBrowserSessions();
+    const start = jest.spyOn(idp, 'startWebAuthnRegistration').mockResolvedValue({ challenge: 'cookie' });
+    const complete = jest.spyOn(idp, 'completeWebAuthnRegistration').mockResolvedValue();
+
+    const access = token('user-1');
+    const sid = createAuthSession({
+      accessToken: access,
+      idToken: token('user-1', { email: 'a@b.c', token_use: 'id', aud: 'test-client-id' }),
+      refreshToken: 'r',
+      expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    });
+    const agent = request.agent(createApp());
+    expect((await agent.post(`/auth/session/${sid}/claim`)).body.status).toBe('signed_in');
+
+    expect((await agent.post('/auth/passkey/register/start').send({})).body.credentialCreationOptions).toEqual({
+      challenge: 'cookie',
+    });
+    expect(start).toHaveBeenCalledWith(access);
+    expect(
+      (await agent.post('/auth/passkey/register/complete').send({ credential: { id: 'c' } })).status
+    ).toBe(200);
+    expect(complete).toHaveBeenCalledWith(access, { id: 'c' });
+    _clearAllBrowserSessions();
   });
 });

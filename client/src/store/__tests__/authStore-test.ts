@@ -5,12 +5,24 @@ import { useAuthStore } from '@/src/store/authStore';
 const mockRefresh = jest.fn();
 const mockFetchMe = jest.fn();
 const mockImport = jest.fn();
+const mockSignInPassword = jest.fn();
+const mockStartPasskeyRegistration = jest.fn();
+const mockCompletePasskeyRegistration = jest.fn();
+const mockCreatePasskey = jest.fn();
 jest.mock('@/src/auth/api', () => ({
   ...jest.requireActual('@/src/auth/api'),
   refreshAuthTokens: (...args: unknown[]) => mockRefresh(...args),
   fetchAuthMe: (...args: unknown[]) => mockFetchMe(...args),
   importAuthSession: (...args: unknown[]) => mockImport(...args),
+  signInWithPassword: (...args: unknown[]) => mockSignInPassword(...args),
+  startPasskeyRegistration: (...args: unknown[]) => mockStartPasskeyRegistration(...args),
+  completePasskeyRegistration: (...args: unknown[]) => mockCompletePasskeyRegistration(...args),
   signOutRemote: async () => {},
+}));
+jest.mock('@/src/auth/webauthn', () => ({
+  createPasskey: (...args: unknown[]) => mockCreatePasskey(...args),
+  getPasskey: jest.fn(),
+  passkeyRequestFromChallenge: jest.fn(),
 }));
 const mockStored = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
@@ -33,7 +45,17 @@ beforeEach(() => {
   mockRefresh.mockReset();
   mockFetchMe.mockReset();
   mockImport.mockReset();
+  mockSignInPassword.mockReset();
+  mockStartPasskeyRegistration.mockReset();
+  mockCompletePasskeyRegistration.mockReset();
+  mockCreatePasskey.mockReset();
   mockStored.clear();
+  useAuthStore.setState({
+    tokens: null,
+    sessionUser: null,
+    status: null,
+    error: null,
+  });
 });
 
 test('uses a fresh token as it is, and never gives it out for another user', async () => {
@@ -61,6 +83,27 @@ test('signs out when the sign-in was refused, but not when the server is unreach
   mockRefresh.mockRejectedValueOnce(new AuthApiError('Expired', 400, 'NotAuthorizedException'));
   expect(await auth().accessTokenFor('ann')).toBeNull();
   expect(auth().tokens).toBeNull();
+});
+
+test('password sign-in does not leave a leftover Signed in status', async () => {
+  mockSignInPassword.mockResolvedValue({
+    status: 'signed_in',
+    tokens: tokens('a', 3600),
+  });
+  await auth().signInPassword('a@b.c', 'Abcdefg1');
+  expect(auth().tokens?.accessToken).toBe('a');
+  expect(auth().status).toBeNull();
+});
+
+test('registers a passkey with the native access token', async () => {
+  useAuthStore.setState({ tokens: tokens('a', 3600) });
+  mockStartPasskeyRegistration.mockResolvedValue({ challenge: 'x' });
+  mockCreatePasskey.mockResolvedValue({ id: 'cred' });
+  mockCompletePasskeyRegistration.mockResolvedValue(undefined);
+  await auth().registerPasskey();
+  expect(mockStartPasskeyRegistration).toHaveBeenCalledWith('a');
+  expect(mockCompletePasskeyRegistration).toHaveBeenCalledWith('a', { id: 'cred' });
+  expect(auth().status).toBe('Passkey added. You can use it the next time you sign in.');
 });
 
 test('a refresh that ends after sign-out does not sign the user in again', async () => {
@@ -113,5 +156,32 @@ describe('on the web', () => {
     expect(auth().sessionUser?.userId).toBe('ann');
     expect(await auth().accessTokenFor('ann')).toBeNull();
     expect(local.items.has('paddleerg-auth-tokens')).toBe(false);
+  });
+
+  test('registers a passkey with the browser session instead of a bearer token', async () => {
+    const [local, session] = [fakeStorage(), fakeStorage()];
+    use(local, session);
+    useAuthStore.setState({
+      sessionUser: { userId: 'ann', email: 'a@b.c' },
+      tokens: null,
+    });
+    mockStartPasskeyRegistration.mockResolvedValue({ challenge: 'web' });
+    mockCreatePasskey.mockResolvedValue({ id: 'cred' });
+    mockCompletePasskeyRegistration.mockResolvedValue(undefined);
+
+    await auth().registerPasskey();
+    expect(mockStartPasskeyRegistration).toHaveBeenCalledWith(undefined);
+    expect(mockCompletePasskeyRegistration).toHaveBeenCalledWith(undefined, { id: 'cred' });
+    expect(auth().error).toBeNull();
+    expect(auth().status).toBe('Passkey added. You can use it the next time you sign in.');
+  });
+
+  test('shows an error when a signed-out browser tries to add a passkey', async () => {
+    const [local, session] = [fakeStorage(), fakeStorage()];
+    use(local, session);
+    useAuthStore.setState({ sessionUser: null, tokens: null });
+    await expect(auth().registerPasskey()).rejects.toThrow('Sign in before adding a passkey');
+    expect(auth().error).toBe('Sign in before adding a passkey');
+    expect(mockStartPasskeyRegistration).not.toHaveBeenCalled();
   });
 });
