@@ -10,8 +10,11 @@ import {
   fallbackQuestion,
   needsClarification,
   parseChatQuestion,
+  planNeedsClarification,
+  type ChatIntent,
   type ChatQuestion,
 } from './chatQuestion';
+import { readPlanForCoach, writeProposedPlan, type PlanView } from './plan';
 import { getModelClient, type ModelChatMessage, type ModelTool } from './model';
 import { costMicros } from './prices';
 import { assertNoPrivateData } from './privacy';
@@ -21,7 +24,7 @@ const MAX_STEPS = 6;
 const credentials = new Map<string, { userId: string; expiresAt: number }>();
 
 export const chatBody = z.strictObject({
-  intent: z.enum(['goal', 'workout']),
+  intent: z.enum(['goal', 'workout', 'plan']),
   messages: z
     .array(
       z.strictObject({
@@ -65,7 +68,50 @@ Ask one clarifying question with ask_question. Prefer 3 to 5 multiple-choice ans
 Ask a free-form question only when multiple choice cannot work, such as a race name or an injury detail.
 When the athlete answers a question, continue from that answer.`;
 
+const PLAN_SYSTEM = `You are the PaddleERG coach. Help the athlete create a workout plan from a goal.
+Start from the goal in their own words. Read activity, profile, goals, bands, load and any saved plan.
+A plan is incomplete until the goal, a timeframe, and how many days a week they can train are clear.
+If anything needed is missing, do not write a plan. Ask one clarifying question with ask_question.
+Prefer 3 to 5 multiple-choice answers. Use free text only when choices cannot capture the answer.
+When the goal is clear, call write_plan with the goal, weeks, daysPerWeek, and one AI draft per session.
+Each draft uses effort easy, steady, threshold, hard or rest, and endsBy time or distance. Do not set paces.
+Code sets every pace from the current threshold, using the middle of the matching pace band.
+The first session must fit today's allowed load. Later sessions can build toward the goal.
+Do not mention names, emails, account IDs, birth year, Strava, devices, or second-by-second data.
+After write_plan, tell the athlete to accept the plan. Do not say the plan is saved until they accept.`;
+
+const WRITE_PLAN_TOOL: ModelTool = {
+  name: 'write_plan',
+  description:
+    'Propose a workout plan from a clear goal. Code converts each draft, sets paces, and waits for the athlete to accept.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      goal: { type: 'string' },
+      weeks: { type: 'number' },
+      daysPerWeek: { type: 'number' },
+      sessions: {
+        type: 'array',
+        items: {
+          type: 'object',
+          properties: { draft: { type: 'object' } },
+          required: ['draft'],
+        },
+      },
+    },
+    required: ['goal', 'sessions'],
+    additionalProperties: false,
+  },
+};
+
 const CHAT_TOOLS: ModelTool[] = [...MCP_TOOLS, ASK_QUESTION_TOOL];
+const READ_PLAN_TOOL: ModelTool = {
+  name: 'read_plan',
+  description: 'The saved or proposed workout plan, including drafts. Code owns the paces.',
+  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+};
+
+const PLAN_TOOLS: ModelTool[] = [...CHAT_TOOLS, READ_PLAN_TOOL, WRITE_PLAN_TOOL];
 
 export async function takeChatTurn(userId: string, body: ChatBody) {
   if (!isAiConfigured()) {
@@ -85,7 +131,11 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
   const opening =
     body.intent === 'goal'
       ? 'The athlete opened this chat to set a goal.'
-      : 'The athlete opened this chat to create a workout.';
+      : body.intent === 'plan'
+        ? 'The athlete opened this chat to create a plan from a goal.'
+        : 'The athlete opened this chat to create a workout.';
+  const system = body.intent === 'plan' ? PLAN_SYSTEM : SYSTEM;
+  const tools = body.intent === 'plan' ? PLAN_TOOLS : CHAT_TOOLS;
   const messages: ModelChatMessage[] = [
     { role: 'user', text: opening },
     ...body.messages.map((message) =>
@@ -99,7 +149,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
   } catch {
     throw new AccountError(400, 'invalid_request', 'The request is not valid');
   }
-  const inputTokensEstimate = estimateTokens(SYSTEM) + estimateTokens(JSON.stringify(messages));
+  const inputTokensEstimate = estimateTokens(system) + estimateTokens(JSON.stringify(messages));
   if (inputTokensEstimate > AI_LIMITS.maxInputTokens) {
     throw new AccountError(400, 'invalid_request', 'The request is too large');
   }
@@ -115,14 +165,17 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
   let errorName = '';
   let errorMessage = '';
   const savedWorkoutIds: string[] = [];
+  let proposedPlan: PlanView | null = null;
   const model = getModelClient();
-  const clarify = needsClarification(body.messages);
+  const clarify =
+    body.intent === 'plan' ? planNeedsClarification(body.messages) : needsClarification(body.messages);
+  const intent: ChatIntent = body.intent;
 
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       const reply = model.completeChat
-        ? await model.completeChat({ system: SYSTEM, messages, tools: CHAT_TOOLS })
-        : { ...(await model.complete({ system: SYSTEM, user: JSON.stringify(messages) })), toolCalls: [] };
+        ? await model.completeChat({ system, messages, tools })
+        : { ...(await model.complete({ system, user: JSON.stringify(messages) })), toolCalls: [] };
       usedIn += reply.inputTokens;
       usedOut += reply.outputTokens;
       const asked = reply.toolCalls
@@ -137,8 +190,8 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       }
       if (!reply.toolCalls.length) {
         text = reply.text.trim() || 'Done.';
-        if (clarify && !savedWorkoutIds.length) {
-          question = fallbackQuestion(body.intent);
+        if (clarify && !savedWorkoutIds.length && !proposedPlan) {
+          question = fallbackQuestion(intent, body.messages);
           text = question.prompt;
         }
         outcome = 'ok';
@@ -147,16 +200,27 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       messages.push({ role: 'assistant', text: reply.text, toolCalls: reply.toolCalls });
       for (const call of reply.toolCalls) {
         let result: unknown;
-        if (clarify && (call.name === 'write_goals' || call.name === 'write_workouts')) {
-          question = fallbackQuestion(body.intent);
+        if (
+          clarify &&
+          (call.name === 'write_goals' || call.name === 'write_workouts' || call.name === 'write_plan')
+        ) {
+          question = fallbackQuestion(intent, body.messages);
           text = question.prompt;
           outcome = 'ok';
           break;
         }
         try {
-          result = await callMcpTool(actingUser, call.name, call.input);
+          result =
+            call.name === 'write_plan'
+              ? await writeProposedPlan(actingUser, call.input)
+              : call.name === 'read_plan'
+                ? await readPlanForCoach(actingUser)
+                : await callMcpTool(actingUser, call.name, call.input);
         } catch (e) {
           result = { error: e instanceof AccountError ? e.message : 'The tool could not run' };
+        }
+        if (call.name === 'write_plan' && result && typeof result === 'object' && 'sessions' in result) {
+          proposedPlan = result as PlanView;
         }
         if (
           call.name === 'write_workouts' &&
@@ -196,5 +260,5 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
     });
   }
 
-  return { text, savedWorkoutIds, question };
+  return { text, savedWorkoutIds, question, proposedPlan };
 }

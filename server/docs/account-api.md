@@ -32,10 +32,13 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `GET /api/ai` | Whether AI is available, the user's consent, and usage |
 | `PUT /api/ai/consent` | Turns AI explanations on or off for this user |
 | `POST /api/ai/bands/explain` | Explains finished band numbers. Sends no names, IDs, samples or Strava data |
-| `DELETE /api/ai` | Deletes this user's AI consent, usage and saved goal |
+| `DELETE /api/ai` | Deletes this user's AI consent, usage, saved goal and workout plan |
 | `GET /api/goals` | Free-form goal text and whether AI is available |
 | `PUT /api/goals` | Saves free-form goal text (`{ text, version }`). Coaching chat, MCP and today's workout read the text |
-| `POST /api/ai/chat` | One shared coaching chat turn. The server calls the same MCP tools, Bedrock stays on the server, and a saved workout goes to the account library. A vague message returns a multiple-choice `question` instead of saving |
+| `POST /api/ai/chat` | One shared coaching chat turn. The server calls the same MCP tools, Bedrock stays on the server, and a saved workout goes to the account library. A vague message returns a multiple-choice `question` instead of saving. Intent `plan` asks for a timeframe and weekly frequency when needed, then returns a `proposedPlan` of workouts |
+| `GET /api/plan` | The accepted workout plan, or `plan: null`. If the sport threshold changed, paces are recalculated with the current mid-band math |
+| `POST /api/plan/accept` | Accepts the proposed plan and saves it on the account |
+| `POST /api/plan/advance` | Marks the next planned session done after the athlete finishes that workout (`{ sessionId }`) |
 | `POST /api/ai/workouts/today` | Rechecks up to five ranked workout IDs against history and load limits. The model returns one label A to E and a short reason. Names are not sent. Slow, failed or invalid replies fall back to the code’s choice or a built-in workout |
 | `GET/PUT /api/safety` | Whether the athlete acknowledged the safety notice |
 | `GET/PUT /api/mcp` | Whether MCP access is on, and whether a token exists. The token itself is never returned after create |

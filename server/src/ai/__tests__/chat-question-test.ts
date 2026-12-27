@@ -1,4 +1,10 @@
-import { fallbackQuestion, isVagueChatText, needsClarification, parseChatQuestion } from '../chatQuestion';
+import {
+  fallbackQuestion,
+  isVagueChatText,
+  needsClarification,
+  parseChatQuestion,
+  planNeedsClarification,
+} from '../chatQuestion';
 
 test('short or vague chat messages need a clarifying question', () => {
   expect(isVagueChatText('help')).toBe(true);
@@ -23,4 +29,23 @@ test('question cards keep multiple-choice answers and fall back by intent', () =
   expect(parseChatQuestion({ prompt: 'What race?', choices: [] })?.allowFreeform).toBe(true);
   expect(fallbackQuestion('goal').choices.length).toBeGreaterThan(1);
   expect(fallbackQuestion('workout').prompt).toMatch(/session/i);
+  expect(fallbackQuestion('plan', [{ role: 'user', text: '500 m in 2 mins' }]).prompt).toMatch(/How long/);
+});
+
+test('a plan goal without a timeframe or weekly frequency still needs a question', () => {
+  expect(planNeedsClarification([{ role: 'user', text: '500 m in 2 mins' }])).toBe(true);
+  expect(
+    planNeedsClarification([
+      { role: 'user', text: '500 m in 2 mins' },
+      { role: 'assistant', text: 'How long do you have to reach this goal?' },
+      { role: 'user', text: 'About 8 weeks' },
+    ])
+  ).toBe(true);
+  expect(
+    planNeedsClarification([
+      { role: 'user', text: '500 m in 2 mins' },
+      { role: 'user', text: 'About 8 weeks' },
+      { role: 'user', text: 'Three times a week' },
+    ])
+  ).toBe(false);
 });

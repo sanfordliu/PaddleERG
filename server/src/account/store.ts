@@ -45,6 +45,7 @@ import type { WorkoutChanges, WorkoutUpload } from './schema';
  *   AIUSE#<YYYY-MM>           AI spend that UTC month, in micros.
  *   AILOCK                    One in-flight AI call, with an expiry.
  *   GOALS#text                Free-form goal text.
+ *   GOALS#plan                Workout plan with drafts. Code sets paces from the current threshold.
  *   SAFETY#prefs              Whether the athlete acknowledged the safety notice.
  *
  * App-wide AI spend uses pk `APP#ai` and sk `SPEND#<YYYY-MM>`. It is not user data.
@@ -81,6 +82,7 @@ export const bandChangeKey = (kind: string, at: number) =>
   `BANDCHG#${kind}#${String(at).padStart(13, '0')}`;
 export const AI_PREFS_KEY = 'AI#prefs';
 export const GOAL_TEXT_KEY = 'GOALS#text';
+export const GOAL_PLAN_KEY = 'GOALS#plan';
 export const MCP_PREFS_KEY = 'MCP#prefs';
 export const mcpTokenPk = (hash: string) => `MCPTOKEN#${hash}`;
 export const SAFETY_KEY = 'SAFETY#prefs';

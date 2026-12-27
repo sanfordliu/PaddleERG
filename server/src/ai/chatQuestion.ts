@@ -31,6 +31,18 @@ const WORKOUT_QUESTION: ChatQuestion = {
   allowFreeform: false,
 };
 
+const PLAN_TIME_QUESTION: ChatQuestion = {
+  prompt: 'How long do you have to reach this goal?',
+  choices: ['About 4 weeks', 'About 8 weeks', 'About 12 weeks', 'No set date'],
+  allowFreeform: true,
+};
+
+const PLAN_FREQ_QUESTION: ChatQuestion = {
+  prompt: 'How many days a week can you train?',
+  choices: ['Two times a week', 'Three times a week', 'Four times a week', 'Five times a week'],
+  allowFreeform: true,
+};
+
 export const ASK_QUESTION_TOOL = {
   name: 'ask_question',
   description:
@@ -68,8 +80,44 @@ export function parseChatQuestion(input: unknown): ChatQuestion | null {
   return { prompt, choices, allowFreeform };
 }
 
-export function fallbackQuestion(intent: 'goal' | 'workout'): ChatQuestion {
-  return intent === 'workout' ? WORKOUT_QUESTION : GOAL_QUESTION;
+export type ChatIntent = 'goal' | 'workout' | 'plan';
+
+export function fallbackQuestion(intent: ChatIntent, messages: readonly ChatLine[] = []): ChatQuestion {
+  if (intent === 'workout') return WORKOUT_QUESTION;
+  if (intent === 'plan') return planFallbackQuestion(messages);
+  return GOAL_QUESTION;
+}
+
+function userText(messages: readonly ChatLine[]): string {
+  return messages
+    .filter((message) => message.role === 'user')
+    .map((message) => message.text)
+    .join('\n');
+}
+
+export function hasPlanTimeframe(text: string): boolean {
+  return /\b(\d+\s*(week|weeks|month|months)|this summer|this winter|no set date|about \d+)\b/i.test(text);
+}
+
+export function hasPlanFrequency(text: string): boolean {
+  return /\b((\d+|one|two|three|four|five|six|seven)\s*(times|days)\s*(a|per)\s*week|once a week|daily)\b/i.test(
+    text
+  );
+}
+
+export function planFallbackQuestion(messages: readonly ChatLine[]): ChatQuestion {
+  const text = userText(messages);
+  if (!hasPlanTimeframe(text)) return PLAN_TIME_QUESTION;
+  if (!hasPlanFrequency(text)) return PLAN_FREQ_QUESTION;
+  return PLAN_TIME_QUESTION;
+}
+
+/** A plan needs a timeframe and a weekly frequency before workouts can be proposed. */
+export function planNeedsClarification(messages: readonly ChatLine[]): boolean {
+  const lastUserIndex = [...messages].map((message) => message.role).lastIndexOf('user');
+  if (lastUserIndex < 0) return false;
+  const text = userText(messages);
+  return !hasPlanTimeframe(text) || !hasPlanFrequency(text);
 }
 
 export function isVagueChatText(text: string): boolean {

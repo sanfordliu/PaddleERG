@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Button, IconButton, Text, TouchableRipple, useTheme } from 'react-native-paper';
@@ -6,14 +6,24 @@ import { Notice } from '@/src/components/Notice';
 import { useCoachingAiGate } from '@/src/components/coach/useCoachingAiGate';
 import { CoachingDisclaimerModal } from '@/src/components/settings/CoachingDisclaimerModal';
 import { useAccountStore } from '@/src/account/accountStore';
+import { accountApi } from '@/src/account/api';
+import {
+  laterPlanSessions,
+  nextPlanSession,
+  planSessionPace,
+  previousPlanWorkout,
+  type PlanSession,
+  type PlanState,
+} from '@/src/account/plan';
+import { formatPace } from '@/src/metrics/catalog';
 import { apiUrl } from '@/src/strava/config';
-import { currentUserId } from '@/src/store/authStore';
+import { selectAuthUserId, useAuthStore } from '@/src/store/authStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useTrainingStore } from '@/src/store/trainingStore';
 import { BUILT_IN_WORKOUTS, convertAiDraft, workoutMatchesDraft } from '@paddleerg/shared';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { space } from '@/src/theme';
-import { totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
+import { formatClock, totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
 import { FREE_PADDLE_NAME } from '@/src/workouts/freePaddle';
 import { useStartWorkout } from '@/src/workouts/useStartWorkout';
 
@@ -30,9 +40,105 @@ export function WorkoutsLibrary() {
   const { blocked, start, startFreePaddle } = useStartWorkout();
   const canStart = blocked == null;
   const gate = useCoachingAiGate();
+  const userId = useAuthStore(selectAuthUserId);
+  const live = useAccountStore((s) => s.live);
+  const focused = useIsFocused();
+  const [plan, setPlan] = useState<PlanState | null>(null);
+  useEffect(() => {
+    let active = true;
+    if (!focused || !live || !userId) {
+      return;
+    }
+    void accountApi
+      .getPlan(userId)
+      .then((reply) => {
+        if (active) setPlan(reply.plan);
+      })
+      .catch(() => {
+        if (active) setPlan(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [focused, live, userId]);
+  const visiblePlan = live && userId ? plan : null;
+  const next = nextPlanSession(visiblePlan);
+  const later = visiblePlan?.pacesUpdated ? laterPlanSessions(visiblePlan) : [];
+  const followingPlan = Boolean(visiblePlan && next);
 
   return (
     <View style={styles.column}>
+      {visiblePlan?.pacesUpdated ? (
+        <Notice
+          message={`Pace bands updated. Threshold moved from ${formatPace(visiblePlan.previousThresholdPaceSecondsPer500m ?? undefined)} to ${formatPace(visiblePlan.thresholdPaceSecondsPer500m ?? undefined)} /500m. Plan paces were recalculated from the same effort bands.`}
+        />
+      ) : null}
+      {visiblePlan && next ? (
+        <View
+          style={[
+            styles.plan,
+            { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+          ]}>
+          <Text variant="titleSmall" style={{ color: theme.colors.onSurfaceVariant }}>
+            Your plan
+          </Text>
+          <Text variant="titleMedium" style={styles.name}>
+            {visiblePlan.goal}
+          </Text>
+          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+            {[
+              visiblePlan.weeks ? `${visiblePlan.weeks} weeks` : null,
+              visiblePlan.daysPerWeek ? `${visiblePlan.daysPerWeek} times a week` : null,
+              `Session ${visiblePlan.nextIndex + 1} of ${visiblePlan.sessionCount}`,
+              visiblePlan.thresholdPaceSecondsPer500m
+                ? `Threshold ${formatPace(visiblePlan.thresholdPaceSecondsPer500m)} /500m`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')}
+          </Text>
+          <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
+            Next workout
+          </Text>
+          <WorkoutCard
+            name={next.name}
+            lines={planSessionLines(next, visiblePlan)}
+            wide={false}
+            canStart={canStart}
+            onStart={() => start(next.workout, next.id)}
+          />
+          {later.length > 0 ? (
+            <>
+              <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
+                Later in the plan
+              </Text>
+              {later.map((session) => (
+                <View
+                  key={session.id}
+                  style={[
+                    styles.card,
+                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+                  ]}>
+                  <View style={styles.cardText}>
+                    <View style={styles.cardTextInner}>
+                      <Text variant="titleMedium" style={styles.name}>
+                        {session.name}
+                      </Text>
+                      {planSessionLines(session, visiblePlan).map((line) => (
+                        <Text key={line} variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+                          {line}
+                        </Text>
+                      ))}
+                    </View>
+                  </View>
+                </View>
+              ))}
+            </>
+          ) : null}
+        </View>
+      ) : visiblePlan && !next ? (
+        <Notice message="You finished every workout in this plan. Plan with AI can write a new one." />
+      ) : null}
       <Button
         mode="contained"
         icon="plus"
@@ -41,8 +147,17 @@ export function WorkoutsLibrary() {
         onPress={() => router.push('/workouts/edit')}>
         New workout
       </Button>
+      <PlanAiButton wide={wide} busy={gate.busy} onPress={() => gate.request('plan')} />
       <CreateAiButton wide={wide} busy={gate.busy} onPress={() => gate.request('workout')} />
       {gate.notice ? <Notice message={gate.notice} /> : null}
+      {visiblePlan ? (
+        <Text
+          accessibilityRole="link"
+          onPress={() => router.push('/workouts/choose')}
+          style={[styles.choose, { color: theme.colors.secondary }]}>
+          Choose a workout without following the plan
+        </Text>
+      ) : null}
       <CoachingDisclaimerModal
         visible={gate.visible}
         busy={gate.busy}
@@ -71,34 +186,38 @@ export function WorkoutsLibrary() {
           canStart={canStart}
           onStart={startFreePaddle}
         />
-        {BUILT_IN_WORKOUTS.map(({ workout }) => (
-          <WorkoutCard
-            key={workout.id}
-            name={workout.name}
-            lines={[workoutDescription(workout), totalsLabel(workout)]}
-            wide={wide}
-            canStart={canStart}
-            onStart={() => start(workout)}
-            onOpen={() =>
-              router.push({ pathname: '/workouts/edit', params: { id: workout.id } })
-            }
-          />
-        ))}
-        {workouts.map((workout) => (
-          <WorkoutCard
-            key={workout.id}
-            name={workout.name}
-            lines={[workoutDescription(workout), totalsLabel(workout)]}
-            wide={wide}
-            canStart={canStart}
-            onStart={() => start(workout)}
-            onOpen={() =>
-              router.push({ pathname: '/workouts/edit', params: { id: workout.id } })
-            }
-          />
-        ))}
+        {followingPlan
+          ? null
+          : BUILT_IN_WORKOUTS.map(({ workout }) => (
+              <WorkoutCard
+                key={workout.id}
+                name={workout.name}
+                lines={[workoutDescription(workout), totalsLabel(workout)]}
+                wide={wide}
+                canStart={canStart}
+                onStart={() => start(workout)}
+                onOpen={() =>
+                  router.push({ pathname: '/workouts/edit', params: { id: workout.id } })
+                }
+              />
+            ))}
+        {followingPlan
+          ? null
+          : workouts.map((workout) => (
+              <WorkoutCard
+                key={workout.id}
+                name={workout.name}
+                lines={[workoutDescription(workout), totalsLabel(workout)]}
+                wide={wide}
+                canStart={canStart}
+                onStart={() => start(workout)}
+                onOpen={() =>
+                  router.push({ pathname: '/workouts/edit', params: { id: workout.id } })
+                }
+              />
+            ))}
       </View>
-      {workouts.length === 0 && hydrated ? (
+      {!followingPlan && workouts.length === 0 && hydrated ? (
         <Text variant="bodySmall" style={[styles.hint, { color: theme.colors.onSurfaceVariant }]}>
           No saved workouts yet. Tap New workout to build one from steps and repeats.
         </Text>
@@ -113,6 +232,46 @@ export function WorkoutsLibrary() {
   );
 }
 
+function PlanAiButton({
+  wide,
+  busy,
+  onPress,
+}: {
+  wide: boolean;
+  busy: boolean;
+  onPress: () => void;
+}) {
+  const live = useAccountStore((s) => s.live);
+  const userId = useAuthStore(selectAuthUserId);
+  const [aiOn, setAiOn] = useState(false);
+  useEffect(() => {
+    let active = true;
+    void fetch(apiUrl('/api/config'))
+      .then((res) => res.json())
+      .then((body: { ai?: unknown }) => {
+        if (active) setAiOn(body.ai === true);
+      })
+      .catch(() => {
+        if (active) setAiOn(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+  if (!live || !userId || !aiOn) return null;
+  return (
+    <Button
+      mode="contained-tonal"
+      icon="flag-outline"
+      contentStyle={styles.newButton}
+      style={wide ? styles.newButtonWide : styles.newButtonFull}
+      disabled={busy}
+      onPress={onPress}>
+      Plan with AI
+    </Button>
+  );
+}
+
 function CreateAiButton({
   wide,
   busy,
@@ -123,7 +282,7 @@ function CreateAiButton({
   onPress: () => void;
 }) {
   const live = useAccountStore((s) => s.live);
-  const userId = currentUserId();
+  const userId = useAuthStore(selectAuthUserId);
   const [aiOn, setAiOn] = useState(false);
   useEffect(() => {
     let active = true;
@@ -151,6 +310,18 @@ function CreateAiButton({
       Create with AI
     </Button>
   );
+}
+
+function planSessionLines(session: PlanSession, plan: PlanState): string[] {
+  const lines = [workoutDescription(session.workout), totalsLabel(session.workout)];
+  if (!plan.pacesUpdated) return lines;
+  const previous = previousPlanWorkout(session, plan.previousThresholdPaceSecondsPer500m);
+  const before = previous ? planSessionPace(previous) : null;
+  const now = planSessionPace(session.workout);
+  if (before != null && now != null && before !== now) {
+    lines.push(`Was ${formatClock(before)} before the band change`);
+  }
+  return lines;
 }
 
 function PaceUpdateNotice() {
@@ -284,4 +455,6 @@ const styles = StyleSheet.create({
   name: { fontWeight: '700' },
   hint: { textAlign: 'center' },
   history: { textAlign: 'center', fontWeight: '700', paddingVertical: space.lg },
+  plan: { borderWidth: 1, borderRadius: 16, padding: space.md, gap: space.sm },
+  choose: { textAlign: 'center', fontWeight: '700', paddingVertical: space.sm },
 });
