@@ -19,7 +19,7 @@ Monorepo:
 
 - Scan / connect to an FTMS machine; auto-reconnect when the device comes back online
 - Live metric tiles (reorder, add, remove) via Settings → Display
-- Structured workouts: build steps and repeats (time, distance, strokes or manual, with an optional target), start a built-in workout, then follow a full-screen coach with a 3-2-1 countdown and beeps
+- Structured workouts: build steps and repeats (time, distance, strokes or manual, with an optional target), start a built-in workout, then follow a coach banner above the metric tiles, with a 3-2-1 countdown and beeps. Tiles the current step uses are highlighted; the rest stay visible.
 - Heart-rate zones and directional targets on Settings → Athlete
 - Start / pause / finish session recording; save (with optional share), resume, or discard from the summary (TCX built on the client)
 - Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating

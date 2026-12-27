@@ -3,8 +3,10 @@ import { Text } from 'react-native-paper';
 import { MetricTile } from '@/src/components/MetricTile';
 import { getMetricDef } from '@/src/metrics/catalog';
 import { MAX_TILES, useLayoutStore } from '@/src/store/layoutStore';
+import { useWorkoutStore } from '@/src/store/workoutStore';
 import type { LiveMetrics } from '@/src/ble/types';
 import { space } from '@/src/theme';
+import { currentCoachedStep, stepMetricIds } from '@/src/workouts/stepTiles';
 
 interface Props {
   metrics: LiveMetrics;
@@ -34,6 +36,10 @@ function controlSizeForWindow(width: number, height: number): number {
 export function MetricGrid({ metrics }: Props) {
   const { width, height } = useWindowDimensions();
   const tileIds = useLayoutStore((s) => s.tileIds);
+  const leadIn = useWorkoutStore((s) => s.leadIn);
+  const run = useWorkoutStore((s) => s.intervalRun);
+  const step = currentCoachedStep(leadIn, run);
+  const activeIds = new Set(step ? stepMetricIds(step) : []);
 
   const visibleIds = tileIds.slice(0, MAX_TILES);
   const columns = columnCount(width, height, visibleIds.length);
@@ -49,7 +55,13 @@ export function MetricGrid({ metrics }: Props) {
               const def = getMetricDef(id);
               return (
                 <View key={id} style={styles.cell}>
-                  <MetricTile def={def} metrics={metrics} controlSize={controlSize} />
+                  <MetricTile
+                    def={def}
+                    metrics={metrics}
+                    controlSize={controlSize}
+                    highlighted={activeIds.has(id)}
+                    stepTarget={step?.target ?? null}
+                  />
                 </View>
               );
             })}
