@@ -261,6 +261,11 @@ export const accountApi = {
   getSafety: (userId: string) => request<{ acknowledged: boolean }>(userId, '/safety'),
   putSafety: (userId: string) =>
     request<{ acknowledged: boolean }>(userId, '/safety', 'PUT', { acknowledged: true }),
+  chat: (
+    userId: string,
+    body: { intent: 'goal' | 'workout'; messages: { role: 'user' | 'assistant'; text: string }[] }
+  ) =>
+    request<{ text: string; savedWorkoutIds: string[] }>(userId, '/ai/chat', 'POST', body, 60_000),
   generateWorkouts: (userId: string) =>
     request<{
       workouts: {

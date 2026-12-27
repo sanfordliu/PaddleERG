@@ -137,7 +137,7 @@ function CreateAiButton({ wide }: { wide: boolean }) {
       icon="auto-fix"
       contentStyle={styles.newButton}
       style={wide ? styles.newButtonWide : null}
-      onPress={() => router.push('/workouts/create')}>
+      onPress={() => router.push({ pathname: '/coach', params: { intent: 'workout' } })}>
       Create with AI
     </Button>
   );

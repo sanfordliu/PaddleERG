@@ -1,0 +1,51 @@
+import { StyleSheet, View } from 'react-native';
+import { router, useLocalSearchParams } from 'expo-router';
+import { CoachChat } from '@/src/components/coach/CoachChat';
+import { Notice } from '@/src/components/Notice';
+import { ScreenPanel } from '@/src/components/ScreenPanel';
+import { useAccountStore } from '@/src/account/accountStore';
+import { currentUserId, useAuthStore } from '@/src/store/authStore';
+import { space } from '@/src/theme';
+
+export default function CoachScreen() {
+  const params = useLocalSearchParams<{ intent?: string }>();
+  const intent = params.intent === 'workout' ? 'workout' : 'goal';
+  useAuthStore((s) => s.sessionUser);
+  useAuthStore((s) => s.tokens);
+  const userId = currentUserId();
+  const live = useAccountStore((s) => s.live);
+  const close = () => {
+    if (router.canGoBack()) router.back();
+    else router.replace('/settings?tab=coaching');
+  };
+
+  return (
+    <ScreenPanel
+      title={intent === 'workout' ? 'Create workout with AI' : 'Set goal with AI'}
+      onClose={close}
+      closeAccessibilityLabel="Close coaching chat"
+      scroll={false}>
+      <View style={styles.column}>
+        {!live ? (
+          <Notice message="Account storage is not set up, so coaching chat cannot run yet." />
+        ) : !userId ? (
+          <Notice message="Sign in to use coaching chat." />
+        ) : (
+          <CoachChat intent={intent} />
+        )}
+      </View>
+    </ScreenPanel>
+  );
+}
+
+const styles = StyleSheet.create({
+  column: {
+    flex: 1,
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
+    paddingHorizontal: space.sm,
+    paddingBottom: space.md,
+    minHeight: 0,
+  },
+});
