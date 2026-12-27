@@ -75,6 +75,9 @@ export default function AccountScreen() {
             History
           </Button>
         ) : null}
+        <Button mode="contained-tonal" icon="flag-outline" onPress={() => router.push('/goals')}>
+          Goals
+        </Button>
         <ImportNotice always />
         {unsaved ? (
           <Notice

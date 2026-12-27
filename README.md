@@ -25,9 +25,10 @@ Monorepo:
 - Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating
 - Workouts saved to the account once storage is set up: kept on the device until the server confirms them, retried after a lost connection, and shown in History with interval results. Until then, saving stays on the device
 - Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay. AI can explain those bands after you turn it on; AI stays off until then
+- Goals saved on the account: state a goal in your own words, optionally let AI ask up to six questions, then edit and confirm a summary. Before the first workout the app shows a short safety notice and a link to the PAR-Q+ questionnaire
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate). On the web, sign-in uses an httpOnly session cookie; native apps keep bearer tokens
-- Account-backed settings, athlete profile, tile layout, training bands, workout library (saved as soon as a workout is kept), and Strava connection when storage is configured
+- Account-backed settings, athlete profile, tile layout, training bands, workout library (saved as soon as a workout is kept), confirmed goals, and Strava connection when storage is configured
 - Production deploy on AWS Lightsail (auto on push to `main`)
 
 ## What’s still left to do

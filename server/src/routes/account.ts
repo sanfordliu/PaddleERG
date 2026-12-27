@@ -5,6 +5,15 @@ import { requireUser } from '../account/auth';
 import { ACCOUNT_LIMITS, isStorageConfigured } from '../account/config';
 import { isAiConfigured } from '../ai/config';
 import { explainBands } from '../ai/explain';
+import {
+  confirmGoals,
+  discardConversation,
+  putSafety,
+  readGoalsState,
+  readSafety,
+  takeGoalsTurn,
+} from '../ai/goals';
+import { confirmGoalsBody, goalsTurnBody, safetyBody } from '../ai/goalsSchema';
 import { bandExplainBody, consentBody } from '../ai/schema';
 import { readAiUsage } from '../ai/spend';
 import { AccountError } from '../account/errors';
@@ -425,6 +434,34 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.delete('/ai', costly, async (_req, res) => {
     await getAccountStore().deleteAiData(userOf(res));
     res.status(204).end();
+  });
+
+  router.get('/goals', async (_req, res) => {
+    const userId = userOf(res);
+    const store = getAccountStore();
+    res.json({
+      ...(await readGoalsState(userId)),
+      ai: { available: isAiConfigured(), consent: await store.getAiConsent(userId) },
+    });
+  });
+  router.put('/goals', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const input = parse(confirmGoalsBody, req.body);
+    res.json(await confirmGoals(userOf(res), input));
+  });
+  router.post('/ai/goals/turn', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const input = parse(goalsTurnBody, req.body);
+    res.json(await takeGoalsTurn(userOf(res), input));
+  });
+  router.delete('/ai/goals/conversation', costly, async (_req, res) => {
+    await discardConversation(userOf(res));
+    res.status(204).end();
+  });
+  router.get('/safety', async (_req, res) => {
+    res.json(await readSafety(userOf(res)));
+  });
+  router.put('/safety', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    parse(safetyBody, req.body);
+    res.json(await putSafety(userOf(res)));
   });
 
   router.use(() => {

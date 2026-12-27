@@ -220,6 +220,26 @@ export const accountApi = {
     }>(userId, '/ai/bands/explain', 'POST', body),
   deleteAi: (userId: string) => request<void>(userId, '/ai', 'DELETE'),
 
+  getGoals: (userId: string) => request<import('@/src/account/goals').GoalsState>(userId, '/goals'),
+  putGoals: (userId: string, body: { goals: import('@/src/account/goals').GoalDraft; version: number | null }) =>
+    request<{ confirmed: import('@/src/account/goals').GoalDraft; version: number; updatedAt: number }>(
+      userId,
+      '/goals',
+      'PUT',
+      body
+    ),
+  goalsTurn: (userId: string, body: { statement?: string; answer?: string }) =>
+    request<{
+      reply: import('@/src/account/goals').GoalsReply | null;
+      conversation: import('@/src/account/goals').GoalsState['conversation'];
+      notice: string | null;
+    }>(userId, '/ai/goals/turn', 'POST', body),
+  discardGoalsConversation: (userId: string) =>
+    request<void>(userId, '/ai/goals/conversation', 'DELETE'),
+  getSafety: (userId: string) => request<{ acknowledged: boolean }>(userId, '/safety'),
+  putSafety: (userId: string) =>
+    request<{ acknowledged: boolean }>(userId, '/safety', 'PUT', { acknowledged: true }),
+
   getStrava: (userId: string) =>
     request<{ connected: boolean; athleteId: number | null }>(userId, '/strava'),
   clearStrava: (userId: string) => request<void>(userId, '/strava', 'DELETE'),

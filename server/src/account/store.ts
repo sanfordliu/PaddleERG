@@ -41,9 +41,12 @@ import type { WorkoutChanges, WorkoutUpload } from './schema';
  *   PARTS#<id>#<upload>       Which chunks are stored, so checking an upload never reads them.
  *   USAGE                     Totals for the per-user limits, and the marker for a full delete.
  *   AI#prefs                  Whether the user turned AI explanations on.
+ *   AICONV#goals              In-progress goals conversation. Removed after 30 days.
  *   AIDAY#<YYYY-MM-DD>        AI calls used that UTC day.
  *   AIUSE#<YYYY-MM>           AI spend that UTC month, in micros.
  *   AILOCK                    One in-flight AI call, with an expiry.
+ *   GOALS#confirmed           Confirmed training goals. Kept until AI data or the account is deleted.
+ *   SAFETY#prefs              Whether the athlete acknowledged the safety notice.
  *
  * App-wide AI spend uses pk `APP#ai` and sk `SPEND#<YYYY-MM>`. It is not user data.
  *
@@ -78,6 +81,9 @@ export const libraryKey = (id: string) => `LIBRARY#${id}`;
 export const bandChangeKey = (kind: string, at: number) =>
   `BANDCHG#${kind}#${String(at).padStart(13, '0')}`;
 export const AI_PREFS_KEY = 'AI#prefs';
+export const GOALS_CONV_KEY = 'AICONV#goals';
+export const GOALS_KEY = 'GOALS#confirmed';
+export const SAFETY_KEY = 'SAFETY#prefs';
 export const AI_LOCK_KEY = 'AILOCK';
 export const aiDayKey = (day: string) => `AIDAY#${day}`;
 export const aiMonthKey = (month: string) => `AIUSE#${month}`;
@@ -1158,6 +1164,7 @@ export class AccountStore {
     await this.ensureWritable(userId);
     const keys: string[] = [];
     for await (const sk of this.queryKeys(userId, 'AI')) keys.push(sk);
+    for await (const sk of this.queryKeys(userId, 'GOALS')) keys.push(sk);
     await this.deleteKeys(userId, keys);
   }
 

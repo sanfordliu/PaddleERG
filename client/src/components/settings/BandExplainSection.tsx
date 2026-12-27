@@ -12,7 +12,7 @@ import { trainingContext, useTrainingStore } from '@/src/store/trainingStore';
 import { space } from '@/src/theme';
 
 const CONSENT =
-  'Band explanations send the finished pace and heart rate numbers, an age range, and how the bands were worked out. They go to Amazon Bedrock, starting in US East (N. Virginia). Processing may also run in Ohio or Oregon. Names, email, account IDs, Strava IDs, device names and second-by-second readings are not sent. AI stays off until you turn it on.';
+  'Band explanations send the finished pace and heart rate numbers, an age range, and how the bands were worked out. A goals conversation sends your goal, answers, known sport and experience, and an age range. They go to Amazon Bedrock, starting in US East (N. Virginia). Processing may also run in Ohio or Oregon. Names, email, account IDs, Strava IDs, device names and second-by-second readings are not sent. AI stays off until you turn it on.';
 
 /** Hidden while AI is off. Explains calculated bands; it never changes them. */
 export function BandExplainSection() {

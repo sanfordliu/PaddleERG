@@ -32,7 +32,12 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `GET /api/ai` | Whether AI is available, the user's consent, and usage |
 | `PUT /api/ai/consent` | Turns AI explanations on or off for this user |
 | `POST /api/ai/bands/explain` | Explains finished band numbers. Sends no names, IDs, samples or Strava data |
-| `DELETE /api/ai` | Deletes this user's AI consent and usage |
+| `DELETE /api/ai` | Deletes this user's AI consent, usage, conversation and confirmed goals |
+| `GET /api/goals` | Confirmed goals, any in-progress conversation, and whether AI is available |
+| `PUT /api/goals` | Confirms or later changes structured goals. Nothing is used until this succeeds |
+| `POST /api/ai/goals/turn` | One conversation turn. Reply: message, next question with optional quick answers, and goal fields so far |
+| `DELETE /api/ai/goals/conversation` | Drops an unfinished conversation and keeps confirmed goals |
+| `GET/PUT /api/safety` | Whether the athlete acknowledged the safety notice |
 
 Request fields are defined in [`schema.ts`](../src/account/schema.ts). Unknown fields are rejected, so add a field there before the app sends it.
 

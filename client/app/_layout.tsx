@@ -5,6 +5,7 @@ import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { PaperProvider } from 'react-native-paper';
 import 'react-native-reanimated';
 import { startAccount } from '@/src/account/session';
+import { SafetyNotice } from '@/src/components/SafetyNotice';
 import { paperTheme } from '@/src/theme';
 
 export { ErrorBoundary } from 'expo-router';
@@ -45,6 +46,7 @@ export default function RootLayout() {
             />
             <Stack.Screen name="workouts/index" options={{ headerShown: false }} />
             <Stack.Screen name="workouts/edit" options={{ headerShown: false }} />
+            <Stack.Screen name="goals" options={{ headerShown: false }} />
             <Stack.Screen name="history/index" options={{ headerShown: false }} />
             <Stack.Screen name="history/[id]" options={{ headerShown: false }} />
             <Stack.Screen
@@ -66,6 +68,7 @@ export default function RootLayout() {
               }}
             />
           </Stack>
+          <SafetyNotice />
         </ThemeProvider>
       </PaperProvider>
     </GestureHandlerRootView>

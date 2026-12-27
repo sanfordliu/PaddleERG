@@ -56,12 +56,30 @@ export async function checkBedrockIdentity(): Promise<{ ok: boolean; arn: string
 
 class FakeModel implements ModelClient {
   async complete(request: ModelRequest): Promise<ModelReply> {
-    const text = JSON.stringify({
-      meaning: 'These bands describe easy through hard paddling from the calculated threshold.',
-      basedOn: 'Code worked out the numbers from saved workouts and your profile.',
-      improve: 'A hard effort of 10 minutes or more would make the pace bands more reliable.',
-      oddWorkout: null,
-    });
+    const goals = request.system.includes('goals conversation');
+    const text = goals
+      ? JSON.stringify({
+          message: 'Thanks. I have enough to summarise this goal.',
+          nextQuestion: null,
+          goals: {
+            goal: 'Train consistently on the erg',
+            targetDate: null,
+            daysPerWeek: 3,
+            minutesPerSession: 30,
+            experience: 'intermediate',
+            otherTraining: null,
+            injuriesOrLimits: null,
+            likedWorkouts: null,
+            dislikedWorkouts: null,
+            sport: null,
+          },
+        })
+      : JSON.stringify({
+          meaning: 'These bands describe easy through hard paddling from the calculated threshold.',
+          basedOn: 'Code worked out the numbers from saved workouts and your profile.',
+          improve: 'A hard effort of 10 minutes or more would make the pace bands more reliable.',
+          oddWorkout: null,
+        });
     return {
       text,
       inputTokens: Math.min(AI_LIMITS.maxInputTokens, Math.ceil(request.user.length / 4) + 80),
