@@ -201,6 +201,38 @@ test('code writes the name from paddle steps', () => {
   expect(result.workout.name.length).toBeLessThanOrEqual(60);
 });
 
+test('mixed workout titles keep the intensities of their main set', () => {
+  const mixed: AiWorkoutDraft = {
+    title: 'Steady endurance with hard finishes',
+    why: 'Build endurance and practise finishing strongly.',
+    blocks: [
+      { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 300 }] },
+      {
+        repeat: 1,
+        steps: [
+          { effort: 'steady', endsBy: 'time', amount: 1110 },
+          { effort: 'hard', endsBy: 'time', amount: 30 },
+        ],
+      },
+      { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 300 }] },
+    ],
+  };
+  expect(aiDraftName(mixed)).toBe('Steady endurance with hard finishes');
+  expect(aiDraftName({ ...mixed, title: 'Threshold endurance with hard finishes' })).toBe(
+    'Endurance with hard finishes'
+  );
+  expect(aiDraftName({ ...mixed, title: 'Easy endurance with hard finishes' })).toBe(
+    'Endurance with hard finishes'
+  );
+  expect(
+    aiDraftName({
+      ...mixed,
+      title: 'Preparing for a sustained paddling race with consistent technique',
+      blocks: [{ repeat: 1, steps: [{ effort: 'steady', endsBy: 'time', amount: 1200 }] }],
+    })
+  ).toBe('Preparing for a sustained paddling race with… · steady');
+});
+
 test('coach titles name the purpose and show the actual intensity', () => {
   expect(aiDraftName({ ...example, title: 'Threshold endurance intervals' })).toBe(
     'Threshold endurance intervals'

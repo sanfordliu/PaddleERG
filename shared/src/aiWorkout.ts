@@ -155,11 +155,11 @@ function draftLength(step: AiDraftStep): string {
   return rest === 0 ? `${minutes} min` : `${minutes} min ${rest} sec`;
 }
 
-function shortenName(name: string): string {
-  if (name.length <= WORKOUT_LIMITS.nameLength) return name;
-  const cut = name.slice(0, WORKOUT_LIMITS.nameLength - 1);
-  const space = cut.lastIndexOf(' ');
-  return `${(space > WORKOUT_LIMITS.nameLength / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+function shortenName(name: string, limit: number = WORKOUT_LIMITS.nameLength): string {
+  if (name.length <= limit) return name;
+  const cut = name.slice(0, limit - 1);
+  const space = name[limit - 1] === ' ' ? cut.length : cut.lastIndexOf(' ');
+  return `${(space > limit / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
 /** Names an AI workout by its purpose and the intensity of its main set. */
@@ -231,7 +231,11 @@ export function aiDraftName(draft: AiWorkoutDraft): string {
       const rest = title.slice(leading[0].length).trim();
       const namesFocus = new RegExp(`\\b${focus}\\b`, 'i').test(rest);
       const actual = focus.charAt(0).toUpperCase() + focus.slice(1);
-      title = namesFocus ? rest.charAt(0).toUpperCase() + rest.slice(1) : `${actual} ${rest}`.trim();
+      const leadingEffort = leading[1].toLowerCase() as Exclude<AiEffort, 'rest'>;
+      // Keep titles that accurately describe a mixed workout, such as steady endurance with hard finishes.
+      if (!(namesFocus && totals.has(leadingEffort))) {
+        title = namesFocus ? rest.charAt(0).toUpperCase() + rest.slice(1) : `${actual} ${rest}`.trim();
+      }
     }
     const mentionsIntensity = new RegExp(`\\b${focus}\\b`, 'i').test(title);
     if (mentionsIntensity) return shortenName(title);
@@ -239,7 +243,8 @@ export function aiDraftName(draft: AiWorkoutDraft): string {
     if (combined.length <= WORKOUT_LIMITS.nameLength) return combined;
     const short = `${title} · ${focus}`;
     if (short.length <= WORKOUT_LIMITS.nameLength) return short;
-    return shortenName(`${title.slice(0, WORKOUT_LIMITS.nameLength - focus.length - 4).trimEnd()}… · ${focus}`);
+    const suffix = ` · ${focus}`;
+    return `${shortenName(title, WORKOUT_LIMITS.nameLength - suffix.length)}${suffix}`;
   }
   return shortenName(`${purpose} · ${detail}`);
 }
