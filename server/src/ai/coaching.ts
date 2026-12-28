@@ -10,6 +10,7 @@ import {
 import { AccountError } from '../account/errors';
 import { MCP_TOOLS } from '../mcp/tools';
 import { ASK_QUESTION_TOOL, type ChatIntent } from './chatQuestion';
+import { COACHING_KNOWLEDGE } from './coachingKnowledge';
 import type { ModelTool } from './model';
 import { PLAN_LIMITS, writeProposedPlan, type PlanView } from './plan';
 import { containsPrivateData } from './privacy';
@@ -457,7 +458,11 @@ function simpleWorkoutSchema(allowDistance = false) {
         items: {
           type: 'object',
           properties: {
-            effort: { type: 'string', enum: [...AI_EFFORTS] },
+            effort: {
+              type: 'string',
+              enum: [...AI_EFFORTS],
+              description: 'Intensity suited to the purpose of this step and the athlete’s fitness.',
+            },
             minutes: {
               type: 'number',
               description: 'Duration of one occurrence of this step, in minutes. Fractions are allowed, such as 0.5 for 30 seconds.',
@@ -493,7 +498,8 @@ function simpleWorkoutSchema(allowDistance = false) {
       },
       why: {
         type: 'string',
-        description: 'Optional short explanation of the purpose of this workout.',
+        description:
+          'One or two concise sentences explaining the workout’s purpose and why its main set, intensity, and recovery suit that purpose.',
       },
     },
     required: ['steps'],
@@ -629,7 +635,7 @@ const WRITE_TRAINING_GOAL_TOOL: ModelTool = {
       trainingPlan: {
         type: 'string',
         description:
-          'An overview written as an Olympic coach, in about 140 to 200 words. Describe two or three successive phases with their weeks, the weekly mix of sessions in each phase, recovery, and baseline testing.',
+          'An overview written as an Olympic coach, in about 140 to 200 words. Describe successive phases suited to the length of the plan, with their weeks, the weekly mix of sessions in each phase, recovery, and baseline testing.',
       },
       availableMinutes: {
         type: 'number',
@@ -642,9 +648,8 @@ const WRITE_TRAINING_GOAL_TOOL: ModelTool = {
       weeks: {
         type: 'integer',
         minimum: 1,
-        maximum: PLAN_LIMITS.sessions,
-        description:
-          'Total number of weeks in the training plan. Match the timeframe in the goal and training overview. If the athlete has no set date, you choose the length, for example 8. Weeks multiplied by days per week can be at most 36.',
+        maximum: PLAN_LIMITS.weeks,
+        description: `Total number of weeks in the training plan, matching the timeframe the athlete requested. One year is 52 weeks; months convert at about 52/12 weeks per month. Only if the athlete has given no timeframe or date, you choose the length, for example 8. Plans can last up to ${PLAN_LIMITS.weeks} weeks at any frequency from 1 to 7 days per week.`,
       },
     },
     required: ['goal', 'trainingPlan', 'availableMinutes', 'daysPerWeek', 'weeks'],
@@ -702,10 +707,10 @@ export function parseTrainingGoal(input: unknown): TrainingGoalDraft {
       `availableMinutes is required, up to ${AI_WORKOUT_LIMITS.seconds / 60}. If the athlete has not said how much time they have for each workout, ask them with ask_question.`
     );
   }
-  const weeks = raw.weeks == null ? undefined : count(raw.weeks, 'weeks', PLAN_LIMITS.sessions);
+  const weeks = raw.weeks == null ? undefined : count(raw.weeks, 'weeks', PLAN_LIMITS.weeks);
   if (weeks != null && weeks * daysPerWeek > PLAN_LIMITS.sessions) {
     throw invalid(
-      `A plan holds up to ${PLAN_LIMITS.sessions} sessions. Choose a shorter initial training block with the same weekly frequency.`
+      `A plan can last up to ${PLAN_LIMITS.weeks} weeks. Discuss a longer timeframe with the athlete before changing the length they requested.`
     );
   }
   return {
@@ -725,24 +730,24 @@ export function trainingWorkoutTools(allowDistance = false): ModelTool[] {
     {
       name: 'write_plan',
       description:
-        'Show the athlete a complete proposed plan for review. The app adds the detailed goal, training overview, and schedule from the previous step, and fits each workout to the athlete’s available time. Only the athlete can activate the plan, using the Accept plan button.',
+        'Show the athlete a complete proposed plan for review. The app adds the detailed goal, training overview, and schedule from the previous step. Design each workout to use the athlete’s full available time. Only the athlete can activate the plan, using the Accept plan button.',
       inputSchema: {
         type: 'object',
         properties: {
           phases: {
             type: 'array',
             minItems: 1,
-            maxItems: PLAN_LIMITS.sessions,
+            maxItems: PLAN_LIMITS.weeks,
             description:
-              'The training phases in chronological order. For each phase, write one typical week of workouts; the app repeats that week for the number of weeks in the phase.',
+              'The training phases in chronological order. For each phase, write one typical week of workouts; the app repeats that week for the number of weeks in the phase. The weeks of all phases together equal draftGoal.weeks.',
             items: {
               type: 'object',
               properties: {
                 weeks: {
                   type: 'integer',
                   minimum: 1,
-                  maximum: PLAN_LIMITS.sessions,
-                  description: 'Number of weeks this phase lasts.',
+                  maximum: PLAN_LIMITS.weeks,
+                  description: 'Number of weeks this phase lasts, expressed as a duration rather than the ending week number.',
                 },
                 workouts: {
                   type: 'array',
@@ -782,7 +787,12 @@ export const REVISE_TRAINING_GOAL_TOOL: ModelTool = {
         description: 'New total minutes for each workout, including warm-up and cool-down.',
       },
       daysPerWeek: { type: 'integer', minimum: 1, maximum: 7, description: 'New number of training days per week.' },
-      weeks: { type: 'integer', minimum: 1, maximum: PLAN_LIMITS.sessions, description: 'New total number of weeks.' },
+      weeks: {
+        type: 'integer',
+        minimum: 1,
+        maximum: PLAN_LIMITS.weeks,
+        description: 'New total number of weeks, matching the timeframe the athlete requested. One year is 52 weeks.',
+      },
       goal: {
         type: 'string',
         description: 'Updated detailed coaching goal, only if the athlete’s change affects the goal.',
@@ -806,18 +816,7 @@ export function parseTrainingRevision(input: unknown, current: PlanView): Traini
   }
   const common = [...counts.entries()].sort((a, b) => b[1] - a[1])[0]?.[0];
   const daysPerWeek = changes.daysPerWeek ?? current.daysPerWeek ?? 3;
-  const days = Number(daysPerWeek);
-  let weeks = changes.weeks ?? current.weeks ?? undefined;
-  // Keep the same number of sessions when only the weekly frequency changes and the old length no longer fits.
-  if (
-    changes.weeks == null &&
-    changes.daysPerWeek != null &&
-    Number.isInteger(days) &&
-    days > 0 &&
-    (weeks == null || Number(weeks) * days > PLAN_LIMITS.sessions)
-  ) {
-    weeks = Math.max(1, Math.floor(Math.min(current.sessionCount, PLAN_LIMITS.sessions) / days));
-  }
+  const weeks = changes.weeks ?? current.weeks ?? undefined;
   return parseTrainingGoal({
     goal: changes.goal ?? current.goal,
     trainingPlan:
@@ -884,13 +883,13 @@ export function coachingTools(intent: ChatIntent, allowDistance = false, hasPlan
   ];
 }
 
-const PLAN_INSTRUCTIONS = `Before creating a new plan, find out the athlete's goal, weekly training frequency, and how much time they have available for each workout. When the athlete first states a goal without saying how long each workout can be, your first question is how much time they have available for each workout, including warm-up and cool-down. Use ask_question, and include the weekly frequency in the same question if that is also unknown. The athlete may give one duration for every workout or different durations for different days. Once the athlete has given their goal, weekly frequency, and time per workout, call write_training_goal immediately. The app automatically arranges the baseline test within the athlete's available workout time, so there is no need to ask the athlete about testing. If the athlete has no set date, choose a suitable starting length yourself, such as 8 weeks, and create the plan in the same turn. Record your choice in weeks, matching the goal and training overview. A plan holds up to ${PLAN_LIMITS.sessions} sessions.
+const PLAN_INSTRUCTIONS = `Before creating a new plan, find out the athlete's goal, weekly training frequency, and how much time they have available for each workout. When the athlete first states a goal without saying how long each workout can be, your first question is how much time they have available for each workout, including warm-up and cool-down. Use ask_question, and include the weekly frequency in the same question if that is also unknown. The athlete may give one duration for every workout or different durations for different days. Once the athlete has given their goal, weekly frequency, and time per workout, call write_training_goal immediately. The app automatically arranges the baseline test within the athlete's available workout time, so there is no need to ask the athlete about testing. When the athlete specifies how long the plan should last or gives a target date, make the plan cover that entire timeframe at their weekly frequency. Convert the athlete's timeframe into weeks: one year is 52 weeks, and a number of months is approximately that number multiplied by 52/12 and rounded to whole weeks. For a target date, calculate the time from today. Only if the athlete has given neither a timeframe nor a date, choose a suitable starting length yourself, such as 8 weeks, and create the plan in the same turn. Record the length in weeks, matching the goal and training overview. The app supports plans of up to ${PLAN_LIMITS.weeks} weeks at one to seven training days per week. If the athlete requests a longer plan, discuss the options with them.
 
 Creating or revising a plan takes two steps in the same turn. This first step is only to write the detailed goal and an overview of the training phases. When you have the information you need, call write_training_goal.
 
 Coach the athlete as an Olympic paddling coach would coach a personal athlete. Turn their goal into a specific, personal coaching goal, addressing them directly and preserving their objective. Explain what successful performance looks like for this particular goal: the physical qualities it demands, the technique cues to practise, and, for a race or time goal, how to pace the start, middle and finish. Include the timeframe and concrete checkpoints that show whether the athlete is progressing. Write about 120 to 180 words in four short paragraphs: the target and timeframe; the physical qualities to develop and why they matter; the technique cues and pacing strategy; and the checkpoints that will show progress.
 
-Then write the training overview as the coach's strategy for reaching that goal. Describe two or three phases with their weeks, what each phase develops, and how the athlete's weekly sessions are divided between quality work, aerobic work and recovery. Explain how the initial baseline test and retests every four weeks will guide adjustments, and how the final phase prepares the athlete to attempt their goal. Write about 140 to 200 words, with each phase on its own line. Use plain text. Base the content on known information; unknown starting values will be established by the baseline test. The next step will write the individual workouts.
+Then write the training overview as the coach's strategy for reaching that goal. Describe successive phases suited to the timeframe, with their weeks, what each phase develops, and how the athlete's weekly sessions are divided between quality work, aerobic work and recovery. Explain how the initial baseline test and retests every four weeks will guide adjustments, and how the final phase prepares the athlete to attempt their goal. Write about 140 to 200 words, with each phase on its own line. Use plain text. Base the content on known information; unknown starting values will be established by the baseline test. The next step will write the individual workouts.
 
 Only a successful call to write_training_goal or revise_training_goal, followed by write_plan, creates a proposal the athlete can accept. Describing a plan or revision in chat does not change the plan.
 
@@ -902,33 +901,22 @@ const PURPOSES: Record<ChatIntent, string> = {
   goal: `This chat is Set goal with AI. When the athlete states a goal, expand it into a detailed coaching goal and propose a training plan that follows it. The detailed goal is saved to Settings when the athlete accepts the plan. If the athlete only wants to save a goal and does not want a plan, save the detailed goal with write_goals.\n${PLAN_INSTRUCTIONS}`,
 };
 
-const COACHING_KNOWLEDGE = `
-Paddle coaching knowledge:
-- Organize training into phases suited to the athlete's timeframe: build an aerobic base and consistent technique, develop endurance and threshold, and make training specific to the goal. Adapt the phases to recreational athletes and beginners.
-- Most training time is low intensity, with a smaller share of harder work separated by recovery. Use the athlete's personal baseline to set intensity.
-- Sprint paddling over 200 m relies heavily on starts, speed, and anaerobic power. Over 500 m and 1000 m, aerobic capacity contributes progressively more. Longer paddles depend mainly on aerobic endurance and efficient technique.
-- Endurance intervals of about 2 to 12 minutes, speed-endurance efforts of about 30 seconds to 2 minutes, and short speed efforts of about 7 to 20 seconds with long recovery develop different qualities. Choose efforts that suit the athlete's experience.
-- Include technique work within easy paddling: a stable posture, connection through the trunk, a clean catch, and a smooth finish. Canoe paddlers work mainly on one side; kayakers alternate sides.
-- The app calculates numeric pace, power, stroke-rate, and heart-rate targets, so describe intensity through efforts and leave numeric targets to the app. Repeat the athlete’s target as they stated it, without converting it into another pace or split.
-- Most weekly training is easy or moderate. With two or three sessions a week, include one more demanding session and make the other sessions easier, unless the athlete’s experience supports more.
-`;
-
 const WORKOUT_INSTRUCTIONS = `
-Every workout uses the full time the athlete has available, including warm-up, main work, recovery, and cool-down. This applies to recovery, easy, and interval workouts. Start with a warm-up and finish with a cool-down. Use time-based steps with positive durations, expressed in minutes for both work and recovery (0.75 minutes is 45 seconds). Give each workout a warm-up and a cool-down of a few minutes, and make the main intervals long enough to develop the quality described for that phase. The app automatically adjusts small differences in duration so that each workout uses the athlete's full time, keeping the sequence and efforts you chose. The app removes any rest at the very end of a workout.
+Every workout uses the full time the athlete has available, including warm-up, main work, recovery, and cool-down. This applies to recovery, easy, and interval workouts. Start with a warm-up and finish with a cool-down. Use time-based steps with positive durations, expressed in minutes for both work and recovery (0.75 minutes is 45 seconds). Choose the purpose first, then design the main set and its intensity to achieve that purpose, and size the main set so the complete workout fills the available time. The app can correct only small differences in duration; a workout that differs substantially comes back to you for redesign. The app removes any rest at the very end of a workout.
 
 Represent intervals with the repeat and recoveryMinutes fields. For example, four rounds of one minute at threshold followed by one minute of easy paddling is {"effort":"threshold","minutes":1,"repeat":4,"recoveryMinutes":1,"recoveryEffort":"easy"}. The minutes field describes one occurrence. To repeat a sequence of different steps, use a group such as {"repeat":3,"steps":[{"effort":"easy","minutes":1},{"effort":"steady","minutes":2}]}.
 
 The athlete's available time determines the length of the workout, up to ${AI_WORKOUT_LIMITS.seconds / 60} minutes. When the athlete's available time is longer than their recent sessions, still use their full available time and make most of the workout easy, especially for new athletes, beginners, and recovery sessions. Keep the limits on intensity, illness, and recovery between hard sessions. If the athlete has more than ${AI_WORKOUT_LIMITS.seconds / 60} minutes, explain that a workout can last up to ${AI_WORKOUT_LIMITS.seconds / 60} minutes and ask how they would like to proceed.`;
 
-const PLAN_WORKOUT_INSTRUCTIONS = `This chat is the second step of creating or revising a training plan. The detailed goal, training overview, and schedule have already been written and are shown below as draftGoal. Call write_plan with phases that follow that goal and overview. For each phase, write one typical week containing the athlete's weekly number of workouts, and set how many weeks that phase lasts. Cover all of draftGoal.weeks.
+const PLAN_WORKOUT_INSTRUCTIONS = `This chat is the second step of creating or revising a training plan. The detailed goal, training overview, and schedule have already been written and are shown below as draftGoal. Call write_plan with phases that follow that goal and overview. For each phase, write one typical week containing the athlete's weekly number of workouts, and set how many weeks that phase lasts. The phase durations must add up to draftGoal.weeks, which is the full length of the plan.
 
-Design the workouts as an Olympic paddling coach. Cover the full timeframe in chronological order, with a distinct progression through each phase. In each phase, alternate the different types of sessions described in the overview across the athlete's weekly schedule, and separate harder sessions with easier ones. Give each workout a short why that names the technique or quality it develops and how that supports the athlete's goal. Make the steps themselves carry out what the why describes.
+Design the workouts as an Olympic paddling coach. Cover the full timeframe in chronological order, with a distinct progression through each phase. In each phase, give the sessions of the week different purposes, following the overview, and separate harder sessions with easier ones. Change the workouts from phase to phase to reflect progression. You can represent a lighter recovery week as its own phase when it helps the plan. Give each workout a short why that explains its main set and intensity, the technique or quality it develops, and how that supports the athlete's goal. Make the steps themselves carry out what the why describes.
 
-Send phases directly as a JSON array. A plan holds up to ${PLAN_LIMITS.sessions} sessions. Use draftGoal.availableMinutes for every workout. Set availableMinutes on individual workouts only when the athlete has different amounts of time for different workouts.
+Send phases directly as a JSON array. Keep the response compact by writing representative weeks and using repeats for intervals, even for a long plan. Use draftGoal.availableMinutes for every workout. Set availableMinutes on individual workouts only when the athlete has different amounts of time for different workouts.
 
 Write the weekly workouts for each phase as the training the athlete will do in that phase. When the athlete has no baseline from the last four weeks for their sport, the app replaces the first session with a baseline test and makes the second session an easy recovery workout. A recent baseline is reused. The app also replaces the last session of every four weeks with a retest and makes the session before it easy. These replacements preserve the number of sessions and each session's available time. Write your own training workouts; the app takes care of testing.
 
-Use the baseline and recent results to choose suitable workouts. Before a baseline exists, describe workouts by effort. Progress by developing technique, endurance, and intensity while keeping each workout at the athlete's available duration. New athletes and beginners start with easy and steady efforts. Leave 48 hours between hard sessions. If the athlete is revising a plan, preserve the parts they did not ask to change. When the athlete changes the available time, adapt every workout to the new duration in draftGoal, using the current plan only as a reference.`;
+Use the baseline and recent results to choose suitable workouts. Before a baseline exists, describe workouts by effort. Progress by developing technique, endurance, and intensity while keeping each workout at the athlete's available duration. New athletes and beginners start with easy and steady efforts and can gradually take on more demanding work in later phases as they build fitness. The athlete's current load limits apply most directly to the upcoming sessions. Leave 48 hours between hard sessions. If the athlete is revising a plan, preserve the parts they did not ask to change. When the athlete changes the available time, redesign the main sets for the new duration in draftGoal, using the current plan only as a reference.`;
 
 export function coachingSystem(
   intent: ChatIntent,
@@ -938,10 +926,12 @@ export function coachingSystem(
   const purpose = draft ? PLAN_WORKOUT_INSTRUCTIONS : PURPOSES[intent];
   const details =
     intent === 'workout'
-      ? `${WORKOUT_INSTRUCTIONS}
+      ? `${COACHING_KNOWLEDGE}
+${WORKOUT_INSTRUCTIONS}
 Before creating a new workout, ask how much time the athlete has available if they have not already said. When the athlete changes how much time they have, apply the new duration.`
       : draft
-        ? WORKOUT_INSTRUCTIONS
+        ? `${COACHING_KNOWLEDGE}
+${WORKOUT_INSTRUCTIONS}`
         : COACHING_KNOWLEDGE;
   return `You are the PaddleERG coach. Help the athlete with paddle-erg training through a natural conversation.
 ${purpose}
@@ -1051,7 +1041,7 @@ export function planForModel(plan: PlanView | null): Record<string, unknown> | n
   if (uniform) {
     for (const workout of workouts) delete workout.availableMinutes;
   }
-  return {
+  const common = {
     accepted: plan.accepted,
     ...(uniform ? { availableMinutes: available / 60 } : {}),
     goal: plan.goal,
@@ -1060,9 +1050,42 @@ export function planForModel(plan: PlanView | null): Record<string, unknown> | n
     daysPerWeek: plan.daysPerWeek,
     sessionCount: plan.sessionCount,
     completedSessions: plan.accepted ? plan.nextIndex : 0,
+  };
+  const flat = {
+    ...common,
     workouts,
     ...(repeat > 1 ? { repeat } : {}),
   };
+
+  // Long plans repeat a typical week within each phase. Show those weeks in the same
+  // format as write_plan when that is more compact.
+  const days = plan.daysPerWeek;
+  if (!days || keys.length === 0 || keys.length % days !== 0) return flat;
+  const phases: { weeks: number; workouts: Record<string, unknown>[] }[] = [];
+  for (let start = 0; start < keys.length; ) {
+    let weeks = 1;
+    while (
+      start + (weeks + 1) * days <= keys.length &&
+      keys
+        .slice(start + weeks * days, start + (weeks + 1) * days)
+        .every((key, day) => key === keys[start + day])
+    ) {
+      weeks++;
+    }
+    phases.push({
+      weeks,
+      workouts: plan.sessions.slice(start, start + days).map((session) => ({
+        ...draftForModel(session.draft),
+        totalMinutes: minutes(session.workout),
+        ...(!uniform && session.availableSeconds != null
+          ? { availableMinutes: session.availableSeconds / 60 }
+          : {}),
+      })),
+    });
+    start += weeks * days;
+  }
+  const phased = { ...common, phases };
+  return JSON.stringify(phased).length < JSON.stringify(flat).length ? phased : flat;
 }
 
 /** A short result for the model to check the proposal against the athlete's request. */
@@ -1122,7 +1145,7 @@ function expandPhases(raw: Record<string, unknown>): Record<string, unknown> {
   for (const [index, value] of phases.entries()) {
     const phase = record(value);
     const path = `phases[${index}]`;
-    const weeks = count(phase.weeks, `${path}.weeks`, PLAN_LIMITS.sessions);
+    const weeks = count(phase.weeks, `${path}.weeks`, PLAN_LIMITS.weeks);
     const weekly = decode(phase.workouts);
     if (!Array.isArray(weekly) || weekly.length === 0) throw listError(weekly, `${path}.workouts`);
     for (const workout of weekly) {

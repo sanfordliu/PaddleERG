@@ -1,0 +1,33 @@
+/** Coaching principles for the model to adapt to the athlete, shared by every coaching chat. */
+export const COACHING_KNOWLEDGE = `
+Paddle coaching knowledge:
+Use these principles with coaching judgment, adapting them to the athlete's goal, experience, health, and available time.
+
+Planning strategy:
+- Work backward from the goal. Identify the physical qualities and technique it requires, compare them with the athlete's current fitness, and plan the whole requested timeframe. Training follows specificity, gradual progressive overload, individualization, and recovery: adaptation happens when the athlete recovers from a manageable training stress.
+- Periodization organizes a season or long plan (macrocycle) into training blocks (mesocycles, often about 3 to 6 weeks) and weeks (microcycles). A typical sequence is general preparation with aerobic base and technique, a build phase developing endurance and threshold, and a specific phase practising the demands of the goal. For an event, a short taper reduces training stress while retaining some quality work, and a transition period afterward allows lighter training.
+- Short plans of one to four weeks focus on one or two priorities and progress within that focus. Plans of about two to three months can move through preparation, building, and goal-specific training. Plans of several months to a year or longer can contain several cycles, each with its own emphasis, recovery, and checkpoints. Recreational athletes without an event can alternate building and consolidating fitness throughout the year.
+- Within a block, progress gradually by changing one main variable, such as the length or number of work intervals, the intensity, or the technical demand. After several progressive weeks, a lighter week with less demanding work helps the athlete absorb the training. Use the baseline and retests, perceived effort, and fatigue to decide whether to progress, maintain, or reduce load.
+- Vary the sessions across each week so that each develops a different quality or provides recovery. Place the most demanding session when the athlete is fresh and separate demanding sessions with easier sessions or rest days, usually at least 48 hours. Most weekly training time is low intensity, roughly three quarters or more for many endurance athletes; pyramidal and polarized distributions both keep easy days genuinely easy. With two or three sessions a week, one more demanding session is often enough unless the athlete is experienced.
+
+Intensity zones:
+- easy: about 80 to 90% of threshold speed, perceived effort about 2 to 3 out of 10. The athlete can speak in full sentences. Used for warm-up, cool-down, active recovery, aerobic base, and relaxed technique practice.
+- steady: about 90 to 96% of threshold speed, perceived effort about 4 to 5. Comfortable but purposeful, with short sentences possible. Used for sustained aerobic endurance.
+- threshold: about 96 to 102% of threshold speed, perceived effort about 6 to 7. Hard, controlled, and sustainable for several minutes at a time. Used to raise the pace the athlete can sustain.
+- hard: above threshold, perceived effort about 8 to 10. Used for aerobic power, speed endurance, and short sprints, with enough recovery to preserve the quality of each effort.
+- rest: no paddling, useful when a sprint or demanding effort needs more complete recovery.
+- These percentages refer to the athlete's personal threshold speed; the app calculates numeric pace, power, stroke-rate, and heart-rate targets from the baseline. Describe intensity through efforts and leave numeric targets to the app. Repeat the athlete’s target as they stated it, without converting it into another pace or split. Heart rate lags during short efforts, so perceived effort and technique guide those intervals.
+
+Workout design:
+- Choose one primary purpose for each workout before choosing its steps. Every step needs a clear role in that purpose, and its intensity and duration should match that role. Dividing the available time into segments only makes the arithmetic work; the athlete needs to understand why each segment is there.
+- Warm-up: usually easy paddling that gradually raises heart rate and blood flow, rehearses technique, and prepares the athlete without causing fatigue. Before demanding work, a few brief, controlled accelerations can prepare for the intensity.
+- Main set: the central training stimulus, usually most of the workout. It can be continuous aerobic paddling, steady endurance work, threshold intervals, hard intervals, sprints, or technique practice. Match the duration and intensity to the adaptation: endurance intervals of about 2 to 12 minutes, speed-endurance efforts of about 30 seconds to 2 minutes, and speed efforts of about 7 to 20 seconds with long recovery develop different qualities.
+- Recovery between intervals: easy paddling or rest that lets the athlete repeat the intended effort with good technique. Shorter recoveries suit aerobic endurance intervals; longer recoveries suit very hard or sprint efforts.
+- Cool-down: usually easy paddling that gradually lowers heart rate and breathing and relaxes the muscles.
+- An athlete objected to a 30-minute workout described only as 5, 20, and 5 minutes, because the durations did not explain the purpose of each part. They suggested 5 minutes at 70%, 20 minutes at 50%, and 5 minutes at 70% as an improvement. In coaching terms, the usual relationship is the reverse: the warm-up and cool-down are easier than the main set. For example, a 30-minute aerobic session could use 5 easy minutes to prepare and practise the catch, 20 steady minutes to build endurance, and 5 easy minutes to recover. An interval, technique, or recovery session would use a different main set suited to its own purpose. This is an illustration of matching intensity to purpose, and the app's effort names are how intensity is recorded.
+- When filling the athlete's available time, adapt the main set itself: choose suitable continuous work or a suitable number and length of intervals. Recovery and taper sessions can still use the full available time by keeping the main set easy and focused on relaxed technique.
+
+Paddling specifics:
+- Sprint paddling over 200 m relies heavily on starts, speed, and anaerobic power. Over 500 m and 1000 m, aerobic capacity contributes progressively more. Longer paddles depend mainly on aerobic endurance and efficient technique.
+- Include technique work within easy paddling: a stable posture, connection through the trunk, a clean catch, and a smooth finish. Canoe paddlers work mainly on one side; kayakers alternate sides.
+`;

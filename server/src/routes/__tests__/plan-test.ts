@@ -12,6 +12,7 @@ import {
 } from '../../account/__tests__/fixtures';
 import { resetAccountStoreCache } from '../../account/store';
 import { setModelClient, type ModelChatRequest } from '../../ai/model';
+import { gzipSync } from 'zlib';
 import { createApp } from '../../app';
 
 const prev = { ...process.env };
@@ -938,7 +939,39 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
             },
           ];
         } else if (last.role === 'tool' && (last.name === 'write_training_goal' || last.name === 'revise_training_goal')) {
-          const submitted = revising ? JSON.stringify(phases).slice(0, -1) : JSON.stringify(phases);
+          const revisedPhases = [
+            {
+              weeks: 2,
+              workouts: [
+                {
+                  steps: [
+                    { effort: 'easy', minutes: 4 },
+                    { repeat: 4, steps: [{ effort: 'steady', minutes: 4 }, { effort: 'easy', minutes: 1.75 }] },
+                    { effort: 'easy', minutes: 3 },
+                  ],
+                  why: 'Build endurance.',
+                },
+                {
+                  steps: [
+                    { effort: 'easy', minutes: 4 },
+                    { effort: 'steady', minutes: 22.5 },
+                    { effort: 'easy', minutes: 3.5 },
+                  ],
+                  why: 'Practise technique.',
+                },
+              ],
+            },
+            {
+              weeks: 2,
+              workouts: [
+                { steps: [{ effort: 'easy', minutes: 3 }, { effort: 'steady', minutes: 24 }, { effort: 'easy', minutes: 3 }] },
+                { steps: [{ effort: 'easy', minutes: 30 }] },
+              ],
+            },
+          ];
+          const submitted = revising
+            ? JSON.stringify(revisedPhases).slice(0, -1)
+            : JSON.stringify(phases);
           calls = [{ id: 'plan', name: 'write_plan', input: { phases: submitted } }];
         } else {
           text = 'Here is your plan.';
@@ -972,13 +1005,14 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     );
     expect(proposed.sessions[0].workout.coaching.test).toBe('standard');
     for (const session of proposed.sessions) expect(workoutTotals(session.workout).seconds).toBe(1200);
+    // A small correction extends the main set and keeps the warm-up and cool-down.
     expect(proposed.sessions[2].draft.blocks).toEqual([
-      { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 300 }] },
+      { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 240 }] },
       {
         repeat: 4,
         steps: [
-          { effort: 'steady', endsBy: 'time', amount: 120 },
-          { effort: 'easy', endsBy: 'time', amount: 60 },
+          { effort: 'steady', endsBy: 'time', amount: 130 },
+          { effort: 'easy', endsBy: 'time', amount: 65 },
         ],
       },
       { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 180 }] },
@@ -1000,4 +1034,110 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       expect(workoutTotals(session.workout).seconds).toBe(1800);
     }
   });
+  test.each([
+    [52, 2],
+    [52, 7],
+    [104, 7],
+  ])('a %i-week plan with %i weekly workouts is stored, revised, and accepted', async (weeks, daysPerWeek) => {
+    const user = await consentedUser();
+    const requests: ModelChatRequest[] = [];
+    const workout = (minutes: number, why: string) => ({
+      steps: [
+        { effort: 'easy', minutes: 5 },
+        { effort: 'steady', minutes: minutes - 10 },
+        { effort: 'easy', minutes: 5 },
+      ],
+      why,
+    });
+    const makePhases = (length: number, minutes: number) => {
+      const first = Math.floor(length / 2);
+      return [first, length - first].map((count, phase) => ({
+        weeks: count,
+        workouts: Array.from({ length: daysPerWeek }, (_, day) =>
+          workout(minutes, `Phase ${phase + 1}, session ${day + 1}: build aerobic endurance.`)
+        ),
+      }));
+    };
+    setModelClient({
+      async complete() {
+        return { text: '', inputTokens: 1, outputTokens: 1 };
+      },
+      async completeChat(input) {
+        requests.push(JSON.parse(JSON.stringify({ ...input, signal: undefined })));
+        const last = input.messages.at(-1)!;
+        let calls: { id: string; name: string; input: unknown }[] = [];
+        if (last.role === 'user' && last.text.startsWith('Change')) {
+          calls = [{ id: 'revise', name: 'revise_training_goal', input: { availableMinutes: 40 } }];
+        } else if (last.role === 'user') {
+          calls = [
+            {
+              id: 'goal',
+              name: 'write_training_goal',
+              input: {
+                goal: 'Build paddling endurance over the requested period.',
+                trainingPlan: 'Build an aerobic base, then develop endurance.',
+                availableMinutes: 30,
+                daysPerWeek,
+                weeks,
+              },
+            },
+          ];
+        } else if (
+          last.role === 'tool' &&
+          (last.name === 'write_training_goal' || last.name === 'revise_training_goal')
+        ) {
+          const minutes = last.name === 'revise_training_goal' ? 40 : 30;
+          // The first submission is too short and must be corrected by the coach.
+          calls = [{ id: `plan-${requests.length}`, name: 'write_plan', input: { phases: makePhases(weeks - 1, minutes) } }];
+        } else if (last.role === 'tool' && last.name === 'write_plan' && (last.result as { error?: string }).error) {
+          const context = JSON.parse(input.system.split('Athlete context:\n')[1]);
+          calls = [
+            {
+              id: `plan-${requests.length}`,
+              name: 'write_plan',
+              input: { phases: makePhases(weeks, context.draftGoal.availableMinutes) },
+            },
+          ];
+        }
+        return {
+          text: calls.length ? '' : 'Here is your plan.',
+          toolCalls: calls,
+          inputTokens: 8,
+          outputTokens: 4,
+        };
+      },
+    });
+    const send = (text: string) =>
+      request(app)
+        .post('/api/ai/chat')
+        .set('Authorization', auth(user))
+        .send({ intent: 'plan', messages: [{ role: 'user', text }] })
+        .expect(200);
+
+    const started = Date.now();
+    const first = await send('Make a long-term plan.');
+    const proposed = first.body.proposedPlan;
+    expect(proposed).toMatchObject({ weeks, daysPerWeek, sessionCount: weeks * daysPerWeek });
+    expect(proposed.sessions[0].workout.coaching.test).toBe('standard');
+    expect(proposed.sessions.every((session: { workout: Parameters<typeof workoutTotals>[0] }) =>
+      workoutTotals(session.workout).seconds === 1800
+    )).toBe(true);
+    expect(Date.now() - started).toBeLessThan(30_000);
+
+    const accepted = await request(app).post('/api/plan/accept').set('Authorization', auth(user)).expect(200);
+    expect(accepted.body.plan).toMatchObject({ accepted: true, weeks, sessionCount: weeks * daysPerWeek });
+
+    requests.length = 0;
+    const revised = await send('Change every workout to 40 minutes.');
+    const context = JSON.parse(requests[0].system.split('Athlete context:\n')[1]);
+    expect(context.currentPlan.phases).toHaveLength(2);
+    expect(context.currentPlan.phases.reduce((sum: number, phase: { weeks: number }) => sum + phase.weeks, 0)).toBe(weeks);
+    expect(revised.body.proposedPlan).toMatchObject({ weeks, daysPerWeek, sessionCount: weeks * daysPerWeek });
+    const stored = (await getAccountStore().getJsonDocument(user, GOAL_PLAN_KEY))!;
+    expect(gzipSync(JSON.stringify(stored.data)).length).toBeLessThan(400 * 1024);
+    const final = await request(app).post('/api/plan/accept').set('Authorization', auth(user)).expect(200);
+    expect(final.body.plan.sessions).toHaveLength(weeks * daysPerWeek);
+    expect(workoutTotals(final.body.plan.sessions[weeks * daysPerWeek - 1].workout).seconds).toBe(2400);
+  }, 60_000);
+
 });

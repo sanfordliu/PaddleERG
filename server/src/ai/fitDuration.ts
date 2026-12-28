@@ -38,8 +38,56 @@ function removeTrailingRest(draft: AiWorkoutDraft): void {
 }
 
 /**
- * Fits a coach's workout to the athlete's available time while keeping its sequence and efforts.
- * Small differences change easy and steady paddling; larger ones scale the whole workout.
+ * Distributes a small time difference across existing steps in proportion to their length.
+ * Proportional changes preserve the relationship between work and recovery.
+ */
+function adjust(draft: AiWorkoutDraft, entries: Entry[], delta: number): boolean {
+  const steps = entries.map((entry) => draft.blocks[entry.block].steps[entry.step]);
+  const total = entries.reduce((sum, entry, i) => sum + steps[i].amount * entry.repeat, 0);
+  if (total <= 0) return false;
+  const original = steps.map((step) => step.amount);
+  steps.forEach((step) => {
+    step.amount = Math.max(1, Math.round(step.amount * ((total + delta) / total)));
+  });
+  let remainder = total + delta - entries.reduce((sum, entry, i) => sum + steps[i].amount * entry.repeat, 0);
+
+  // Correct rounding, preferring a step that occurs once.
+  const order = entries
+    .map((entry, i) => ({ entry, i }))
+    .sort((a, b) => a.entry.repeat - b.entry.repeat || steps[b.i].amount - steps[a.i].amount);
+  for (const { entry, i } of order) {
+    if (remainder === 0) break;
+    const change = Math.trunc(remainder / entry.repeat);
+    if (change !== 0 && steps[i].amount + change >= 1) {
+      steps[i].amount += change;
+      remainder -= change * entry.repeat;
+    }
+  }
+  if (remainder === 0) return true;
+
+  // A workout made entirely of repeated steps may need one occurrence separated.
+  const index = entries.findIndex((entry) => entry.repeat > 1);
+  if (index >= 0) {
+    const entry = entries[index];
+    const block = draft.blocks[entry.block];
+    const step = block.steps[entry.step];
+    if (step.amount + remainder >= 1) {
+      block.repeat -= 1;
+      const single = { repeat: 1, steps: block.steps.map((item) => ({ ...item })) };
+      single.steps[entry.step].amount += remainder;
+      draft.blocks.splice(entry.block + 1, 0, single);
+      return true;
+    }
+  }
+  steps.forEach((step, i) => {
+    step.amount = original[i];
+  });
+  return false;
+}
+
+/**
+ * Corrects small differences so a workout uses the athlete's available time.
+ * Larger differences return to the coach, who can redesign the main set for its purpose.
  */
 export function fitDraftToTime(
   draft: AiWorkoutDraft,
@@ -48,11 +96,7 @@ export function fitDraftToTime(
 ): AiWorkoutDraft | null {
   const originalTotal = workoutTotals(workout).seconds;
   if (originalTotal === target) return draft;
-  // A very different duration usually means the model used the wrong units.
-  // Return it to the model instead of distorting the workout by scaling it.
-  if (originalTotal != null && originalTotal - target > Math.max(target * 0.5, 5 * 60)) {
-    return null;
-  }
+
   const fitted: AiWorkoutDraft = {
     ...draft,
     blocks: draft.blocks.map((block, b) => ({
@@ -77,135 +121,38 @@ export function fitDraftToTime(
     block.steps.forEach((_, s) => entries.push({ block: b, step: s, repeat: block.repeat }))
   );
   if (!entries.length) return null;
-  const at = (entry: Entry) => fitted.blocks[entry.block].steps[entry.step];
-  const total = totalOf(fitted);
-  const delta = target - total;
+  const delta = target - totalOf(fitted);
   if (delta === 0) return fitted;
 
-  const aerobic = entries.filter((entry) => ['easy', 'steady'].includes(at(entry).effort));
-  const aerobicTotal = aerobic.reduce((sum, entry) => sum + at(entry).amount * entry.repeat, 0);
-  const small = Math.abs(delta) <= Math.max(120, target * 0.25);
-  // Preserve the coach's intervals when only a small amount of time differs.
-  if (small) {
-    const singles = aerobic
-      .filter((entry) => entry.repeat === 1)
-      .sort((a, b) => {
-        const internal = (entry: Entry) => {
-          const index = entries.indexOf(entry);
-          return entries.length > 2 && index > 0 && index < entries.length - 1 ? 1 : 0;
-        };
-        return internal(b) - internal(a) || at(b).amount - at(a).amount;
-      });
-    if (delta > 0) {
-      const first = singles[0];
-      const index = first ? entries.indexOf(first) : -1;
-      const internal = first && entries.length > 2 && index > 0 && index < entries.length - 1;
-      if (first && (internal || delta <= 120)) {
-        at(first).amount += delta;
-        return fitted;
-      }
-      const last = fitted.blocks[fitted.blocks.length - 1];
-      const extra = { effort: 'easy' as const, endsBy: 'time' as const, amount: delta };
-      if (last.repeat === 1 && last.steps.length > 1 && last.steps[last.steps.length - 1].effort === 'easy') {
-        const previous = last.steps[last.steps.length - 2];
-        if (previous.effort === 'easy' && previous.endsBy === 'time') previous.amount += delta;
-        else last.steps.splice(last.steps.length - 1, 0, extra);
-      } else if (last.repeat === 1 && last.steps.length === 1 && last.steps[0].effort === 'easy' && fitted.blocks.length > 1) {
-        const previous = fitted.blocks[fitted.blocks.length - 2];
-        const previousStep = previous.steps[previous.steps.length - 1];
-        if (previous.repeat === 1 && previousStep.effort === 'easy' && previousStep.endsBy === 'time') {
-          previousStep.amount += delta;
-        } else {
-          fitted.blocks.splice(fitted.blocks.length - 1, 0, { repeat: 1, steps: [extra] });
-        }
-      } else {
-        fitted.blocks.push({ repeat: 1, steps: [extra] });
-      }
-      return fitted;
-    }
-    let remaining = -delta;
-    for (const entry of singles) {
-      const step = at(entry);
-      const minimum = Math.min(step.amount, Math.max(60, Math.ceil(step.amount / 2)));
-      const reduction = Math.min(remaining, step.amount - minimum);
-      step.amount -= reduction;
-      remaining -= reduction;
-      if (remaining === 0) return fitted;
-    }
-    // Distribute any remaining difference across the workout below.
-  }
-  // Fill a much shorter workout with aerobic paddling, preserving the coach's intervals.
-  if (!small && delta > 0) {
-    const effort = fitted.blocks.some((block) => block.steps.some((step) => step.effort !== 'easy' && step.effort !== 'rest'))
-      ? ('steady' as const)
-      : ('easy' as const);
-    const last = fitted.blocks[fitted.blocks.length - 1];
-    const extra = { effort, endsBy: 'time' as const, amount: delta };
-    if (
-      last.repeat === 1 &&
-      last.steps[last.steps.length - 1].effort === 'easy' &&
-      fitted.blocks.length > 0 &&
-      (last.steps.length > 1 || fitted.blocks.length > 1)
-    ) {
-      if (last.steps.length < 20) {
-        last.steps.splice(last.steps.length - 1, 0, extra);
-      } else {
-        fitted.blocks.splice(fitted.blocks.length - 1, 0, { repeat: 1, steps: [extra] });
-      }
-    } else {
-      fitted.blocks.push({ repeat: 1, steps: [extra] });
-    }
-    return fitted;
-  }
-  const remainingDelta = target - totalOf(fitted);
-  const useAerobic =
-    small &&
-    aerobic.length > 0 &&
-    (delta > 0 || aerobicTotal + delta >= aerobicTotal * 0.4);
-  const adjustable = useAerobic ? aerobic : entries;
+  const tolerance = Math.min(Math.max(60, target * 0.1), 180, target * 0.2);
+  if (Math.abs(delta) > tolerance) return null;
 
-  // Prefer the main part of the workout over its warm-up and cool-down when adding a little time.
-  const weights = adjustable.map((entry) => {
-    const index = entries.indexOf(entry);
-    const edge = entries.length > 2 && (index === 0 || index === entries.length - 1);
-    return at(entry).amount * (useAerobic && edge ? 0.5 : 1);
-  });
-  const weightedTotal = adjustable.reduce(
-    (sum, entry, index) => sum + weights[index] * entry.repeat,
-    0
-  );
-  adjustable.forEach((entry, index) => {
-    const step = at(entry);
-    const adjusted = step.amount + (remainingDelta * weights[index]) / weightedTotal;
-    step.amount = Math.max(1, adjusted >= 60 ? Math.round(adjusted / 15) * 15 : Math.round(adjusted));
-  });
-
-  let remainder = target - totalOf(fitted);
-  if (remainder !== 0) {
-    // Correct rounding on a step that occurs once.
-    let single = [...adjustable].reverse().find(
-      (entry) => entry.repeat === 1 && at(entry).effort !== 'rest' && at(entry).amount + remainder >= 1
+  const first = entries[0];
+  const last = entries[entries.length - 1];
+  const hasEdges = entries.length > 2 && first.repeat === 1 && last.repeat === 1;
+  const main = hasEdges ? entries.slice(1, -1) : entries;
+  const sum = (list: Entry[]) =>
+    list.reduce(
+      (total, entry) => total + fitted.blocks[entry.block].steps[entry.step].amount * entry.repeat,
+      0
     );
-    if (!single) {
-      const index = fitted.blocks.findIndex((block) => block.repeat > 1);
-      if (index >= 0) {
-        const block = fitted.blocks[index];
-        block.repeat -= 1;
-        fitted.blocks.splice(index + 1, 0, {
-          repeat: 1,
-          steps: block.steps.map((step) => ({ ...step })),
-        });
-        const split = fitted.blocks[index + 1];
-        const s = split.steps.findIndex((step) => step.effort !== 'rest' && step.amount + remainder >= 1);
-        if (s >= 0) single = { block: index + 1, step: s, repeat: 1 };
-      }
-    }
-    if (!single) return null;
-    at(single).amount += remainder;
-    remainder = target - totalOf(fitted);
+
+  // Prefer the main set, keeping the warm-up and cool-down as the coach wrote them.
+  // If that would change a short main set too much, share the change across the workout.
+  const candidates = main === entries ? [entries] : [main, entries];
+  for (const candidate of candidates) {
+    const length = sum(candidate);
+    if (Math.abs(delta) > length * 0.25 && candidate !== entries) continue;
+    const copy: AiWorkoutDraft = {
+      ...fitted,
+      blocks: fitted.blocks.map((block) => ({
+        repeat: block.repeat,
+        steps: block.steps.map((step) => ({ ...step })),
+      })),
+    };
+    if (adjust(copy, candidate, delta)) return copy;
   }
-  if (remainder !== 0) return null;
-  return fitted;
+  return null;
 }
 
 export function fitWorkoutToTime(

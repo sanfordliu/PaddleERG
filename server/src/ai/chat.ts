@@ -169,6 +169,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       callMcpTool(actingUser, 'read_athlete_profile', {}, false),
     ]);
     const context: Record<string, unknown> = {
+      today: new Date(started).toISOString().slice(0, 10),
       savedGoal: training.model.goals?.text ?? null,
       profile,
       training: {
@@ -469,6 +470,24 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
                     return Array.isArray(weekly) ? weekly : [];
                   })
                 : decode(planInput.workouts);
+            if (trainingGoal && Array.isArray(phases)) {
+              const days = trainingGoal.daysPerWeek;
+              for (const [index, phase] of phases.entries()) {
+                const weekly = decode(record(phase).workouts);
+                if (!Array.isArray(weekly)) continue;
+                const weeklyCount = weekly.reduce<number>((sum, item) => {
+                  const sessions = record(item).sessions;
+                  return sum + (sessions == null ? 1 : Number(sessions));
+                }, 0);
+                if (weeklyCount !== days) {
+                  throw new AccountError(
+                    400,
+                    'invalid_request',
+                    `phases[${index}] has ${weeklyCount} workouts in its typical week; the athlete trains ${days} days per week. Write one typical week for each phase.`
+                  );
+                }
+              }
+            }
             if (trainingGoal?.weeks != null && Array.isArray(entries)) {
               const sessionCount = (items: unknown[]) =>
                 items.reduce<number>((sum, item) => {
@@ -543,7 +562,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
               throw new AccountError(
                 400,
                 'invalid_request',
-                `The submitted workout lasts ${total == null ? 'an unknown number of' : total} minutes; the athlete has ${available} minutes. Adjust it so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step.`
+                `The submitted workout lasts ${total == null ? 'an unknown number of' : total} minutes; the athlete has ${available} minutes. Redesign the main set for the workout's purpose so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step.`
               );
             }
             try {

@@ -30,8 +30,11 @@ import {
   type WorkoutBuildContext,
 } from './workoutContext';
 
+const MAX_PLAN_WEEKS = 104;
+
 export const PLAN_LIMITS = {
-  sessions: 36,
+  weeks: MAX_PLAN_WEEKS,
+  sessions: MAX_PLAN_WEEKS * 7,
   goal: 4000,
 } as const;
 
@@ -577,7 +580,7 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
   const goal = raw.goal.trim().slice(0, PLAN_LIMITS.goal);
   const trainingPlan =
     typeof raw.trainingPlan === 'string' ? raw.trainingPlan.trim().slice(0, PLAN_LIMITS.goal) : '';
-  const weeks = wholeOrNull(raw.weeks, 1, 52);
+  const weeks = wholeOrNull(raw.weeks, 1, PLAN_LIMITS.weeks);
   const daysPerWeek = wholeOrNull(raw.daysPerWeek, 1, 7);
   const rawSessions = Array.isArray(raw.sessions) ? raw.sessions : [];
   const converted = await convertPlanSessions(
@@ -641,7 +644,7 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
       400,
       'invalid_request',
       mismatches.slice(0, 8).join(' ') +
-        ' Adjust each workout so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step and every recovery; for example, 45 seconds is 0.75 minutes.'
+        ' Redesign the main set of each of these workouts for its purpose so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step and every recovery; for example, 45 seconds is 0.75 minutes.'
     );
   }
   if (!reuse) {
