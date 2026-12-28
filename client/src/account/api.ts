@@ -294,8 +294,8 @@ export const accountApi = {
       {}
     );
     const seq = ++coachingSequence;
-    rememberPlan(userId, seq, result.plan);
-    rememberGoal(userId, seq, result.plan.goal);
+    rememberPlan(userId, seq, result.plan ?? null);
+    if (result.plan) rememberGoal(userId, seq, result.plan.goal);
     return result;
   },
   advancePlan: async (userId: string, sessionId: string) => {
