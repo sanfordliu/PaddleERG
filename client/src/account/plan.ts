@@ -11,12 +11,14 @@ export interface PlanSession {
   name: string;
   workout: StructuredWorkout;
   draft: AiWorkoutDraft;
+  availableSeconds?: number;
 }
 
 export interface PlanState {
   accepted: boolean;
   milestones?: { session: number; title: string; detail: string }[];
   goal: string;
+  trainingPlan?: string;
   weeks: number | null;
   daysPerWeek: number | null;
   nextIndex: number;

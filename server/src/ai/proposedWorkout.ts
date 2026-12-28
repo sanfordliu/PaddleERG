@@ -54,8 +54,12 @@ async function readStored(
 }
 
 /** Converts a draft and holds it until the athlete saves. The library is not written. */
-export async function proposeWorkout(userId: string, input: unknown): Promise<ProposedWorkoutView> {
-  const prepared = await prepareLibraryWorkout(userId, asRecord(input));
+export async function proposeWorkout(
+  userId: string,
+  input: unknown,
+  options: { athleteChosenDuration?: boolean } = {}
+): Promise<ProposedWorkoutView> {
+  const prepared = await prepareLibraryWorkout(userId, asRecord(input), options);
   const current = await readStored(userId);
   const stored: StoredProposedWorkout = { workout: prepared.workout, ai: prepared.ai };
   await getAccountStore().putJsonDocument(userId, PROPOSED_WORKOUT_KEY, stored, current?.version ?? null);

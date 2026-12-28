@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { workoutTotals } from '@paddleerg/shared';
 import type { Express } from 'express';
 import request from 'supertest';
 import {
@@ -71,16 +72,27 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     const goal = await request(app)
       .post('/api/ai/chat')
       .set('Authorization', auth(user))
-      .send({ intent: 'goal', messages: [{ role: 'user', text: 'Save this goal: finish a 5 km paddle' }] })
+      .send({
+        intent: 'goal',
+        messages: [
+          {
+            role: 'user',
+            text: 'Finish a 5 km paddle in 8 weeks, three times a week, 45 minutes each',
+          },
+        ],
+      })
       .expect(200);
     expect(goal.body.text).toBeTruthy();
+    expect(goal.body.proposedPlan.trainingPlan).toBeTruthy();
+    await request(app).post('/api/plan/accept').set('Authorization', auth(user)).expect(200);
     const stored = await request(app).get('/api/goals').set('Authorization', auth(user)).expect(200);
     expect(stored.body.text).toContain('5 km');
+    expect(stored.body.text).toBe(goal.body.proposedPlan.goal);
 
     const workout = await request(app)
       .post('/api/ai/chat')
       .set('Authorization', auth(user))
-      .send({ intent: 'workout', messages: [{ role: 'user', text: 'Build an easy workout' }] })
+      .send({ intent: 'workout', messages: [{ role: 'user', text: 'Build an easy 45 minute workout' }] })
       .expect(200);
     expect(workout.body.savedWorkoutIds).toEqual([]);
     expect(workout.body.proposedWorkout.name).toBeTruthy();
@@ -119,11 +131,14 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
           { role: 'user', text: 'Intervals: five rounds of two minutes' },
           { role: 'assistant', text: asked.body.question.prompt },
           { role: 'user', text: '1 minute easy' },
+          { role: 'assistant', text: 'How much time do you have?' },
+          { role: 'user', text: '30 minutes' },
         ],
       })
       .expect(200);
     expect(proposed.body.savedWorkoutIds).toEqual([]);
-    expect(proposed.body.proposedWorkout.workout.blocks[0].repeat).toBe(5);
+    expect(proposed.body.proposedWorkout.workout.blocks[1].repeat).toBe(5);
+    expect(workoutTotals(proposed.body.proposedWorkout.workout).seconds).toBe(1800);
     expect(proposed.body.text).not.toMatch(/I saved what I could/);
     const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
     expect(library.body.workouts).toEqual([]);
@@ -249,6 +264,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
             id: 'workout',
             name: 'write_workouts',
             input: {
+              availableMinutes: seconds / 60,
               draft: JSON.stringify({
                 blocks: [{ repeat: '1', steps: [{ effort: 'easy', endsBy: 'time', amount: String(seconds) }] }],
                 why: 'An easy paddle.',

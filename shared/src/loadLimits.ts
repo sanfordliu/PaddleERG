@@ -69,6 +69,8 @@ export interface LoadContext {
   otherTraining?: OtherTraining;
   /** Built-in workouts declare their effort when they have no pace target. */
   intensity?: WorkoutIntensity;
+  /** The athlete chose this duration and the coach adapts intensity to their fitness. */
+  athleteChosenDuration?: boolean;
 }
 
 export type LoadLimitId =
@@ -297,7 +299,8 @@ export function checkLoadLimits(
     });
   }
 
-  if (!newUser && totals.seconds != null) {
+  const chosenDuration = context.athleteChosenDuration === true;
+  if (!chosenDuration && !newUser && totals.seconds != null) {
     const longestSeconds = Math.max(0, ...recent.map((s) => s.activeSeconds));
     if (longestSeconds > 0 && totals.seconds > longestSeconds * SESSION_LENGTH_HEADROOM) {
       violations.push({
@@ -306,7 +309,7 @@ export function checkLoadLimits(
       });
     }
   }
-  if (!newUser && totals.paddleMeters != null) {
+  if (!chosenDuration && !newUser && totals.paddleMeters != null) {
     const distances = recent
       .map((s) => s.distanceMeters)
       .filter((d): d is number => d != null && d > 0);
@@ -321,7 +324,7 @@ export function checkLoadLimits(
   }
 
   if (newUser) {
-    if (totals.seconds != null && totals.seconds > NEW_USER_MAX_SECONDS) {
+    if (!chosenDuration && totals.seconds != null && totals.seconds > NEW_USER_MAX_SECONDS) {
       violations.push({
         id: 'new-user',
         message: 'Until 3 workouts are recorded in the last 30 days, keep sessions to 30 minutes.',
@@ -359,7 +362,7 @@ export function checkLoadLimits(
   }
 
   // New users are capped by session length instead; a thin history makes the average tiny.
-  if (!newUser && totals.seconds != null) {
+  if (!chosenDuration && !newUser && totals.seconds != null) {
     const fourWeeks = sessionsIn(context.history, context.now, FOUR_WEEKS_DAYS);
     const average = fourWeeks.reduce((sum, s) => sum + s.activeSeconds, 0) / 4;
     if (average > 0) {

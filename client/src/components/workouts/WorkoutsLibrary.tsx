@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Button, IconButton, Text, TouchableRipple, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
+import { SavedPlanOverview } from '@/src/components/coach/SavedPlanOverview';
 import { useCoachingAiGate } from '@/src/components/coach/useCoachingAiGate';
 import { CoachingDisclaimerModal } from '@/src/components/settings/CoachingDisclaimerModal';
 import { useAccountStore } from '@/src/account/accountStore';
@@ -108,9 +109,13 @@ export function WorkoutsLibrary() {
           <Text variant="titleSmall" style={{ color: theme.colors.onSurfaceVariant }}>
             Your plan
           </Text>
-          <Text variant="titleMedium" style={styles.name}>
-            {visiblePlan.goal}
-          </Text>
+          {visiblePlan.trainingPlan ? (
+            <SavedPlanOverview goal={visiblePlan.goal} trainingPlan={visiblePlan.trainingPlan} />
+          ) : (
+            <Text variant="titleMedium" style={styles.name}>
+              {visiblePlan.goal}
+            </Text>
+          )}
           <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
             {[
               visiblePlan.weeks ? `${visiblePlan.weeks} weeks` : null,

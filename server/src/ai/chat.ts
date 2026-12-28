@@ -1,5 +1,5 @@
 import { randomBytes } from 'crypto';
-import { convertAiDraft, type AiWorkoutDraft } from '@paddleerg/shared';
+import { AI_WORKOUT_LIMITS, convertAiDraft, workoutTotals, type AiWorkoutDraft } from '@paddleerg/shared';
 import { z } from 'zod';
 import { AccountError } from '../account/errors';
 import { getAccountStore } from '../account/store';
@@ -173,7 +173,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         baseline: training.model.baseline ?? null,
       },
     };
-    if (body.intent === 'plan') {
+    if (body.intent === 'plan' || body.intent === 'goal') {
       context.currentPlan = planForModel(await readPlanForCoach(actingUser));
     } else if (body.intent === 'workout') {
       const previous = await readProposedWorkoutForCoach(actingUser);
@@ -313,6 +313,29 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
             question = asked;
             result = { shown: true };
           } else if (call.name === 'write_plan') {
+            const planInput = record(input);
+            if (typeof planInput.trainingPlan !== 'string' || !planInput.trainingPlan.trim()) {
+              throw new AccountError(
+                400,
+                'invalid_request',
+                'trainingPlan is required. Write a detailed coaching goal in goal and an overview of the training phases in trainingPlan.'
+              );
+            }
+            const entries = decode(planInput.workouts);
+            if (
+              planInput.availableMinutes == null &&
+              !(
+                Array.isArray(entries) &&
+                entries.length > 0 &&
+                entries.every((entry) => record(entry).availableMinutes != null)
+              )
+            ) {
+              throw new AccountError(
+                400,
+                'invalid_request',
+                'availableMinutes is required. If the athlete has not said how much time they have for each workout, ask them with ask_question.'
+              );
+            }
             proposedPlan = await proposePlan(actingUser, input, training.load.thresholdPaceSecondsPer500m ?? null);
             result = planSummary(proposedPlan);
           } else if (call.name === 'write_workouts') {
@@ -324,8 +347,35 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
             if (!converted.ok) {
               throw new AccountError(400, 'invalid_request', conversionError(converted.errors, normalized.draft, threshold));
             }
+            const rawAvailable = record(input).availableMinutes;
+            const available =
+              typeof rawAvailable === 'string' && rawAvailable.trim()
+                ? Number(rawAvailable)
+                : rawAvailable;
+            if (
+              typeof available !== 'number' ||
+              !Number.isFinite(available) ||
+              available <= 0 ||
+              available > AI_WORKOUT_LIMITS.seconds / 60
+            ) {
+              throw new AccountError(
+                400,
+                'invalid_request',
+                `availableMinutes is required and can be up to ${AI_WORKOUT_LIMITS.seconds / 60}. If the athlete has not said how much time they have, ask them with ask_question.`
+              );
+            }
+            if (workoutTotals(converted.workout).seconds !== Math.round(available * 60)) {
+              const total = minutes(converted.workout);
+              throw new AccountError(
+                400,
+                'invalid_request',
+                `The submitted workout lasts ${total == null ? 'an unknown number of' : total} minutes; the athlete has ${available} minutes. Adjust it so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step.`
+              );
+            }
             try {
-              proposedWorkout = await proposeWorkout(actingUser, normalized);
+              proposedWorkout = await proposeWorkout(actingUser, normalized, {
+                athleteChosenDuration: true,
+              });
             } catch (error) {
               if (!(error instanceof AccountError)) throw error;
               throw new AccountError(

@@ -8,6 +8,7 @@ import {
   heartRateGuidance,
   nextRetestAt,
   TRAINING_EFFORTS,
+  workoutTotals,
   type Baseline,
   type BaselineResult,
   type BaselineSport,
@@ -201,8 +202,8 @@ export function BaselinePlanChoices({
       <View style={styles.list}>
         <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
           {test === 'beginner'
-            ? 'A gentle 16-minute workout sets your initial targets.'
-            : 'A 16-minute workout with a 4-minute best effort sets your training targets.'}
+            ? `A gentle ${Math.round(((workoutTotals(next.workout).seconds ?? 960) / 60) * 100) / 100}-minute workout sets your initial targets.`
+            : `A ${Math.round(((workoutTotals(next.workout).seconds ?? 960) / 60) * 100) / 100}-minute workout with a 4-minute best effort sets your training targets.` }
         </Text>
         <View style={styles.actions}>
           {test === 'standard' ? button('Use gentle test', 'gentle') : null}

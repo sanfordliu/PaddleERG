@@ -20,8 +20,8 @@ export function SafetyNotice() {
           <View style={{ gap: space.sm }}>
             <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
               {test === 'standard'
-                ? 'This 16-minute test includes a 4-minute best effort. Do not pause during those 4 minutes.'
-                : 'This gentle 16-minute test has three progressive stages. Keep every stage controlled.'}
+                ? 'This baseline test includes a 4-minute best effort. Do not pause during those 4 minutes.'
+                : 'This gentle baseline test has three progressive stages. Keep every stage controlled.'}
             </Text>
             <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
               Use the same ergometer and resistance for later tests. If you switch sides, use the

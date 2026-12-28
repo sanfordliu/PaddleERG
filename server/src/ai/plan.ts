@@ -1,9 +1,11 @@
 import { randomUUID } from 'crypto';
 import {
+  AI_WORKOUT_LIMITS,
   aiWorkoutName,
   allBaselineTargets,
   baselineTargets,
   baselineWorkout,
+  BASELINE_MIN_SECONDS,
   checkLoadLimits,
   convertAiDraft,
   draftIntensity,
@@ -40,11 +42,15 @@ export interface StoredPlanSession {
   original?: AiWorkoutDraft;
   /** Training workout made easy for recovery or to prepare for a test. */
   beforeEasy?: AiWorkoutDraft;
+  /** Total time the athlete has for this workout, including warm-up and cool-down. */
+  availableSeconds?: number;
 }
 
 export interface StoredPlan {
   accepted: boolean;
   goal: string;
+  /** The coach's overview of the training phases. */
+  trainingPlan?: string;
   weeks: number | null;
   daysPerWeek: number | null;
   sessions: StoredPlanSession[];
@@ -67,6 +73,7 @@ export interface PlanSessionView {
   name: string;
   workout: StructuredWorkout;
   draft: AiWorkoutDraft;
+  availableSeconds?: number;
 }
 
 export interface PlanMilestone {
@@ -79,6 +86,7 @@ export interface PlanView {
   accepted: boolean;
   milestones: PlanMilestone[];
   goal: string;
+  trainingPlan?: string;
   weeks: number | null;
   daysPerWeek: number | null;
   nextIndex: number;
@@ -123,6 +131,9 @@ function storedPlan(data: unknown, includePending = true): StoredPlan | null {
       workout: session.workout as StructuredWorkout,
       ...(session.original ? { original: session.original as AiWorkoutDraft } : {}),
       ...(session.beforeEasy ? { beforeEasy: session.beforeEasy as AiWorkoutDraft } : {}),
+      ...(typeof session.availableSeconds === 'number'
+        ? { availableSeconds: session.availableSeconds }
+        : {}),
     });
   }
   const nextIndex =
@@ -134,6 +145,7 @@ function storedPlan(data: unknown, includePending = true): StoredPlan | null {
     ...(pending ? { pending: { ...pending, accepted: false } } : {}),
     accepted: raw.accepted === true,
     goal: raw.goal,
+    ...(typeof raw.trainingPlan === 'string' ? { trainingPlan: raw.trainingPlan } : {}),
     weeks: typeof raw.weeks === 'number' ? raw.weeks : null,
     daysPerWeek: typeof raw.daysPerWeek === 'number' ? raw.daysPerWeek : null,
     sessions,
@@ -179,6 +191,7 @@ function viewOf(
     accepted: plan.accepted,
     milestones: milestonesOf(plan),
     goal: plan.goal,
+    ...(plan.trainingPlan ? { trainingPlan: plan.trainingPlan } : {}),
     weeks: plan.weeks,
     daysPerWeek: plan.daysPerWeek,
     nextIndex: plan.nextIndex,
@@ -191,6 +204,7 @@ function viewOf(
       name: session.workout.name,
       workout: session.workout,
       draft: session.draft,
+      ...(session.availableSeconds != null ? { availableSeconds: session.availableSeconds } : {}),
     })),
     version,
     updatedAt,
@@ -263,7 +277,7 @@ function testSession(
   sport: BaselineSport,
   retest: boolean
 ): StoredPlanSession {
-  const workout = baselineWorkout(session.id, protocol, sport, retest);
+  const workout = baselineWorkout(session.id, protocol, sport, retest, session.availableSeconds);
   const draft: AiWorkoutDraft = {
     blocks: [
       {
@@ -294,6 +308,7 @@ function testSession(
     draft,
     workout,
     original: session.original ?? session.beforeEasy ?? session.draft,
+    ...(session.availableSeconds != null ? { availableSeconds: session.availableSeconds } : {}),
   };
 }
 
@@ -306,7 +321,30 @@ function easySession(
   if (session.workout.coaching?.test) return session;
   if (draftIntensity(session.draft) === 'easy') {
     const seconds = workoutTotals(session.workout).seconds;
-    if (seconds != null && seconds <= 30 * 60) return session;
+    if (session.availableSeconds != null && seconds === session.availableSeconds) return session;
+    if (session.availableSeconds == null && seconds != null && seconds <= 30 * 60) return session;
+  }
+  if (session.availableSeconds != null) {
+    const total = session.availableSeconds;
+    const warmUp = Math.min(5 * 60, Math.floor(total / 6));
+    const coolDown = Math.min(5 * 60, Math.floor(total / 6));
+    const steps: AiWorkoutDraft['blocks'][number]['steps'] =
+      warmUp > 0
+        ? [
+            { effort: 'easy', endsBy: 'time', amount: warmUp },
+            { effort: 'easy', endsBy: 'time', amount: total - warmUp - coolDown },
+            { effort: 'easy', endsBy: 'time', amount: coolDown },
+          ]
+        : [{ effort: 'easy', endsBy: 'time', amount: total }];
+    return personalizedSession(
+      {
+        ...session,
+        draft: { blocks: [{ repeat: 1, steps }], why },
+        beforeEasy: session.beforeEasy ?? session.draft,
+      },
+      sport,
+      baseline
+    );
   }
   const draft: AiWorkoutDraft = {
     blocks: [
@@ -338,7 +376,12 @@ function restoreTraining(
   });
   if (!result.ok) return session;
   return personalizedSession(
-    { id: session.id, draft: result.draft, workout: result.workout },
+    {
+      id: session.id,
+      draft: result.draft,
+      workout: result.workout,
+      ...(session.availableSeconds != null ? { availableSeconds: session.availableSeconds } : {}),
+    },
     sport,
     baseline
   );
@@ -370,7 +413,7 @@ function protocolFor(
 /** Turns model drafts into named workouts. Code sets every pace from the current threshold. */
 export async function convertPlanSessions(
   userId: string,
-  sessions: { draft: unknown }[],
+  sessions: { draft: unknown; availableSeconds?: number }[],
   options: { allowPendingDistance?: boolean } = {}
 ): Promise<{
   sessions: StoredPlanSession[];
@@ -395,6 +438,7 @@ export async function convertPlanSessions(
     if (index === 0) {
       const load = checkLoadLimits(result.workout, {
         ...context.load,
+        athleteChosenDuration: session.availableSeconds != null,
         intensity: intensityForDraft(result.draft, threshold),
       });
       if (!load.ok) {
@@ -403,7 +447,12 @@ export async function convertPlanSessions(
         throw new AccountError(400, 'invalid_request', load.violations.map((item) => item.message).join(' ') + duration);
       }
     }
-    converted.push({ id, draft: result.draft, workout: result.workout });
+    converted.push({
+      id,
+      draft: result.draft,
+      workout: result.workout,
+      ...(session.availableSeconds != null ? { availableSeconds: session.availableSeconds } : {}),
+    });
   }
   return { sessions: converted, thresholdPaceSecondsPer500m: threshold };
 }
@@ -422,6 +471,15 @@ function reconvert(plan: StoredPlan, threshold: number | null): StoredPlan {
       return { ...session, workout: result.workout, draft: result.draft };
     }),
   };
+}
+
+/** The first session from this point with enough time for a baseline test. */
+function findRetest(sessions: StoredPlanSession[], from: number): number {
+  for (let i = from; i < sessions.length; i++) {
+    const available = sessions[i].availableSeconds;
+    if (available == null || available >= BASELINE_MIN_SECONDS) return i;
+  }
+  return -1;
 }
 
 /** Updates remaining sessions from the plan's own sport. Completed sessions keep their targets. */
@@ -459,7 +517,11 @@ function refreshBaselinePlan(
     start < sessions.length
   ) {
     const next = sessions[start];
-    if (!next.workout.coaching?.test) {
+    const tooShort = next.availableSeconds != null && next.availableSeconds < BASELINE_MIN_SECONDS;
+    const laterTest =
+      tooShort &&
+      sessions[findRetest(sessions, start + 1)]?.workout.coaching?.test != null;
+    if (!next.workout.coaching?.test && !laterTest) {
       sessions = [...sessions];
       const previous = start > 0 ? sessions[start - 1] : null;
       const previousHard =
@@ -468,9 +530,11 @@ function refreshBaselinePlan(
           ['threshold', 'hard'].includes(draftIntensity(previous.draft)));
       if (previousHard && start + 1 < sessions.length) {
         sessions[start] = easySession(next, sport, baseline, 'An easy workout before your retest.');
-        sessions[start + 1] = testSession(sessions[start + 1], protocol, sport, true);
+        const retest = findRetest(sessions, start + 1);
+        if (retest >= 0) sessions[retest] = testSession(sessions[retest], protocol, sport, true);
       } else {
-        sessions[start] = testSession(next, protocol, sport, true);
+        const retest = findRetest(sessions, start);
+        if (retest >= 0) sessions[retest] = testSession(sessions[retest], protocol, sport, true);
       }
     }
   }
@@ -505,12 +569,30 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
     throw new AccountError(400, 'invalid_request', 'Goal text is required');
   }
   const goal = raw.goal.trim().slice(0, PLAN_LIMITS.goal);
+  const trainingPlan =
+    typeof raw.trainingPlan === 'string' ? raw.trainingPlan.trim().slice(0, PLAN_LIMITS.goal) : '';
   const weeks = wholeOrNull(raw.weeks, 1, 52);
   const daysPerWeek = wholeOrNull(raw.daysPerWeek, 1, 7);
   const rawSessions = Array.isArray(raw.sessions) ? raw.sessions : [];
   const converted = await convertPlanSessions(
     userId,
-    rawSessions.map((item) => ({ draft: asRecord(item).draft ?? item })),
+    rawSessions.map((item) => {
+      const value = asRecord(item);
+      const available = value.availableSeconds;
+      if (
+        available != null &&
+        (typeof available !== 'number' ||
+          !Number.isInteger(available) ||
+          available < 1 ||
+          available > AI_WORKOUT_LIMITS.seconds)
+      ) {
+        throw new AccountError(400, 'invalid_request', 'Available time must be between 1 second and 4 hours.');
+      }
+      return {
+        draft: value.draft ?? item,
+        ...(typeof available === 'number' ? { availableSeconds: available } : {}),
+      };
+    }),
     { allowPendingDistance: true }
   );
 
@@ -527,6 +609,24 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
   const protocol = protocolFor(athlete, savedBaseline);
 
   let sessions = converted.sessions.map((session) => personalizedSession(session, sport, baseline));
+  const mismatches: string[] = [];
+  sessions.forEach((session, index) => {
+    if (session.availableSeconds == null) return;
+    const total = workoutTotals(session.workout).seconds;
+    if (total !== session.availableSeconds) {
+      mismatches.push(
+        `Session ${index + 1} lasts ${total == null ? 'an unknown number of' : Math.round((total / 60) * 100) / 100} minutes; the athlete has ${Math.round((session.availableSeconds / 60) * 100) / 100} minutes.`
+      );
+    }
+  });
+  if (mismatches.length) {
+    throw new AccountError(
+      400,
+      'invalid_request',
+      mismatches.slice(0, 8).join(' ') +
+        ' Adjust each workout so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step.'
+    );
+  }
   if (!reuse) {
     sessions[0] = testSession(sessions[0], protocol, sport, savedBaseline != null);
     if (sessions.length > 1) {
@@ -564,10 +664,25 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
     }
   }
 
+  const shortTest = sessions.find(
+    (session) =>
+      session.workout.coaching?.test &&
+      session.availableSeconds != null &&
+      session.availableSeconds < BASELINE_MIN_SECONDS
+  );
+  if (shortTest) {
+    throw new AccountError(
+      400,
+      'invalid_request',
+      `Session ${sessions.indexOf(shortTest) + 1} is a baseline test, which needs at least 16 minutes including warm-up and cool-down. Ask the athlete whether they can give that test 16 minutes.`
+    );
+  }
+
   const first = sessions[0];
   const threshold = baseline ? thresholdPaceOf(baseline) : null;
   const load = checkLoadLimits(first.workout, {
     ...context.load,
+    athleteChosenDuration: first.availableSeconds != null,
     thresholdPaceSecondsPer500m: threshold,
     intensity: first.workout.coaching?.test ? undefined : intensityForDraft(first.draft, threshold),
   });
@@ -588,6 +703,7 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
   const plan: StoredPlan = {
     accepted: false,
     goal,
+    ...(trainingPlan ? { trainingPlan } : {}),
     weeks,
     daysPerWeek,
     sessions,
@@ -786,6 +902,13 @@ export async function changePlanBaseline(
       session.workout.coaching.retest === true
     );
   } else {
+    if (session.availableSeconds != null && session.availableSeconds < BASELINE_MIN_SECONDS) {
+      throw new AccountError(
+        400,
+        'invalid_request',
+        'A baseline test needs at least 16 minutes. Ask the coach for more time for this workout.'
+      );
+    }
     const protocol = protocolFor(athlete, baseline);
     sessions[index] = testSession(session, protocol, sport, baseline != null);
     skippedBaseline = false;

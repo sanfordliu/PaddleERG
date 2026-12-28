@@ -83,7 +83,7 @@ export function CoachingTab() {
     <View>
       <SettingsSection
         title="Goal"
-        hint="Write the goal in your own words. Workout building reads this text with your profile, bands and recent training.">
+        hint="Tell the coach what you want to achieve to get a detailed goal and a training plan. You can also edit your goal here.">
         {!live ? (
           <Notice message="Account storage is not set up, so goals cannot be saved yet." />
         ) : !userId ? (

@@ -189,7 +189,8 @@ export interface PreparedLibraryWorkout {
 /** Converts a draft or workout and checks load limits. Does not write the library. */
 export async function prepareLibraryWorkout(
   userId: string,
-  args: Record<string, unknown>
+  args: Record<string, unknown>,
+  options: { athleteChosenDuration?: boolean } = {}
 ): Promise<PreparedLibraryWorkout> {
   const context = await loadWorkoutBuildContext(userId);
   const id =
@@ -219,6 +220,7 @@ export async function prepareLibraryWorkout(
   }
   const load = checkLoadLimits(workout, {
     ...context.load,
+    athleteChosenDuration: options.athleteChosenDuration === true,
     intensity: ai ? intensityForDraft(ai.draft, context.load.thresholdPaceSecondsPer500m ?? null) : undefined,
   });
   if (!load.ok) {

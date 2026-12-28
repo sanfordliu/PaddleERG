@@ -1,7 +1,7 @@
 import { StyleSheet, View } from 'react-native';
 import { Text, useTheme } from 'react-native-paper';
 import {
-  BASELINE_STEPS,
+  baselineInstruction,
   coachedEffort,
   heartRateGuidance,
   isBaselineTest,
@@ -47,7 +47,7 @@ export function LiveCoaching() {
   let instruction: string;
   const details: string[] = [];
   if (isBaselineTest(workout)) {
-    instruction = BASELINE_STEPS[coaching.test!]?.[step.stepIndex]?.instruction ?? '';
+    instruction = baselineInstruction(workout, step.stepIndex);
   } else {
     const effort = coachedEffort(workout, step.blockIndex, step.stepIndex);
     if (step.kind === 'rest' || effort === 'rest') {
