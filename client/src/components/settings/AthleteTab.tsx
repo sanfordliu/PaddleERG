@@ -4,7 +4,7 @@ import { router } from 'expo-router';
 import { Button, Icon, Text, TextInput, useTheme } from 'react-native-paper';
 import { SelectMenu } from '@/src/components/SelectMenu';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
-import { Notice } from '@/src/components/Notice';
+import { PasskeyAccountSection } from '@/src/components/settings/PasskeyAccountSection';
 import { signInAvailable, visibleAuthMethods } from '@/src/auth/config';
 import { ageFromBirthYear } from '@/src/metrics/bandDefaults';
 import { useAuthStore } from '@/src/store/authStore';
@@ -109,39 +109,10 @@ function AccountCard() {
   const theme = useTheme();
   const authConfig = useAuthStore((s) => s.config);
   const authLogout = useAuthStore((s) => s.logout);
-  const registerPasskey = useAuthStore((s) => s.registerPasskey);
   const userId = useAuthStore((s) => s.sessionUser?.userId ?? s.tokens?.sub ?? null);
   const accountSignedIn = Boolean(userId);
   const email = useAuthStore((s) => s.sessionUser?.email ?? s.tokens?.email ?? null);
   const showAccount = signInAvailable(authConfig) || accountSignedIn;
-  const [passkeyBusy, setPasskeyBusy] = useState(false);
-  const [passkeyMessage, setPasskeyMessage] = useState<{
-    userId: string | null;
-    tone: 'info' | 'success' | 'error';
-    text: string;
-  } | null>(null);
-
-  const addPasskey = async () => {
-    if (passkeyBusy) return;
-    setPasskeyBusy(true);
-    setPasskeyMessage({ userId, tone: 'info', text: 'Creating a passkey…' });
-    try {
-      await registerPasskey();
-      setPasskeyMessage({
-        userId,
-        tone: 'success',
-        text: 'Passkey added. You can use it the next time you sign in.',
-      });
-    } catch (e) {
-      setPasskeyMessage({
-        userId,
-        tone: 'error',
-        text: e instanceof Error ? e.message : 'Could not add a passkey.',
-      });
-    } finally {
-      setPasskeyBusy(false);
-    }
-  };
 
   if (!showAccount) return null;
 
@@ -169,39 +140,20 @@ function AccountCard() {
       </View>
       <View style={styles.accountAction}>
         {accountSignedIn ? (
-          <>
-            {visibleAuthMethods(authConfig).passkey ? (
-              <Button
-                mode="outlined"
-                icon="key-variant"
-                loading={passkeyBusy}
-                disabled={passkeyBusy}
-                onPress={() => void addPasskey()}>
-                Add a passkey
-              </Button>
-            ) : null}
-            <Button
-              mode="outlined"
-              textColor={theme.colors.error}
-              disabled={passkeyBusy}
-              onPress={() => void authLogout()}>
-              Sign out
-            </Button>
-          </>
+          <Button
+            mode="outlined"
+            textColor={theme.colors.error}
+            onPress={() => void authLogout()}>
+            Sign out
+          </Button>
         ) : (
           <Button mode="contained" onPress={() => router.push('/sign-in')}>
             Sign in
           </Button>
         )}
       </View>
-      {accountSignedIn && passkeyMessage?.userId === userId ? (
-        <View style={styles.passkeyMessage}>
-          <Notice
-            tone={passkeyMessage.tone}
-            message={passkeyMessage.text}
-            onDismiss={passkeyBusy ? undefined : () => setPasskeyMessage(null)}
-          />
-        </View>
+      {accountSignedIn && userId && visibleAuthMethods(authConfig).passkey ? (
+        <PasskeyAccountSection key={userId} userId={userId} />
       ) : null}
     </View>
   );
@@ -297,9 +249,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: space.sm,
-  },
-  passkeyMessage: {
-    width: '100%',
   },
   birthRow: {
     flexDirection: 'row',

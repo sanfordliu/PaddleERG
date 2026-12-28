@@ -4,8 +4,10 @@ import {
   confirmEmailOtp,
   confirmForgotPassword,
   confirmSignUp,
+  deleteWebAuthnCredential,
   forgotPassword,
   globalSignOut,
+  listWebAuthnCredentials,
   refreshTokens,
   resendConfirmation,
   signInWithPassword,
@@ -187,5 +189,58 @@ describe('cognito idp client', () => {
     await completeWebAuthnRegistration('access', { id: 'cred' });
     await globalSignOut('access');
     expect(fetchMock).toHaveBeenCalledTimes(6);
+  });
+
+  test('lists and deletes passkeys with the user access token', async () => {
+    fetchMock
+      .mockResolvedValueOnce(
+        jsonResponse({
+          Credentials: [
+            {
+              CredentialId: 'cred-1',
+              FriendlyCredentialName: 'Roaming passkey',
+              CreatedAt: 1736293876.115,
+              AuthenticatorAttachment: 'cross-platform',
+            },
+          ],
+          NextToken: 'page-2',
+        })
+      )
+      .mockResolvedValueOnce(
+        jsonResponse({
+          Credentials: [{ CredentialId: 'cred-2', FriendlyCredentialName: 'Phone' }],
+        })
+      )
+      .mockResolvedValueOnce(jsonResponse({}));
+
+    await expect(listWebAuthnCredentials('access')).resolves.toEqual([
+      {
+        credentialId: 'cred-1',
+        friendlyName: 'Roaming passkey',
+        createdAt: 1736293876.115,
+        authenticatorAttachment: 'cross-platform',
+      },
+      {
+        credentialId: 'cred-2',
+        friendlyName: 'Phone',
+        createdAt: null,
+        authenticatorAttachment: null,
+      },
+    ]);
+    expect(JSON.parse(fetchMock.mock.calls[0][1].body as string)).toEqual({
+      AccessToken: 'access',
+      MaxResults: 20,
+    });
+    expect(JSON.parse(fetchMock.mock.calls[1][1].body as string)).toEqual({
+      AccessToken: 'access',
+      MaxResults: 20,
+      NextToken: 'page-2',
+    });
+
+    await deleteWebAuthnCredential('access', 'cred-1');
+    expect(JSON.parse(fetchMock.mock.calls[2][1].body as string)).toEqual({
+      AccessToken: 'access',
+      CredentialId: 'cred-1',
+    });
   });
 });

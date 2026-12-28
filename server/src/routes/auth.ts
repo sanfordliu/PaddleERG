@@ -15,8 +15,10 @@ import {
   confirmEmailOtp,
   confirmForgotPassword,
   confirmSignUp,
+  deleteWebAuthnCredential,
   forgotPassword,
   globalSignOut,
+  listWebAuthnCredentials,
   refreshTokens,
   resendConfirmation,
   signInWithPassword,
@@ -94,13 +96,16 @@ function clientReturnBase(): string {
 }
 
 /** Native clients send the access token; the web uses the httpOnly session cookie. */
-async function accessTokenForSignedInRequest(req: Request): Promise<string> {
+async function accessTokenForSignedInRequest(
+  req: Request,
+  signedOutMessage = 'Sign in before adding a passkey'
+): Promise<string> {
   const fromBody = typeof req.body?.accessToken === 'string' ? req.body.accessToken.trim() : '';
   if (fromBody) return fromBody;
   const { accessTokenFromRequest } = await import('../auth/browserSession');
   const fromCookie = await accessTokenFromRequest(req);
   if (!fromCookie) {
-    throw new CognitoError('Sign in before adding a passkey', 401, 'NotAuthorizedException');
+    throw new CognitoError(signedOutMessage, 401, 'NotAuthorizedException');
   }
   return fromCookie;
 }
@@ -423,6 +428,36 @@ authRouter.post('/auth/passkey/register/complete', async (req, res) => {
     }
     await completeWebAuthnRegistration(await accessTokenForSignedInRequest(req), req.body.credential);
     res.json({ status: 'registered' });
+  } catch (e) {
+    sendError(res, e);
+  }
+});
+
+authRouter.post('/auth/passkey/list', async (req, res) => {
+  if (!requireConfigured(res)) return;
+  try {
+    const credentials = await listWebAuthnCredentials(
+      await accessTokenForSignedInRequest(req, 'Sign in before viewing passkeys')
+    );
+    res.json({ credentials });
+  } catch (e) {
+    sendError(res, e);
+  }
+});
+
+authRouter.post('/auth/passkey/revoke', async (req, res) => {
+  if (!requireConfigured(res)) return;
+  try {
+    const credentialId = typeof req.body?.credentialId === 'string' ? req.body.credentialId.trim() : '';
+    if (!credentialId) {
+      res.status(400).json({ error: 'credentialId is required' });
+      return;
+    }
+    await deleteWebAuthnCredential(
+      await accessTokenForSignedInRequest(req, 'Sign in before removing a passkey'),
+      credentialId
+    );
+    res.json({ status: 'revoked' });
   } catch (e) {
     sendError(res, e);
   }

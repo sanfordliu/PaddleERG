@@ -239,6 +239,25 @@ export async function completePasskeyRegistration(
   );
 }
 
+export interface PasskeyCredential {
+  credentialId: string;
+  friendlyName: string | null;
+  createdAt: number | null;
+  authenticatorAttachment: string | null;
+}
+
+export async function listPasskeys(accessToken?: string): Promise<PasskeyCredential[]> {
+  const data = await post('/auth/passkey/list', accessToken ? { accessToken } : {});
+  return Array.isArray(data.credentials) ? (data.credentials as PasskeyCredential[]) : [];
+}
+
+export async function revokePasskey(accessToken: string | undefined, credentialId: string): Promise<void> {
+  await post(
+    '/auth/passkey/revoke',
+    accessToken ? { accessToken, credentialId } : { credentialId }
+  );
+}
+
 export async function signOutRemote(accessToken?: string): Promise<void> {
   await post('/auth/signout', accessToken ? { accessToken } : {});
 }

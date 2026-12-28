@@ -12,10 +12,12 @@ import {
   fetchAuthMe,
   forgotPassword,
   importAuthSession,
+  listPasskeys as fetchPasskeys,
   refreshAuthTokens,
   refreshSession,
   redeemAuthSession,
   resendConfirmation,
+  revokePasskey as deletePasskey,
   signInWithPassword,
   signOutRemote,
   signUp,
@@ -29,6 +31,7 @@ import {
   userFromSignIn,
   type AuthConfig,
   type AuthTokens,
+  type PasskeyCredential,
   type SessionUser,
 } from '@/src/auth/api';
 import { authAuthorizeUrl, HIDDEN_AUTH_METHODS, type SocialProvider } from '@/src/auth/config';
@@ -226,6 +229,8 @@ interface AuthState {
   beginSocial: (provider: SocialProvider) => string;
   completeSocialSession: (sid: string) => Promise<void>;
   registerPasskey: () => Promise<void>;
+  listPasskeys: () => Promise<PasskeyCredential[]>;
+  revokePasskey: (credentialId: string) => Promise<void>;
   requestPasswordReset: (email: string) => Promise<void>;
   resetPassword: (email: string, code: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
@@ -448,21 +453,29 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   async registerPasskey() {
     set({ error: null, status: 'Creating a passkey…' });
     try {
-      let accessToken: string | undefined;
-      if (isWebClient()) {
-        // Web keeps tokens in an httpOnly cookie; the API reads that session.
-        if (!get().sessionUser) throw new Error('Sign in before adding a passkey');
-      } else {
-        const tokens = get().tokens;
-        if (!tokens) throw new Error('Sign in before adding a passkey');
-        accessToken =
-          (tokens.sub ? await get().accessTokenFor(tokens.sub) : tokens.accessToken) ?? undefined;
-        if (!accessToken) throw new Error('Your sign-in expired. Sign in again.');
-      }
+      const accessToken = await accessTokenForPasskeyRequest(get, 'Sign in before adding a passkey');
       const options = await startPasskeyRegistration(accessToken);
       const credential = await createPasskey(options);
       await completePasskeyRegistration(accessToken, credential);
       set({ status: 'Passkey added. You can use it the next time you sign in.' });
+    } catch (e) {
+      const message = e instanceof Error ? e.message : String(e);
+      set({ error: message, status: null });
+      throw e;
+    }
+  },
+
+  async listPasskeys() {
+    const accessToken = await accessTokenForPasskeyRequest(get, 'Sign in before viewing passkeys');
+    return fetchPasskeys(accessToken);
+  },
+
+  async revokePasskey(credentialId) {
+    set({ error: null, status: 'Removing passkey…' });
+    try {
+      const accessToken = await accessTokenForPasskeyRequest(get, 'Sign in before removing a passkey');
+      await deletePasskey(accessToken, credentialId);
+      set({ status: 'Passkey removed. You can still sign in with email.' });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
       set({ error: message, status: null });
@@ -506,6 +519,23 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 }));
+
+async function accessTokenForPasskeyRequest(
+  get: () => AuthState,
+  signedOutMessage: string
+): Promise<string | undefined> {
+  if (isWebClient()) {
+    // Web keeps tokens in an httpOnly cookie; the API reads that session.
+    if (!get().sessionUser) throw new Error(signedOutMessage);
+    return undefined;
+  }
+  const tokens = get().tokens;
+  if (!tokens) throw new Error(signedOutMessage);
+  const accessToken =
+    (tokens.sub ? await get().accessTokenFor(tokens.sub) : tokens.accessToken) ?? undefined;
+  if (!accessToken) throw new Error('Your sign-in expired. Sign in again.');
+  return accessToken;
+}
 
 export async function ensureWebSessionFresh(): Promise<void> {
   if (!isWebClient()) return;

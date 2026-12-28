@@ -68,7 +68,7 @@ Do these steps in order. Stop after email and passkeys if you do not want Google
    ```
 6. For production, add GitHub secrets `COGNITO_USER_POOL_ID`, `COGNITO_CLIENT_ID`, `COGNITO_CLIENT_SECRET`, and `COGNITO_DOMAIN`. Leave `COGNITO_GOOGLE_ENABLED` and `COGNITO_APPLE_ENABLED` unset or `false`. Redeploy. Sign-in then shows email and passkey only.
 7. Passkeys use a WebAuthn relying party ID. Production should use the Lightsail hostname (the default when `production_app_url` is set). For local web passkeys, set `cognito_passkey_rp_id = "localhost"` and apply the Cognito root again. Changing the relying party ID later forces users to register passkeys again.
-8. Sign in once with email, then add a passkey from the account screen.
+8. Sign in once with email, then add a passkey from the account screen. Account settings lists registered passkeys and can revoke one. Listing and revoking use the signed-in user's access token on the server.
 
 ### 2. Google
 

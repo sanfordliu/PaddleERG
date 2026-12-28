@@ -201,6 +201,15 @@ describe('auth routes', () => {
     jest.spyOn(idp, 'confirmForgotPassword').mockResolvedValue();
     jest.spyOn(idp, 'startWebAuthnRegistration').mockResolvedValue({ challenge: 'x' });
     jest.spyOn(idp, 'completeWebAuthnRegistration').mockResolvedValue();
+    jest.spyOn(idp, 'listWebAuthnCredentials').mockResolvedValue([
+      {
+        credentialId: 'cred-1',
+        friendlyName: 'Phone',
+        createdAt: 1736293876,
+        authenticatorAttachment: 'platform',
+      },
+    ]);
+    jest.spyOn(idp, 'deleteWebAuthnCredential').mockResolvedValue();
     jest.spyOn(idp, 'globalSignOut').mockResolvedValue();
 
     const app = createApp();
@@ -246,6 +255,25 @@ describe('auth routes', () => {
       ).status
     ).toBe(200);
     expect((await request(app).post('/auth/passkey/register/start').send({})).status).toBe(401);
+    expect(
+      (await request(app).post('/auth/passkey/list').send({ accessToken: 'a' })).body.credentials
+    ).toEqual([
+      {
+        credentialId: 'cred-1',
+        friendlyName: 'Phone',
+        createdAt: 1736293876,
+        authenticatorAttachment: 'platform',
+      },
+    ]);
+    expect((await request(app).post('/auth/passkey/list').send({})).status).toBe(401);
+    expect(
+      (await request(app).post('/auth/passkey/revoke').send({ accessToken: 'a', credentialId: 'cred-1' }))
+        .body.status
+    ).toBe('revoked');
+    expect((await request(app).post('/auth/passkey/revoke').send({ accessToken: 'a' })).status).toBe(400);
+    expect(
+      (await request(app).post('/auth/passkey/revoke').send({ credentialId: 'cred-1' })).status
+    ).toBe(401);
     expect((await request(app).post('/auth/signout').send({ accessToken: 'a' })).status).toBe(200);
   });
 
@@ -261,6 +289,8 @@ describe('auth routes', () => {
     _clearAllBrowserSessions();
     const start = jest.spyOn(idp, 'startWebAuthnRegistration').mockResolvedValue({ challenge: 'cookie' });
     const complete = jest.spyOn(idp, 'completeWebAuthnRegistration').mockResolvedValue();
+    const list = jest.spyOn(idp, 'listWebAuthnCredentials').mockResolvedValue([]);
+    const revoke = jest.spyOn(idp, 'deleteWebAuthnCredential').mockResolvedValue();
 
     const access = token('user-1');
     const sid = createAuthSession({
@@ -280,6 +310,12 @@ describe('auth routes', () => {
       (await agent.post('/auth/passkey/register/complete').send({ credential: { id: 'c' } })).status
     ).toBe(200);
     expect(complete).toHaveBeenCalledWith(access, { id: 'c' });
+    expect((await agent.post('/auth/passkey/list').send({})).body.credentials).toEqual([]);
+    expect(list).toHaveBeenCalledWith(access);
+    expect(
+      (await agent.post('/auth/passkey/revoke').send({ credentialId: 'cred-1' })).body.status
+    ).toBe('revoked');
+    expect(revoke).toHaveBeenCalledWith(access, 'cred-1');
     _clearAllBrowserSessions();
   });
 });
