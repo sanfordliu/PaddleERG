@@ -39,10 +39,12 @@ export interface AiDraftBlock {
   steps: AiDraftStep[];
 }
 
-/** What the model writes. No paces, IDs, names or totals. */
+/** What the model writes. The app owns paces, IDs and totals. */
 export interface AiWorkoutDraft {
   blocks: AiDraftBlock[];
   why: string;
+  /** Short description of the workout's purpose. */
+  title?: string;
 }
 
 /** Midpoint of each pace band, as a share of threshold speed. */
@@ -137,6 +139,111 @@ export function aiWorkoutName(workout: Pick<StructuredWorkout, 'blocks'>): strin
     : name;
 }
 
+const EFFORT_RANK: Record<Exclude<AiEffort, 'rest'>, number> = {
+  easy: 0,
+  steady: 1,
+  threshold: 2,
+  hard: 3,
+};
+
+function draftLength(step: AiDraftStep): string {
+  if (step.endsBy === 'distance') return formatMeters(step.amount);
+  const seconds = Math.round(step.amount);
+  if (seconds < 120 && seconds % 60 !== 0) return `${seconds} sec`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return rest === 0 ? `${minutes} min` : `${minutes} min ${rest} sec`;
+}
+
+function shortenName(name: string): string {
+  if (name.length <= WORKOUT_LIMITS.nameLength) return name;
+  const cut = name.slice(0, WORKOUT_LIMITS.nameLength - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > WORKOUT_LIMITS.nameLength / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
+}
+
+/** Names an AI workout by its purpose and the intensity of its main set. */
+export function aiDraftName(draft: AiWorkoutDraft): string {
+  const steps = draft.blocks.flatMap((block) =>
+    block.steps.map((step) => ({ ...step, repeat: block.repeat }))
+  );
+  let start = 0;
+  let end = steps.length;
+  if (steps.length > 2 && steps[0].effort === 'easy' && steps[0].repeat === 1) start = 1;
+  if (end - start > 1 && steps[end - 1].effort === 'easy' && steps[end - 1].repeat === 1) end -= 1;
+  const main = steps.slice(start, end).filter((step) => step.effort !== 'rest');
+  const paddles = main.length ? main : steps.filter((step) => step.effort !== 'rest');
+  if (!paddles.length) return 'Workout';
+
+  const totals = new Map<Exclude<AiEffort, 'rest'>, number>();
+  for (const step of paddles) {
+    if (step.effort === 'rest') continue;
+    totals.set(step.effort, (totals.get(step.effort) ?? 0) + step.amount * step.repeat);
+  }
+  const present = [...totals.keys()];
+  const hardest = present.reduce((a, b) => (EFFORT_RANK[b] > EFFORT_RANK[a] ? b : a));
+  const dominant = present.reduce((a, b) => ((totals.get(b) ?? 0) > (totals.get(a) ?? 0) ? b : a));
+  // Demanding intervals define a session even when recovery takes more time.
+  const focus =
+    hardest === 'threshold' || hardest === 'hard'
+      ? hardest
+      : hardest === 'steady' && (totals.get('steady') ?? 0) >= (totals.get('easy') ?? 0) * 0.5
+        ? 'steady'
+        : dominant;
+  const focused = paddles.filter((step) => step.effort === focus);
+  const repeated = focused.find((step) => step.repeat > 1);
+  const occurrences = focused.reduce((sum, step) => sum + step.repeat, 0);
+
+  let detail: string;
+  if (repeated && focused.every((step) => step.amount === repeated.amount && step.endsBy === repeated.endsBy)) {
+    detail = `${occurrences} × ${draftLength(repeated)} ${focus}`;
+  } else if (focused.length === 1 || focused.every((step) => step.endsBy === 'time')) {
+    const first = focused[0];
+    detail =
+      focused.length === 1
+        ? `${draftLength(first)} ${focus}`
+        : `${draftLength({ ...first, amount: totals.get(focus) ?? first.amount })} ${focus}`;
+  } else {
+    detail = `${draftLength(focused[0])} ${focus}`;
+  }
+
+  const interval = occurrences > 1;
+  const purpose =
+    focus === 'easy'
+      ? 'Easy recovery'
+      : focus === 'steady'
+        ? interval
+          ? 'Steady aerobic intervals'
+          : 'Steady endurance'
+        : focus === 'threshold'
+          ? interval
+            ? 'Threshold intervals'
+            : 'Threshold endurance'
+          : interval
+            ? 'Hard intervals'
+            : 'Hard effort';
+
+  let title = draft.title?.replace(/\s+/g, ' ').trim();
+  if (title) {
+    // A leading intensity should agree with the main set the athlete will perform.
+    const leading = title.match(/^(easy|steady|threshold|hard)\b/i);
+    if (leading && leading[1].toLowerCase() !== focus) {
+      const rest = title.slice(leading[0].length).trim();
+      const namesFocus = new RegExp(`\\b${focus}\\b`, 'i').test(rest);
+      const actual = focus.charAt(0).toUpperCase() + focus.slice(1);
+      title = namesFocus ? rest.charAt(0).toUpperCase() + rest.slice(1) : `${actual} ${rest}`.trim();
+    }
+    const mentionsIntensity = new RegExp(`\\b${focus}\\b`, 'i').test(title);
+    if (mentionsIntensity) return shortenName(title);
+    const combined = `${title} · ${detail}`;
+    if (combined.length <= WORKOUT_LIMITS.nameLength) return combined;
+    const short = `${title} · ${focus}`;
+    if (short.length <= WORKOUT_LIMITS.nameLength) return short;
+    return shortenName(`${title.slice(0, WORKOUT_LIMITS.nameLength - focus.length - 4).trimEnd()}… · ${focus}`);
+  }
+  return shortenName(`${purpose} · ${detail}`);
+}
+
 function sizeErrors(draft: AiWorkoutDraft): WorkoutFormatError[] {
   const errors: WorkoutFormatError[] = [];
   if (draft.blocks.length < 1 || draft.blocks.length > AI_WORKOUT_LIMITS.blocks) {
@@ -229,7 +336,12 @@ export function parseAiDraft(input: unknown): { ok: true; draft: AiWorkoutDraft 
     };
   });
 
-  const draft: AiWorkoutDraft = { blocks, why };
+  const title = typeof input.title === 'string' ? input.title.replace(/\s+/g, ' ').trim() : '';
+  const draft: AiWorkoutDraft = {
+    blocks,
+    why,
+    ...(title ? { title: shortenName(title) } : {}),
+  };
   errors.push(...sizeErrors(draft));
   if (!blocks.some((block) => block.steps.some((step) => step.effort !== 'rest'))) {
     fail('blocks', 'Must have at least one paddle step.');
@@ -260,7 +372,7 @@ export function convertAiDraft(input: unknown, options: ConvertDraftOptions): Co
     blocks,
     skipLastRest: true,
   };
-  const named = { ...unnamed, name: aiWorkoutName(unnamed) };
+  const named = { ...unnamed, name: aiDraftName(parsed.draft) };
   const checked = parseWorkout(named);
   if (!checked.ok) return checked;
 
@@ -279,13 +391,6 @@ export function convertAiDraft(input: unknown, options: ConvertDraftOptions): Co
   }
   return { ok: true, workout: checked.workout, draft: parsed.draft };
 }
-
-const EFFORT_RANK: Record<Exclude<AiEffort, 'rest'>, number> = {
-  easy: 0,
-  steady: 1,
-  threshold: 2,
-  hard: 3,
-};
 
 /** Hardest paddle effort in the draft, used when pace bands are missing. */
 export function draftIntensity(draft: AiWorkoutDraft): Exclude<AiEffort, 'rest'> {

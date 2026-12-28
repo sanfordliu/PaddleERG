@@ -1,7 +1,7 @@
 import { randomUUID } from 'crypto';
 import {
   AI_WORKOUT_LIMITS,
-  aiWorkoutName,
+  aiDraftName,
   allBaselineTargets,
   baselineTargets,
   baselineWorkout,
@@ -271,7 +271,7 @@ function personalizedSession(
     },
   };
   // Name the workout from the targets actually assigned, especially for beginners.
-  if (baseline?.protocol === 'beginner') workout.name = aiWorkoutName(workout);
+  if (baseline?.protocol === 'beginner') workout.name = aiDraftName(result.draft);
   return { ...session, draft: result.draft, workout };
 }
 
@@ -304,8 +304,8 @@ function testSession(
       protocol === 'beginner'
         ? 'A gentle, progressive workout that sets your initial easy and steady targets.'
         : retest
-          ? 'Repeat the 4-minute best effort to update your training targets.'
-          : 'A 4-minute best effort that sets your pace, power, stroke rate and heart-rate targets.',
+          ? 'Warm up easily, then repeat the 4-minute best effort to update your training targets. Finish with easy paddling to recover while practising relaxed technique.'
+          : 'Warm up easily, then paddle a 4-minute best effort to set your pace, power, stroke rate and heart-rate targets. Finish with easy paddling to recover while practising relaxed technique.',
   };
   return {
     id: session.id,
@@ -343,7 +343,7 @@ function easySession(
     return personalizedSession(
       {
         ...session,
-        draft: { blocks: [{ repeat: 1, steps }], why },
+        draft: { blocks: [{ repeat: 1, steps }], why, title: 'Easy recovery and technique' },
         beforeEasy: session.beforeEasy ?? session.draft,
       },
       sport,
@@ -630,13 +630,28 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
     return fitted ? personalizedSession({ ...session, draft: fitted.draft, workout: fitted.workout }, sport, baseline) : session;
   });
   const mismatches: string[] = [];
+  const reported = new Set<string>();
   sessions.forEach((session, index) => {
     if (session.availableSeconds == null) return;
     const total = workoutTotals(session.workout).seconds;
     if (total !== session.availableSeconds) {
-      mismatches.push(
-        `Session ${index + 1} lasts ${total == null ? 'an unknown number of' : Math.round((total / 60) * 100) / 100} minutes; the athlete has ${Math.round((session.availableSeconds / 60) * 100) / 100} minutes.`
-      );
+      // Repeated weeks contain the same workout; report each distinct workout once.
+      const key = JSON.stringify([session.draft, session.availableSeconds]);
+      if (reported.has(key)) return;
+      reported.add(key);
+      const actual = total == null ? 'an unknown number of' : Math.round((total / 60) * 100) / 100;
+      const target = Math.round((session.availableSeconds / 60) * 100) / 100;
+      const difference =
+        total == null
+          ? ''
+          : total < session.availableSeconds
+            ? ` It needs ${Math.round(((session.availableSeconds - total) / 60) * 100) / 100} more minutes.`
+            : ` It is ${Math.round(((total - session.availableSeconds) / 60) * 100) / 100} minutes too long.`;
+      const location =
+        daysPerWeek != null
+          ? `Week ${Math.floor(index / daysPerWeek) + 1}, workout ${(index % daysPerWeek) + 1}`
+          : `Session ${index + 1}`;
+      mismatches.push(`${location} (${session.workout.name}) lasts ${actual} minutes; the athlete has ${target} minutes.${difference}`);
     }
   });
   if (mismatches.length) {
@@ -654,7 +669,7 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
         sessions[1],
         sport,
         baseline,
-        'An easy workout to recover after your baseline test.'
+        'Easy paddling helps you recover after your baseline test while you practise a relaxed grip and a smooth finish.'
       );
     }
   }
@@ -679,7 +694,7 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
         sessions[before],
         sport,
         baseline,
-        'An easy workout before your retest.'
+        'Easy paddling keeps you fresh for your retest and gives you time to practise a clean catch and steady rhythm.'
       );
     }
   }

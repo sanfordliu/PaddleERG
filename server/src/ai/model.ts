@@ -42,6 +42,8 @@ export interface ModelChatRequest {
   coachingIntent?: 'goal' | 'workout' | 'plan';
   /** Use a direct response for a short final reply or a retry after excessive reasoning. */
   disableReasoning?: boolean;
+  /** The tool Nemotron should call when the current step requires a structured proposal. */
+  requiredTool?: string;
 }
 
 export interface ConverseMessage {
@@ -338,6 +340,9 @@ class BedrockModel implements ModelClient {
               inputSchema: { json: tool.inputSchema },
             },
           })),
+          ...(nemotronChat && request.requiredTool
+            ? { toolChoice: { tool: { name: request.requiredTool } } }
+            : {}),
         } as never,
         // NVIDIA recommends these sampling settings for Nemotron 3 Super, including tool use.
         inferenceConfig: {

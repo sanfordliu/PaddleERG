@@ -1,5 +1,6 @@
 import {
   AI_WORKOUT_LIMITS,
+  aiDraftName,
   aiWorkoutName,
   convertAiDraft,
   draftIntensity,
@@ -65,7 +66,7 @@ test('without pace bands the steps have no target and the name has no pace', () 
   expect(result.ok).toBe(true);
   if (!result.ok) return;
   expect(result.workout.blocks[0].steps[0].target).toBeNull();
-  expect(result.workout.name.toLowerCase()).toContain('20:00');
+  expect(result.workout.name).toBe('Easy recovery · 20 min easy');
   expect(draftIntensity(timed)).toBe('easy');
 });
 
@@ -195,6 +196,28 @@ test('code writes the name from paddle steps', () => {
   const result = convertAiDraft(example, { id: 'ai-name-1', thresholdPaceSecondsPer500m: THRESHOLD });
   expect(result.ok).toBe(true);
   if (!result.ok) return;
-  expect(aiWorkoutName(result.workout)).toBe(result.workout.name);
+  expect(result.workout.name).toBe('Threshold intervals · 4 × 500 m threshold');
+  expect(aiWorkoutName(result.workout)).toContain('500 m');
   expect(result.workout.name.length).toBeLessThanOrEqual(60);
+});
+
+test('coach titles name the purpose and show the actual intensity', () => {
+  expect(aiDraftName({ ...example, title: 'Threshold endurance intervals' })).toBe(
+    'Threshold endurance intervals'
+  );
+  expect(aiDraftName({ ...example, title: 'Sustainable race preparation' })).toBe(
+    'Sustainable race preparation · 4 × 500 m threshold'
+  );
+  expect(aiDraftName({ ...example, title: 'Easy technique' })).toBe(
+    'Threshold technique'
+  );
+  const long = convertAiDraft(
+    { ...example, title: 'A very long coaching title describing endurance and technique throughout the whole session' },
+    { id: 'ai-name-2', thresholdPaceSecondsPer500m: THRESHOLD }
+  );
+  expect(long.ok).toBe(true);
+  if (long.ok) {
+    expect(long.workout.name.length).toBeLessThanOrEqual(60);
+    expect(long.workout.name).toContain('threshold');
+  }
 });

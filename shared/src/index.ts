@@ -55,6 +55,7 @@ export {
   AI_WORKOUT_LIMITS,
   PACE_BAND_MID,
   aiWorkoutName,
+  aiDraftName,
   convertAiDraft,
   draftIntensity,
   midBandPace,

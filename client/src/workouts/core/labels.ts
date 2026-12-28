@@ -8,6 +8,7 @@ import {
   type WorkoutBlock,
   type WorkoutStep,
 } from './format';
+import type { AiWorkoutDraft } from '@paddleerg/shared';
 
 export function formatClock(totalSeconds: number): string {
   const s = Math.max(0, Math.round(totalSeconds));
@@ -62,6 +63,33 @@ function blockLabel({ repeat, steps }: WorkoutBlock): string {
 /** One-line description, such as "4 × 500 m at 2:30, 1:30 rest". */
 export function workoutDescription(workout: Pick<StructuredWorkout, 'blocks'>): string {
   const text = workout.blocks.map(blockLabel).join(', then ');
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** Describes each planned step with the intensity the coach chose. */
+export function coachedWorkoutDescription(
+  workout: Pick<StructuredWorkout, 'blocks' | 'coaching'>,
+  draft?: Pick<AiWorkoutDraft, 'blocks'> | null
+): string {
+  const efforts =
+    draft?.blocks.flatMap((block) => block.steps.map((step) => step.effort)) ??
+    workout.coaching?.efforts;
+  const count = workout.blocks.reduce((sum, block) => sum + block.steps.length, 0);
+  if (!efforts || efforts.length !== count) return workoutDescription(workout);
+  let index = 0;
+  const text = workout.blocks
+    .map((block) => {
+      const inner = block.steps
+        .map((step) => {
+          const effort = efforts[index++];
+          const length = endLabel(step.end);
+          return length ? `${length} ${effort}` : effort;
+        })
+        .join(', ');
+      if (block.repeat === 1) return inner;
+      return block.steps.length > 1 ? `${block.repeat} × (${inner})` : `${block.repeat} × ${inner}`;
+    })
+    .join(', then ');
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
