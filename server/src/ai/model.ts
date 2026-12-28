@@ -129,7 +129,7 @@ class FakeModel implements ModelClient {
       const daysMatch = joined.match(/(\d+|two|three|four|five)\s*(times|days)/i);
       const words: Record<string, number> = { two: 2, three: 3, four: 4, five: 5 };
       const daysPerWeek = daysMatch ? words[daysMatch[1].toLowerCase()] ?? Number(daysMatch[1]) : 3;
-      const duration = [...joined.matchAll(/(\d+)\s*(?:min|mins|minutes)\b/gi)].pop();
+      const duration = [...joined.matchAll(/(\d+)\s*(?:min|mins|minute|minutes)\b/gi)].pop();
       const seconds = duration ? Number(duration[1]) * 60 : 720;
       const count = Math.min(36, (weeks ?? 8) * daysPerWeek);
       const groups = [
@@ -154,7 +154,7 @@ class FakeModel implements ModelClient {
       if (!answering && text.trim().length < 12) {
         return ask('What kind of session do you want?', ['An easy steady paddle', 'Intervals with rests', 'A longer endurance session']);
       }
-      const duration = [...joined.matchAll(/(\d+)\s*(?:min|mins|minutes)\b/gi)].pop();
+      const duration = [...joined.matchAll(/(\d+)\s*(?:min|mins|minute|minutes)\b/gi)].pop();
       return reply('', 'write_workouts', {
         draft: intervals
           ? {
