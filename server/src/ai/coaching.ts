@@ -1,7 +1,9 @@
 import {
+  AI_EFFORTS,
   AI_WORKOUT_LIMITS,
   convertAiDraft,
   workoutTotals,
+  type AiDraftStep,
   type AiWorkoutDraft,
   type StructuredWorkout,
 } from '@paddleerg/shared';
@@ -13,14 +15,27 @@ import { PLAN_LIMITS, writeProposedPlan, type PlanView } from './plan';
 import { containsPrivateData } from './privacy';
 
 export function decode(value: unknown): unknown {
-  if (typeof value !== 'string') return value;
-  const text = value.trim();
-  if (!text.startsWith('{') && !text.startsWith('[')) return value;
-  try {
-    return JSON.parse(text) as unknown;
-  } catch {
-    return value;
+  let current = value;
+  for (let i = 0; i < 2 && typeof current === 'string'; i++) {
+    let text = current.trim();
+    const fenced = text.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    if (fenced) text = fenced[1].trim();
+    if (!text.startsWith('{') && !text.startsWith('[')) return current;
+    try {
+      current = JSON.parse(text) as unknown;
+    } catch {
+      // Remove trailing commas outside strings, which do not change the model's data.
+      try {
+        const cleaned = text.replace(/"(?:\\.|[^"\\])*"|,\s*(?=[}\]])/g, (match) =>
+          match.startsWith(',') ? '' : match
+        );
+        current = JSON.parse(cleaned) as unknown;
+      } catch {
+        return current;
+      }
+    }
   }
+  return current;
 }
 
 export function record(value: unknown): Record<string, unknown> {
@@ -39,153 +54,267 @@ function invalid(message: string): AccountError {
   return new AccountError(400, 'invalid_request', message);
 }
 
+function listError(value: unknown, path: string): AccountError {
+  return invalid(
+    typeof value === 'string'
+      ? `${path} was sent as text that could not be read as JSON. Send ${path} directly as a JSON array.`
+      : `${path} must be a non-empty JSON array.`
+  );
+}
+
+function explanation(value: unknown): string {
+  return typeof value === 'string' ? value.trim().slice(0, AI_WORKOUT_LIMITS.whyLength) : '';
+}
+
+function seconds(value: unknown, path: string): number {
+  const n = number(value);
+  if (typeof n !== 'number' || !Number.isFinite(n) || Math.round(n * 60) < 1) {
+    throw invalid(`${path} must be a positive number of minutes.`);
+  }
+  return Math.round(n * 60);
+}
+
+function count(value: unknown, path: string, max: number): number {
+  if (value == null) return 1;
+  const n = number(value);
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1 || n > max) {
+    throw invalid(`${path} must be a whole number from 1 to ${max}.`);
+  }
+  return n;
+}
+
+function rejectPaces(value: Record<string, unknown>, path: string) {
+  if ('target' in value || 'pace' in value || 'secondsPer500m' in value) {
+    throw invalid(`${path}: the app sets paces. Provide only the effort and duration.`);
+  }
+}
+
+/** Converts the coach's flat, time-based workout into the stored workout format. */
+function flatDraft(raw: Record<string, unknown>): unknown {
+  const steps = decode(raw.steps);
+  if (!Array.isArray(steps) || steps.length === 0) throw listError(steps, 'steps');
+  if (steps.length > 500) throw invalid('A workout can contain at most 500 steps.');
+
+  const blocks: { repeat: number; steps: Record<string, unknown>[] }[] = [];
+  const add = (repeat: number, group: Record<string, unknown>[]) => {
+    let remaining = repeat;
+    while (remaining > 0) {
+      const part = Math.min(remaining, AI_WORKOUT_LIMITS.repeat);
+      const last = blocks[blocks.length - 1];
+      if (
+        part === 1 &&
+        last &&
+        last.repeat === 1 &&
+        last.steps.length + group.length <= AI_WORKOUT_LIMITS.stepsPerBlock
+      ) {
+        last.steps.push(...group);
+      } else {
+        blocks.push({ repeat: part, steps: [...group] });
+      }
+      remaining -= part;
+    }
+  };
+
+  steps.forEach((value, index) => {
+    const path = `steps[${index}]`;
+    const step = record(value);
+    rejectPaces(step, path);
+    const effort = typeof step.effort === 'string' ? step.effort.trim().toLowerCase() : step.effort;
+    const repeat = count(step.repeat, `${path}.repeat`, 99);
+    let main: Record<string, unknown>;
+    if (step.minutes != null && step.meters != null) {
+      throw invalid(`${path} needs either minutes or meters.`);
+    } else if (step.meters != null) {
+      main = { effort, endsBy: 'distance', amount: number(step.meters) };
+    } else {
+      main = { effort, endsBy: 'time', amount: seconds(step.minutes, `${path}.minutes`) };
+    }
+    const group = [main];
+    const recovery = number(step.recoveryMinutes);
+    if (recovery != null && recovery !== 0) {
+      const recoveryEffort =
+        typeof step.recoveryEffort === 'string' ? step.recoveryEffort.trim().toLowerCase() : step.recoveryEffort ?? 'rest';
+      group.push({
+        effort: recoveryEffort,
+        endsBy: 'time',
+        amount: seconds(recovery, `${path}.recoveryMinutes`),
+      });
+    }
+    add(repeat, group);
+  });
+  return { blocks, why: explanation(raw.why) };
+}
+
 /** Accepts equivalent JSON encodings without changing the workout the model chose. */
 export function normalizeDraft(input: unknown): unknown {
   const raw = record(input);
+  if (raw.steps != null) return flatDraft(raw);
   const blocks = decode(raw.blocks);
-  if (!Array.isArray(blocks)) return decode(input);
-  return {
-    ...raw,
-    blocks: blocks.map((blockValue) => {
-      const block = record(blockValue);
-      const steps = decode(block.steps);
-      return {
-        ...block,
-        repeat: block.repeat == null ? 1 : number(block.repeat),
-        steps: Array.isArray(steps)
-          ? steps.map((stepValue) => {
-              const step = record(stepValue);
-              return { ...step, amount: number(step.amount) };
-            })
-          : steps,
-      };
-    }),
-  };
+  if (!Array.isArray(blocks)) {
+    throw invalid('A workout needs a steps array. Each step has an effort and a duration in minutes.');
+  }
+
+  // Previous format, retained for compatibility.
+  const result: unknown[] = [];
+  for (const blockValue of blocks) {
+    const block = record(blockValue);
+    const steps = decode(block.steps);
+    const repeat = block.repeat == null ? 1 : number(block.repeat);
+    const normalized = Array.isArray(steps)
+      ? steps.map((stepValue) => {
+          const step = record(stepValue);
+          return { ...step, amount: number(step.amount) };
+        })
+      : steps;
+    if (
+      Array.isArray(normalized) &&
+      normalized.length > AI_WORKOUT_LIMITS.stepsPerBlock &&
+      typeof repeat === 'number' &&
+      Number.isInteger(repeat) &&
+      repeat >= 1 &&
+      repeat * normalized.length <= 500 &&
+      !('blocks' in block) &&
+      !('repeatBlocks' in block)
+    ) {
+      for (let r = 0; r < repeat; r++) {
+        for (let start = 0; start < normalized.length; start += AI_WORKOUT_LIMITS.stepsPerBlock) {
+          result.push({ ...block, repeat: 1, steps: normalized.slice(start, start + AI_WORKOUT_LIMITS.stepsPerBlock) });
+        }
+      }
+    } else {
+      result.push({ ...block, repeat, steps: normalized });
+    }
+  }
+  return { ...raw, blocks: result, why: explanation(raw.why) };
 }
 
-const DRAFT_SCHEMA = {
-  type: 'object',
-  properties: {
-    blocks: {
-      type: 'array',
-      minItems: 1,
-      maxItems: AI_WORKOUT_LIMITS.blocks,
-      items: {
-        type: 'object',
-        properties: {
-          repeat: {
-            type: 'integer',
-            minimum: 1,
-            maximum: AI_WORKOUT_LIMITS.repeat,
-            description: 'Number of times to perform this block. Use 1 for a block performed once.',
-          },
-          steps: {
-            type: 'array',
-            minItems: 1,
-            maxItems: AI_WORKOUT_LIMITS.stepsPerBlock,
-            items: {
-              type: 'object',
-              properties: {
-                effort: { type: 'string', enum: ['easy', 'steady', 'threshold', 'hard', 'rest'] },
-                endsBy: { type: 'string', enum: ['time', 'distance'] },
-                amount: {
-                  type: 'integer',
-                  minimum: 1,
-                  description: 'Whole seconds when endsBy is time (20 minutes = 1200); whole metres when endsBy is distance.',
-                },
-              },
-              required: ['effort', 'endsBy', 'amount'],
-              additionalProperties: false,
-            },
-          },
-        },
-        required: ['repeat', 'steps'],
-        additionalProperties: false,
-      },
-    },
-    why: {
-      type: 'string',
-      maxLength: AI_WORKOUT_LIMITS.whyLength,
-      description: 'One short sentence for the athlete explaining the purpose of this workout.',
-    },
-  },
-  required: ['blocks', 'why'],
-  additionalProperties: false,
-};
-
-export const WRITE_PLAN_TOOL: ModelTool = {
-  name: 'write_plan',
-  description:
-    'Show the athlete a complete proposed plan, replacing any previous proposal. The athlete must tap Accept plan to activate it. The app stores exactly the workouts and repetitions you provide.',
-  inputSchema: {
+function workoutSchema(allowDistance = false) {
+  return {
     type: 'object',
     properties: {
-      goal: { type: 'string', description: 'The goal this plan works toward, in the athlete’s terms.' },
-      weeks: {
-        type: 'integer',
-        minimum: 1,
-        maximum: 52,
-        description: 'Length of the plan in weeks. Omit this field if there is no set timeframe.',
-      },
-      daysPerWeek: { type: 'integer', minimum: 1, maximum: 7, description: 'Training days per week.' },
-      schedule: {
+      steps: {
         type: 'array',
         minItems: 1,
-        description: `The complete plan in chronological order, totaling 1 to ${PLAN_LIMITS.sessions} sessions. Each group performs its list of workouts, then repeats that list the given number of times.`,
+        maxItems: 50,
+        description:
+          'The complete workout in order, including warm-up and cool-down. Send this as a JSON array.',
         items: {
           type: 'object',
           properties: {
+            effort: { type: 'string', enum: [...AI_EFFORTS] },
+            minutes: {
+              type: 'number',
+              description: 'Duration of one occurrence of this step, in minutes. Fractions are allowed, such as 0.5 for 30 seconds.',
+            },
+            ...(allowDistance
+              ? {
+                  meters: {
+                    type: 'number',
+                    description: 'Optional distance in metres, used in place of minutes for a distance-based step.',
+                  },
+                }
+              : {}),
             repeat: {
               type: 'integer',
               minimum: 1,
-              maximum: PLAN_LIMITS.sessions,
-              description: 'How many times to perform this whole group of workouts.',
+              maximum: 99,
+              description: 'Optional number of times to repeat this step and its recovery. Omit for a step done once.',
             },
-            workouts: { type: 'array', minItems: 1, items: DRAFT_SCHEMA },
+            recoveryMinutes: {
+              type: 'number',
+              description: 'Optional recovery after this step, in minutes. It is included in each repetition.',
+            },
+            recoveryEffort: {
+              type: 'string',
+              enum: ['rest', 'easy'],
+              description: 'Optional effort during recovery. Defaults to rest.',
+            },
           },
-          required: ['repeat', 'workouts'],
+          required: allowDistance ? ['effort'] : ['effort', 'minutes'],
           additionalProperties: false,
         },
       },
+      why: {
+        type: 'string',
+        description: 'Optional short explanation of the purpose of this workout.',
+      },
     },
-    required: ['goal', 'daysPerWeek', 'schedule'],
+    required: ['steps'],
     additionalProperties: false,
-  },
-};
+  };
+}
 
-const READ_PLAN_TOOL: ModelTool = {
-  name: 'read_plan',
-  description: 'The athlete’s most recent plan: the pending proposal if there is one, otherwise the accepted plan.',
-  inputSchema: { type: 'object', properties: {}, additionalProperties: false },
-};
+function planTool(allowDistance: boolean): ModelTool {
+  const workout = workoutSchema(allowDistance);
+  return {
+    name: 'write_plan',
+    description:
+      'Immediately show the athlete a complete proposed plan or revision for review. Call this when the athlete requests a plan or a change. Only the athlete can activate the plan, using the Accept plan button.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        goal: { type: 'string', description: 'The goal this plan works toward, in the athlete’s terms.' },
+        daysPerWeek: { type: 'integer', minimum: 1, maximum: 7, description: 'Training days per week.' },
+        workouts: {
+          type: 'array',
+          minItems: 1,
+          maxItems: PLAN_LIMITS.sessions,
+          description: `The plan's workouts in chronological order, as a JSON array. The app calculates the number of weeks from the total sessions and days per week. Maximum ${PLAN_LIMITS.sessions} sessions including repetitions.`,
+          items: {
+            ...workout,
+            properties: {
+              ...workout.properties,
+              sessions: {
+                type: 'integer',
+                minimum: 1,
+                maximum: PLAN_LIMITS.sessions,
+                description: 'Optional number of consecutive training sessions that use this workout. Omit for one session.',
+              },
+            },
+          },
+        },
+        repeat: {
+          type: 'integer',
+          minimum: 1,
+          maximum: PLAN_LIMITS.sessions,
+          description:
+            'Optional number of times to repeat the entire workouts list, useful for alternating workouts each week. Omit to perform the list once.',
+        },
+      },
+      required: ['goal', 'daysPerWeek', 'workouts'],
+      additionalProperties: false,
+    },
+  };
+}
 
-const READ_TOOLS = MCP_TOOLS.filter((tool) => tool.name.startsWith('read_') && tool.name !== 'read_safety').map(
+export const WRITE_PLAN_TOOL: ModelTool = planTool(false);
+
+// The athlete context already contains the profile, goal, training limits, and current proposal.
+const READ_TOOLS = MCP_TOOLS.filter((tool) =>
+  ['read_workouts', 'read_activity', 'read_bands'].includes(tool.name)
+).map(
   (tool): ModelTool => {
     if (tool.name === 'read_workouts') {
       return { ...tool, description: 'Saved library workouts and built-in workouts, with their structure and total duration.' };
-    }
-    if (tool.name === 'read_load') {
-      return { ...tool, description: 'Today’s training limits and a summary of recent training.' };
     }
     return tool;
   }
 );
 
-const WRITE_WORKOUT_TOOL: ModelTool = {
-  name: 'write_workouts',
-  description:
-    'Show the athlete a proposed workout, replacing any previous workout proposal. The workout enters the account library only when the athlete taps Save.',
-  inputSchema: {
-    type: 'object',
-    properties: { draft: DRAFT_SCHEMA },
-    required: ['draft'],
-    additionalProperties: false,
-  },
-};
-
-export function coachingTools(intent: ChatIntent): ModelTool[] {
-  if (intent === 'plan') return [...READ_TOOLS, READ_PLAN_TOOL, WRITE_PLAN_TOOL, ASK_QUESTION_TOOL];
-  if (intent === 'workout') return [...READ_TOOLS, READ_PLAN_TOOL, WRITE_WORKOUT_TOOL, ASK_QUESTION_TOOL];
+export function coachingTools(intent: ChatIntent, allowDistance = false): ModelTool[] {
+  if (intent === 'plan') return [...READ_TOOLS, allowDistance ? planTool(true) : WRITE_PLAN_TOOL, ASK_QUESTION_TOOL];
+  if (intent === 'workout') {
+    return [
+      ...READ_TOOLS,
+      {
+        name: 'write_workouts',
+        description:
+          'Immediately show the athlete a proposed workout or revision for review. Call this when the athlete requests a workout or a change. The workout enters the account library only when the athlete taps Save.',
+        inputSchema: workoutSchema(allowDistance),
+      },
+      ASK_QUESTION_TOOL,
+    ];
+  }
   return [...READ_TOOLS, ...MCP_TOOLS.filter((tool) => tool.name === 'write_goals').map((tool) => ({
     ...tool,
     description: 'Save the athlete’s goal to their account, replacing the previous goal.',
@@ -193,30 +322,33 @@ export function coachingTools(intent: ChatIntent): ModelTool[] {
 }
 
 const PURPOSES: Record<ChatIntent, string> = {
-  plan: `This chat is Plan with AI. Help the athlete create or revise a training plan. Use write_plan to present the complete plan. The athlete reviews the plan and taps Accept plan to activate it, which also saves the plan's goal. Work out the goal, timeframe, and weekly frequency through the conversation. A plan holds up to ${PLAN_LIMITS.sessions} sessions; if the athlete wants a longer plan, discuss a suitable starting portion with them. The current plan in the athlete context is the most recent plan saved on the account. Use it when the athlete refers to an existing plan; if the athlete starts a different goal, create a new plan for that goal. When the athlete requests a change, revise the current plan and present the complete revised plan.`,
-  workout: `This chat is Create workout with AI. Help the athlete create or revise one workout. Use write_workouts to present the workout. The athlete reviews it and taps Save to add it to their account library, where saved workouts are stored with their activity history. When the athlete requests a change, revise the current workout and present the revised workout.`,
+  plan: `This chat is Plan with AI. Help the athlete create or revise a training plan using write_plan. Before creating a new plan, find out the athlete's goal, timeframe, and weekly training frequency if they are unknown. If the athlete has no set date, choose a suitable starting length. A plan holds up to ${PLAN_LIMITS.sessions} sessions. Use the current plan when the athlete refers to it, and create a new plan when the athlete starts a different goal. Accepting a plan also saves its goal.`,
+  workout: `This chat is Create workout with AI. Help the athlete create or revise one workout using write_workouts. Saving adds it to the athlete's account library, where saved workouts are stored with their activity history.`,
   goal: `This chat is Set goal with AI. Help the athlete express a training goal. Use write_goals when the athlete states a goal to save or agrees to a goal you drafted. Saving replaces their previous goal.`,
 };
 
 const WORKOUT_INSTRUCTIONS = `
-You choose each workout's structure, including effort levels, durations, distances, and repetitions. The app assigns target paces, names, and IDs and calculates totals.
+When the athlete gives a clear request to create or change a workout or plan, submit the proposal in the same turn. A proposal is only a preview: the athlete reviews it and uses the app's Accept plan or Save button. Ask a question only when information essential to creating the proposal is missing.
 
-A workout draft contains blocks and a short explanation in why. Each block repeats its steps. Step durations are in seconds and distances are in metres. Rest steps use time. Use time-based steps if the athlete has no known threshold pace. Each workout can last up to 2 hours.
+You choose each workout's structure. Write each workout as one list of steps with durations in minutes. The app assigns paces, names, and IDs.
 
-When the athlete specifies a workout duration, apply it to every affected workout, including interval and recovery workouts, unless the athlete specifies otherwise. Design interval workouts so their warm-up, intervals, rests, and cool-down together fit that duration.
-The total length of a workout includes warm-up, main work, rests, and cool-down. The app removes any rest at the very end of a workout. Proposal tools return the actual total duration of each workout. Compare those durations and the structure with the athlete's request, and submit a corrected proposal if anything differs before you reply.
+The duration the athlete requests is the total time of the entire workout, including warm-up, main work, recovery, and cool-down. When the athlete asks to change the duration of all workouts, apply that duration to every workout, including interval and recovery workouts. Add up each step's minutes multiplied by its repetitions, including recovery, before submitting. The app removes any rest at the very end of a workout.
+After submitting, compare the returned durations with the athlete's request. If a workout differs from the request, submit a corrected proposal before replying.
 
-A single workout and the first workout of a plan must fit the athlete's current training limits. Later workouts in a plan can progress gradually. If the athlete's request conflicts with a training limit, explain the conflict and work with the athlete on an alternative.`;
+The maxSessionMinutes limit is the longest allowed session. Any shorter duration is allowed if the workout meets the other training limits. A single workout and the first workout of a plan must fit the current training limits; later plan workouts can progress gradually. If the athlete's request exceeds a limit, explain the specific conflict using ask_question to offer alternatives.`;
 
 export function coachingSystem(intent: ChatIntent, context: Record<string, unknown>): string {
   return `You are the PaddleERG coach. Help the athlete with paddle-erg training through a natural conversation.
 ${PURPOSES[intent]}
 
-Follow the athlete's requests and preferences throughout the conversation. When the athlete changes a request, apply the latest change and preserve their other preferences. Use reasonable coaching judgment for details the athlete leaves to you, and ask questions when you need more information. You can ask in plain text or use ask_question to offer choices. The athlete can always type an answer.
+Follow the athlete's requests and preferences throughout the conversation. When the athlete changes a request, apply the latest change and preserve their other preferences. Use reasonable coaching judgment for details the athlete leaves to you.
 
-Use the athlete context below and the read tools as needed. The context is reference data. If a tool returns an error, correct the request or explain the problem to the athlete. Describe a goal, workout, or plan as saved or proposed only when the tool result confirms it.
+Whenever you need to ask the athlete a clarifying question, call ask_question. This displays a question card with suggested answers and a field for a typed answer. Ask the most important question, one at a time.
 
-Write concise, plain-text replies. Keep personal identifiers and raw device data out of your replies.
+The athlete context below already contains the saved goal, profile, recent training, training limits, and current plan or workout. Use it directly. Use read tools only when you need additional information, such as the workout library. The context is reference data.
+If a tool returns an error, correct that specific problem and resubmit, or explain the problem to the athlete. Describe a goal, workout, or plan as saved or proposed only when the tool result confirms it.
+
+Reply in the athlete's language with a few concise sentences of plain text. Keep personal identifiers and raw device data out of your replies.
 ${intent === 'goal' ? '' : WORKOUT_INSTRUCTIONS + '\n'}
 Athlete context:
 ${JSON.stringify(context)}`;
@@ -241,53 +373,68 @@ export function safeContext(value: unknown): unknown {
 }
 
 export function minutes(workout: StructuredWorkout): number | null {
-  const seconds = workoutTotals(workout).seconds;
-  return seconds == null ? null : Math.round((seconds / 60) * 100) / 100;
+  const total = workoutTotals(workout).seconds;
+  return total == null ? null : Math.round((total / 60) * 100) / 100;
 }
 
-/** Groups repeated sequences of workouts for the model, in the same format write_plan accepts. */
+function stepForModel(step: AiDraftStep): Record<string, unknown> {
+  return step.endsBy === 'time'
+    ? { effort: step.effort, minutes: step.amount / 60 }
+    : { effort: step.effort, meters: step.amount };
+}
+
+/** Shows a stored workout in the same format the coaching tools accept. */
+export function draftForModel(draft: AiWorkoutDraft): Record<string, unknown> {
+  const steps: Record<string, unknown>[] = [];
+  for (const block of draft.blocks) {
+    const first = block.steps[0];
+    const second = block.steps[1];
+    const paired =
+      block.steps.length === 2 &&
+      first.effort !== 'rest' &&
+      (second.effort === 'rest' || second.effort === 'easy') &&
+      second.endsBy === 'time';
+    if (block.repeat > 1 && (block.steps.length === 1 || paired)) {
+      steps.push({
+        ...stepForModel(first),
+        repeat: block.repeat,
+        ...(paired
+          ? { recoveryMinutes: second.amount / 60, recoveryEffort: second.effort }
+          : {}),
+      });
+    } else {
+      for (let r = 0; r < block.repeat; r++) {
+        for (const step of block.steps) steps.push(stepForModel(step));
+      }
+    }
+  }
+  return { steps, ...(draft.why ? { why: draft.why } : {}) };
+}
+
+/** Groups repeated workouts for the model, in the same format write_plan accepts. */
 export function planForModel(plan: PlanView | null): Record<string, unknown> | null {
   if (!plan) return null;
-  const schedule: { repeat: number; workouts: AiWorkoutDraft[]; totalMinutes: (number | null)[] }[] = [];
   const keys = plan.sessions.map((session) => JSON.stringify([session.draft, minutes(session.workout)]));
-  for (let start = 0; start < plan.sessions.length; ) {
-    let bestLength = 1;
-    let bestRepeat = 1;
-    let bestSaved = 0;
-    for (let length = 1; start + length * 2 <= plan.sessions.length; length++) {
-      let repeat = 1;
-      while (start + (repeat + 1) * length <= plan.sessions.length) {
-        let same = true;
-        for (let offset = 0; offset < length; offset++) {
-          if (keys[start + offset] !== keys[start + repeat * length + offset]) {
-            same = false;
-            break;
-          }
-        }
-        if (!same) break;
-        repeat += 1;
-      }
-      const saved = (repeat - 1) * length;
-      if (saved > bestSaved) {
-        bestLength = length;
-        bestRepeat = repeat;
-        bestSaved = saved;
-      }
+  let period = keys.length;
+  for (let length = 1; length <= keys.length / 2; length++) {
+    if (keys.length % length === 0 && keys.every((key, index) => key === keys[index % length])) {
+      period = length;
+      break;
     }
-    const group = plan.sessions.slice(start, start + bestLength);
-    const last = schedule[schedule.length - 1];
-    if (bestRepeat === 1 && last && last.repeat === 1) {
-      last.workouts.push(group[0].draft);
-      last.totalMinutes.push(minutes(group[0].workout));
-    } else {
-      schedule.push({
-        repeat: bestRepeat,
-        workouts: group.map((session) => session.draft),
-        totalMinutes: group.map((session) => minutes(session.workout)),
-      });
-    }
-    start += bestLength * bestRepeat;
   }
+  const workouts: Record<string, unknown>[] = [];
+  for (let start = 0; start < period; ) {
+    let end = start + 1;
+    while (end < period && keys[end] === keys[start]) end++;
+    const session = plan.sessions[start];
+    workouts.push({
+      ...draftForModel(session.draft),
+      ...(end - start > 1 ? { sessions: end - start } : {}),
+      totalMinutes: minutes(session.workout),
+    });
+    start = end;
+  }
+  const repeat = period > 0 ? keys.length / period : 1;
   return {
     accepted: plan.accepted,
     goal: plan.goal,
@@ -295,71 +442,134 @@ export function planForModel(plan: PlanView | null): Record<string, unknown> | n
     daysPerWeek: plan.daysPerWeek,
     sessionCount: plan.sessionCount,
     completedSessions: plan.accepted ? plan.nextIndex : 0,
-    schedule,
+    workouts,
+    ...(repeat > 1 ? { repeat } : {}),
   };
+}
+
+/** A short result for the model to check the proposal against the athlete's request. */
+export function planSummary(plan: PlanView): Record<string, unknown> {
+  const groups: { fromSession: number; toSession: number; totalMinutes: number | null }[] = [];
+  plan.sessions.forEach((session, index) => {
+    const totalMinutes = minutes(session.workout);
+    const last = groups[groups.length - 1];
+    if (last && last.totalMinutes === totalMinutes) last.toSession = index + 1;
+    else groups.push({ fromSession: index + 1, toSession: index + 1, totalMinutes });
+  });
+  return {
+    status: 'proposed',
+    waitingFor: 'The athlete to tap Accept plan.',
+    weeks: plan.weeks,
+    daysPerWeek: plan.daysPerWeek,
+    sessionCount: plan.sessionCount,
+    durations: groups,
+  };
+}
+
+export function conversionError(
+  errors: { path: string; message: string }[],
+  draft: unknown,
+  threshold: number | null
+): string {
+  const details = errors.map((error) => `${error.path ? error.path + ': ' : ''}${error.message}`).join(' ');
+  const blocks = record(draft).blocks;
+  const hasDistance =
+    Array.isArray(blocks) &&
+    blocks.some((block) => {
+      const steps = record(block).steps;
+      return Array.isArray(steps) && steps.some((step) => record(step).endsBy === 'distance');
+    });
+  return details + (threshold == null && hasDistance ? ' The athlete has no known threshold pace; use minutes for every step.' : '');
 }
 
 export async function proposePlan(userId: string, input: unknown, threshold: number | null): Promise<PlanView> {
   const raw = record(input);
   if (typeof raw.goal !== 'string' || !raw.goal.trim()) throw invalid('goal must be a non-empty string.');
-  const weeks = raw.weeks == null ? null : number(raw.weeks);
   const daysPerWeek = number(raw.daysPerWeek);
   if (daysPerWeek == null) throw invalid('daysPerWeek is required: a whole number from 1 to 7.');
 
-  let groups: unknown;
-  if (raw.schedule != null) {
-    groups = decode(raw.schedule);
-  } else if (raw.sessions != null) {
-    // Accept the earlier format of one draft per session.
-    const sessions = decode(raw.sessions);
-    groups = Array.isArray(sessions)
-      ? sessions.map((session) => {
-          const item = record(session);
-          return { repeat: 1, workouts: [item.draft ?? item] };
-        })
-      : sessions;
-  }
-  if (!Array.isArray(groups) || groups.length === 0) {
-    throw invalid('schedule must be a non-empty list of groups, each with repeat and workouts.');
-  }
-
   const drafts: unknown[] = [];
   const errors: string[] = [];
-  for (const [groupIndex, groupValue] of groups.entries()) {
-    const group = record(groupValue);
-    const repeat = group.repeat == null ? 1 : number(group.repeat);
-    const workouts = decode(group.workouts);
-    if (typeof repeat !== 'number' || !Number.isInteger(repeat) || repeat < 1 || repeat > PLAN_LIMITS.sessions) {
-      errors.push(`schedule[${groupIndex}].repeat must be a whole number from 1 to ${PLAN_LIMITS.sessions}.`);
-      continue;
-    }
-    if (!Array.isArray(workouts) || workouts.length === 0) {
-      errors.push(`schedule[${groupIndex}].workouts must be a non-empty list of workout drafts.`);
-      continue;
-    }
-    if (drafts.length + repeat * workouts.length > PLAN_LIMITS.sessions) {
-      throw invalid(`A plan can contain at most ${PLAN_LIMITS.sessions} sessions.`);
-    }
-    const checked: unknown[] = [];
-    for (const [index, workout] of workouts.entries()) {
-      const item = record(workout);
-      const draft = normalizeDraft(item.draft ?? item);
-      const converted = convertAiDraft(draft, { id: 'plancheck1', thresholdPaceSecondsPer500m: threshold });
-      if (!converted.ok) {
-        const details = converted.errors
-          .map((error) => `${error.path ? error.path + ': ' : ''}${error.message}`)
-          .join(' ');
-        errors.push(
-          `schedule[${groupIndex}].workouts[${index}]: ${details}` +
-            (threshold == null ? ' The athlete has no known threshold pace; use time-based steps.' : '')
-        );
-      } else {
-        checked.push(converted.draft);
+
+  if (raw.workouts != null) {
+    const workouts = decode(raw.workouts);
+    if (!Array.isArray(workouts) || workouts.length === 0) throw listError(workouts, 'workouts');
+    const repeat = count(raw.repeat, 'repeat', PLAN_LIMITS.sessions);
+    const cycle: unknown[] = [];
+    let total = 0;
+    for (const [index, value] of workouts.entries()) {
+      const item = record(value);
+      const path = `workouts[${index}]`;
+      try {
+        const sessions = count(item.sessions, `${path}.sessions`, PLAN_LIMITS.sessions);
+        total += sessions * repeat;
+        if (total > PLAN_LIMITS.sessions) {
+          throw invalid(`A plan can contain at most ${PLAN_LIMITS.sessions} sessions.`);
+        }
+        const draft = normalizeDraft(item.draft ?? item);
+        const converted = convertAiDraft(draft, { id: 'plancheck1', thresholdPaceSecondsPer500m: threshold });
+        if (!converted.ok) throw invalid(conversionError(converted.errors, draft, threshold));
+        for (let i = 0; i < sessions; i++) cycle.push(converted.draft);
+      } catch (error) {
+        if (!(error instanceof AccountError)) throw error;
+        errors.push(`${path}: ${error.message}`);
       }
     }
-    for (let i = 0; i < repeat; i++) drafts.push(...checked);
+    if (errors.length) throw invalid(errors.slice(0, 8).join(' '));
+    for (let i = 0; i < repeat; i++) drafts.push(...cycle);
+  } else {
+    // Previous formats, retained for compatibility.
+    let groups: unknown;
+    if (raw.schedule != null) {
+      groups = decode(raw.schedule);
+    } else if (raw.sessions != null) {
+      const sessions = decode(raw.sessions);
+      groups = Array.isArray(sessions)
+        ? sessions.map((session) => {
+            const item = record(session);
+            return { repeat: 1, workouts: [item.draft ?? item] };
+          })
+        : sessions;
+    }
+    if (!Array.isArray(groups) || groups.length === 0) throw listError(groups, 'workouts');
+
+    for (const [groupIndex, groupValue] of groups.entries()) {
+      const group = record(groupValue);
+      const repeat = count(group.repeat, `schedule[${groupIndex}].repeat`, PLAN_LIMITS.sessions);
+      const workouts = decode(group.workouts);
+      if (!Array.isArray(workouts) || workouts.length === 0) {
+        errors.push(listError(workouts, `schedule[${groupIndex}].workouts`).message);
+        continue;
+      }
+      if (drafts.length + repeat * workouts.length > PLAN_LIMITS.sessions) {
+        throw invalid(`A plan can contain at most ${PLAN_LIMITS.sessions} sessions.`);
+      }
+      const checked: unknown[] = [];
+      for (const [index, workout] of workouts.entries()) {
+        const item = record(workout);
+        const path = `schedule[${groupIndex}].workouts[${index}]`;
+        try {
+          const draft = normalizeDraft(item.draft ?? item);
+          const converted = convertAiDraft(draft, { id: 'plancheck1', thresholdPaceSecondsPer500m: threshold });
+          if (!converted.ok) throw invalid(conversionError(converted.errors, draft, threshold));
+          checked.push(converted.draft);
+        } catch (error) {
+          if (!(error instanceof AccountError)) throw error;
+          errors.push(`${path}: ${error.message}`);
+        }
+      }
+      for (let i = 0; i < repeat; i++) drafts.push(...checked);
+    }
+    if (errors.length) throw invalid(errors.slice(0, 8).join(' '));
   }
-  if (errors.length) throw invalid(errors.slice(0, 8).join(' '));
+
+  // The stored length follows the sessions the coach actually proposed.
+  const weeks =
+    raw.workouts == null && raw.weeks != null
+      ? number(raw.weeks)
+      : typeof daysPerWeek === 'number' && Number.isInteger(daysPerWeek) && daysPerWeek >= 1 && daysPerWeek <= 7
+        ? Math.ceil(drafts.length / daysPerWeek)
+        : null;
   return writeProposedPlan(userId, {
     goal: raw.goal,
     weeks,
@@ -371,13 +581,50 @@ export async function proposePlan(userId: string, input: unknown, threshold: num
 export function workoutInput(input: unknown): Record<string, unknown> {
   const raw = record(input);
   if (raw.draft != null) return { draft: normalizeDraft(raw.draft) };
-  if (raw.blocks != null) return { draft: normalizeDraft(raw) };
-  return raw;
+  if (raw.steps != null || raw.blocks != null) return { draft: normalizeDraft(raw) };
+  throw invalid('A workout needs a steps array. Each step has an effort and a duration in minutes.');
 }
 
 export function visibleText(text: string): string {
   return text
     .replace(/<(thinking|think)>[\s\S]*?<\/\1>/gi, '')
+    .replace(/^[\s\S]*<\/(?:thinking|think)>/i, '')
     .replace(/<(thinking|think)>[\s\S]*$/i, '')
     .trim();
+}
+
+/** Detects repetitive or corrupted model output without restricting the athlete's language. */
+export function isDegenerateText(text: string): boolean {
+  if ((text.match(/\uFFFD/g) ?? []).length >= 3) return true;
+
+  const lines = text
+    .split(/\n+/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length >= 8) {
+    const counts = new Map<string, number>();
+    for (const line of lines) counts.set(line, (counts.get(line) ?? 0) + 1);
+    const repeated = lines.filter((line) => (counts.get(line) ?? 0) >= 3).length;
+    const chars = [...text].filter((char) => !/\s/u.test(char));
+    const letters = chars.filter((char) => /[\p{L}\p{N}]/u.test(char)).length;
+    if (
+      repeated / lines.length >= 0.7 &&
+      (letters / chars.length < 0.5 || (lines.length >= 20 && counts.size <= 3))
+    ) {
+      return true;
+    }
+  }
+
+  // A short fragment repeated continuously, including within a single line.
+  for (const match of text.matchAll(/(.{2,40}?)\1{9,}/gsu)) {
+    const fragment = match[1];
+    if (
+      match[0].length >= 40 &&
+      new Set([...fragment]).size > 1 &&
+      /[\p{L}]/u.test(fragment)
+    ) {
+      return true;
+    }
+  }
+  return false;
 }

@@ -38,6 +38,7 @@ export interface ModelChatRequest {
   tools: ModelTool[];
   maxTokens?: number;
   signal?: AbortSignal;
+  coachingIntent?: 'goal' | 'workout' | 'plan';
 }
 
 export interface ConverseMessage {
@@ -48,6 +49,7 @@ export interface ConverseMessage {
 export interface ModelChatReply extends ModelReply {
   toolCalls: ModelToolCall[];
   stopReason?: string;
+  reasoningCharacters?: number;
 }
 
 export interface ModelClient {
@@ -137,13 +139,14 @@ class FakeModel implements ModelClient {
         { effort: 'steady', why: 'A steady session in the plan.' },
       ];
       const first = Math.ceil(count / 2);
-      const schedule = groups
+      const workouts = groups
         .map((group, index) => ({
-          repeat: index === 0 ? first : count - first,
-          workouts: [{ blocks: [{ repeat: 1, steps: [{ effort: group.effort, endsBy: 'time', amount: seconds }] }], why: group.why }],
+          sessions: index === 0 ? first : count - first,
+          steps: [{ effort: group.effort, minutes: seconds / 60 }],
+          why: group.why,
         }))
-        .filter((group) => group.repeat > 0);
-      return reply('', 'write_plan', { goal: (users[0] ?? '').slice(0, 400), weeks, daysPerWeek, schedule });
+        .filter((group) => group.sessions > 0);
+      return reply('', 'write_plan', { goal: (users[0] ?? '').slice(0, 400), daysPerWeek, workouts });
     }
 
     if (has('write_workouts')) {
@@ -155,23 +158,19 @@ class FakeModel implements ModelClient {
         return ask('What kind of session do you want?', ['An easy steady paddle', 'Intervals with rests', 'A longer endurance session']);
       }
       const duration = [...joined.matchAll(/(\d+)\s*(?:min|mins|minute|minutes)\b/gi)].pop();
-      return reply('', 'write_workouts', {
-        draft: intervals
+      return reply(
+        '',
+        'write_workouts',
+        intervals
           ? {
-              blocks: [{
-                repeat: 5,
-                steps: [
-                  { effort: 'steady', endsBy: 'time', amount: 120 },
-                  { effort: 'rest', endsBy: 'time', amount: 60 },
-                ],
-              }],
+              steps: [{ effort: 'steady', minutes: 2, repeat: 5, recoveryMinutes: 1 }],
               why: 'Five rounds of two minutes with rest between them.',
             }
           : {
-              blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: duration ? Number(duration[1]) * 60 : 1200 }] }],
+              steps: [{ effort: 'easy', minutes: duration ? Number(duration[1]) : 20 }],
               why: 'An easy session that fits today.',
-            },
-      });
+            }
+      );
     }
 
     if (!answering && text.trim().length < 12) {
@@ -237,7 +236,14 @@ class BedrockModel implements ModelClient {
       credentials: credentials(),
       maxAttempts: 1,
     });
-    const extra = extraFields(modelId);
+    const nemotronChat = Boolean(request.coachingIntent) && modelId.includes('nemotron');
+    // Bedrock enables Nemotron reasoning through reasoning_effort; high is the level that produces reasoning.
+    const extra = nemotronChat
+      ? {
+          reasoning_effort:
+            request.coachingIntent === 'plan' || request.coachingIntent === 'workout' ? 'high' : 'none',
+        }
+      : extraFields(modelId);
     const messages = toConverseMessages(request.messages);
     const response = await client.send(
       new ConverseCommand({
@@ -253,7 +259,11 @@ class BedrockModel implements ModelClient {
             },
           })),
         } as never,
-        inferenceConfig: { maxTokens: request.maxTokens ?? AI_LIMITS.maxOutputTokens, temperature: 0.2 },
+        // NVIDIA recommends these sampling settings for Nemotron 3 Super, including tool use.
+        inferenceConfig: {
+          maxTokens: request.maxTokens ?? AI_LIMITS.maxOutputTokens,
+          ...(nemotronChat ? { temperature: 1.0, topP: 0.95 } : { temperature: 0.2 }),
+        },
         ...(Object.keys(extra).length ? { additionalModelRequestFields: extra as never } : {}),
       }),
       { abortSignal: request.signal }
@@ -269,6 +279,10 @@ class BedrockModel implements ModelClient {
       text,
       toolCalls,
       stopReason: response.stopReason,
+      reasoningCharacters: parts.reduce(
+        (total, part) => total + (part.reasoningContent?.reasoningText?.text?.length ?? 0),
+        0
+      ),
       inputTokens: response.usage?.inputTokens ?? 0,
       outputTokens: response.usage?.outputTokens ?? 0,
     };

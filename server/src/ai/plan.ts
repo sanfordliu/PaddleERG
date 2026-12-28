@@ -2,6 +2,7 @@ import { randomUUID } from 'crypto';
 import {
   checkLoadLimits,
   convertAiDraft,
+  workoutTotals,
   type AiWorkoutDraft,
   type StructuredWorkout,
 } from '@paddleerg/shared';
@@ -178,7 +179,9 @@ export async function convertPlanSessions(
         intensity: intensityForDraft(result.draft, threshold),
       });
       if (!load.ok) {
-        throw new AccountError(400, 'invalid_request', load.violations.map((item) => item.message).join(' '));
+        const total = workoutTotals(result.workout).seconds;
+        const duration = total == null ? '' : ` The first workout lasts ${Math.round((total / 60) * 100) / 100} minutes.`;
+        throw new AccountError(400, 'invalid_request', load.violations.map((item) => item.message).join(' ') + duration);
       }
     }
     converted.push({ id, draft: result.draft, workout: result.workout });

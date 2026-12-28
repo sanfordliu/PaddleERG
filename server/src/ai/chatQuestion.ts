@@ -12,7 +12,7 @@ export interface ChatLine {
 export const ASK_QUESTION_TOOL = {
   name: 'ask_question',
   description:
-    'Ask the athlete a question and show optional answer choices. The athlete can always type their own answer.',
+    'Display a question card to the athlete and end this turn. Use this tool for every clarifying question. Offer suggested answers when useful; the athlete can always type their own answer.',
   inputSchema: {
     type: 'object',
     properties: {

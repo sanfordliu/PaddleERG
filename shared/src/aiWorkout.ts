@@ -16,8 +16,8 @@ import {
 
 export const AI_WORKOUT_LIMITS = {
   drafts: 3,
-  blocks: 10,
-  stepsPerBlock: 6,
+  blocks: WORKOUT_LIMITS.blocks,
+  stepsPerBlock: WORKOUT_LIMITS.stepsPerBlock,
   repeat: 20,
   seconds: 2 * 60 * 60,
   whyLength: 400,
@@ -177,7 +177,7 @@ export function parseAiDraft(input: unknown): { ok: true; draft: AiWorkoutDraft 
   }
 
   const why = typeof input.why === 'string' ? input.why.trim() : '';
-  if (!why) fail('why', 'Must not be empty.');
+  if (input.why != null && typeof input.why !== 'string') fail('why', 'Must be text.');
   else if (why.length > AI_WORKOUT_LIMITS.whyLength) {
     fail('why', `Must be ${AI_WORKOUT_LIMITS.whyLength} characters or fewer.`);
   }

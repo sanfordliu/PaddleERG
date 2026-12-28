@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { workoutTotals } from '@paddleerg/shared';
 import type { Express } from 'express';
 import request from 'supertest';
 import {
@@ -177,11 +178,15 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: minutes * 60 }] }],
     why,
   });
+  const simple = (minutes: number, why = 'A session toward the goal.') => ({
+    steps: [{ effort: 'easy', minutes }],
+    why,
+  });
   const plan = (minutes: number) => ({
     goal: 'Build a paddling habit',
-    weeks: 2,
     daysPerWeek: 3,
-    schedule: [{ repeat: 2, workouts: [draft(minutes), draft(minutes, 'Second session.'), draft(minutes, 'Third session.')] }],
+    workouts: [simple(minutes), simple(minutes, 'Second session.'), simple(minutes, 'Third session.')],
+    repeat: 2,
   });
 
   function scripted(handler: (input: ModelChatRequest, step: number) => {
@@ -273,8 +278,9 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
         : { text: 'I changed every workout to 20 minutes.' }
     );
     const changed = await send('Make the workouts 20 minutes.');
-    expect(requests[0].system).toContain('"repeat":2,"workouts":');
-    expect(requests[0].system).toContain('"totalMinutes":[12,12,12]');
+    expect(requests[0].system).toContain('"steps":[{"effort":"easy","minutes":12}]');
+    expect(requests[0].system).toContain('"totalMinutes":12');
+    expect(requests[0].system).toContain('"repeat":2');
     expect(requests[0].messages.at(-1)).toEqual({ role: 'user', text: 'Make the workouts 20 minutes.' });
     expect(changed.text).toBe('I changed every workout to 20 minutes.');
     expect(changed.proposedPlan.sessions).toHaveLength(6);
@@ -300,12 +306,12 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
   test('invalid and truncated plans return to the model without dropping workouts', async () => {
     const user = await consentedUser();
     const bad = plan(20);
-    bad.schedule[0].workouts[1] = { blocks: [], why: '' };
+    bad.workouts[1] = { steps: [], why: '' };
     const requests = scripted((_, step) => {
       if (step === 1) return { calls: [{ name: 'write_plan', input: plan(12) }], stopReason: 'max_tokens' };
       if (step === 2) return { calls: [{ name: 'write_plan', input: bad }] };
       if (step === 3) return { calls: [{ name: 'write_plan', input: plan(45) }] };
-      if (step < 9) return { calls: [{ name: 'read_load', input: {} }] };
+      if (step < 9) return { calls: [{ name: 'read_activity', input: {} }] };
       if (step === 9) return { calls: [{ name: 'write_plan', input: plan(20) }] };
       return { text: 'Here is your plan.' };
     });
@@ -316,7 +322,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       .expect(200);
     const errorAt = (index: number) => JSON.stringify(requests[index].messages.at(-1));
     expect(errorAt(1)).toContain('output limit');
-    expect(errorAt(2)).toContain('schedule[0].workouts[1]');
+    expect(errorAt(2)).toContain('workouts[1]');
     expect(errorAt(3)).toContain('30 minutes');
     expect(requests).toHaveLength(10);
     expect(reply.body.proposedPlan.sessionCount).toBe(6);
@@ -336,7 +342,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
 
     scripted(() => {
       if (mode === 'error') throw new Error('Model unavailable');
-      if (mode === 'loop') return { calls: [{ name: 'read_load', input: {} }] };
+      if (mode === 'loop') return { calls: [{ name: 'read_activity', input: {} }] };
       return { calls: [{ name: 'write_plan', input: { goal: 'x', weeks: 1, daysPerWeek: 1, schedule: [] } }] };
     });
     const failed = await request(app)
@@ -351,6 +357,123 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
 
     const accepted = await request(app).post('/api/plan/accept').set('Authorization', auth(user)).expect(200);
     expect(accepted.body.plan.sessions[0].id).toBe(initial.body.proposedPlan.sessions[0].id);
+  });
+
+  test('a flat plan preserves intervals, optional explanations, and calculated weeks', async () => {
+    const user = await consentedUser();
+    const input = {
+      goal: 'Build toward 500 m in 2 minutes',
+      daysPerWeek: 2,
+      workouts: [
+        {
+          sessions: 4,
+          steps: [
+            { effort: 'easy', minutes: 3 },
+            { effort: 'steady', minutes: 2, repeat: 5, recoveryMinutes: 1, recoveryEffort: 'easy' },
+            { effort: 'easy', minutes: 2 },
+          ],
+        },
+        {
+          sessions: 4,
+          steps: Array.from({ length: 10 }, () => ({ effort: 'easy', minutes: 2 })),
+        },
+      ],
+      repeat: 2,
+    };
+    let requests = scripted((_, step) =>
+      step === 1
+        ? { calls: [{ name: 'write_plan', input }] }
+        : { text: 'Here is your plan of 20-minute workouts.' }
+    );
+    const send = (text: string) =>
+      request(app)
+        .post('/api/ai/chat')
+        .set('Authorization', auth(user))
+        .send({ intent: 'plan', messages: [{ role: 'user', text }] })
+        .expect(200);
+
+    const reply = await send('Make all the workouts 20 minutes.');
+    expect(reply.body.proposedPlan).toMatchObject({ accepted: false, weeks: 8, daysPerWeek: 2, sessionCount: 16 });
+    for (const session of reply.body.proposedPlan.sessions) {
+      expect(workoutTotals(session.workout).seconds).toBe(1200);
+      expect(session.draft.why).toBe('');
+    }
+    expect(requests[0].coachingIntent).toBe('plan');
+    expect(requests[0].system).toContain('"profile":');
+    expect(requests[0].tools.map((tool) => tool.name)).not.toContain('read_load');
+    expect(requests[1].messages.at(-1)).toMatchObject({
+      result: {
+        status: 'proposed',
+        durations: [{ fromSession: 1, toSession: 16, totalMinutes: 20 }],
+      },
+    });
+
+    requests = scripted(() => ({ text: 'Your plan is ready to review.' }));
+    await send('What is in my plan?');
+    const context = JSON.parse(requests[0].system.split('Athlete context:\n')[1]);
+    expect(context.currentPlan.repeat).toBe(2);
+    expect(context.currentPlan.workouts[0]).toMatchObject(input.workouts[0]);
+  });
+
+  test('plan errors describe only the problem and invalid JSON asks for an array', async () => {
+    const user = await consentedUser();
+    const requests = scripted((_, step) => {
+      if (step === 1) {
+        return { calls: [{ name: 'write_plan', input: { goal: 'Paddle', daysPerWeek: 2, workouts: '[{broken' } }] };
+      }
+      if (step === 2) {
+        return {
+          calls: [{
+            name: 'write_plan',
+            input: { goal: 'Paddle', daysPerWeek: 2, workouts: [{ steps: [{ effort: 'easy', minutes: -1 }] }] },
+          }],
+        };
+      }
+      if (step === 3) {
+        return {
+          calls: [{
+            name: 'write_plan',
+            input: { goal: 'Paddle', daysPerWeek: 2, workouts: [{ steps: [{ effort: 'easy', meters: 500 }] }] },
+          }],
+        };
+      }
+      if (step === 4) return { calls: [{ name: 'write_plan', input: plan(20) }] };
+      return { text: 'Here is your plan.' };
+    });
+    const reply = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', auth(user))
+      .send({ intent: 'plan', messages: [{ role: 'user', text: 'Plan 20 minute workouts' }] })
+      .expect(200);
+    const errorAt = (index: number) => JSON.stringify(requests[index].messages.at(-1));
+    expect(errorAt(1)).toContain('Send workouts directly as a JSON array');
+    expect(errorAt(2)).toContain('positive number of minutes');
+    expect(errorAt(2)).not.toContain('threshold pace');
+    expect(errorAt(3)).toContain('no known threshold pace');
+    expect(reply.body.proposedPlan.sessionCount).toBe(6);
+    expect(JSON.stringify(requests[4].messages)).not.toContain('broken');
+  });
+
+  test.each([true, false])('a garbled final reply is retried (retry succeeds: %s)', async (recovers) => {
+    const user = await consentedUser();
+    const garbled = 'I…….”\n\n' + Array.from({ length: 12 }, (_, i) => (i % 2 ? 'Суди…….”' : '…….”')).join('\n\n');
+    const requests = scripted((_, step) => {
+      if (step === 1) return { calls: [{ name: 'write_plan', input: plan(20) }] };
+      if (step === 3 && recovers) return { text: 'Here is your revised plan.' };
+      return { text: garbled };
+    });
+    const reply = await request(app)
+      .post('/api/ai/chat')
+      .set('Authorization', auth(user))
+      .send({ intent: 'plan', messages: [{ role: 'user', text: 'Make all workouts 20 minutes' }] })
+      .expect(200);
+    expect(requests).toHaveLength(3);
+    expect(JSON.stringify(requests[2].messages)).not.toContain('Суди');
+    expect(reply.body.text).not.toContain('Суди');
+    expect(reply.body.text).toBe(
+      recovers ? 'Here is your revised plan.' : 'Here is the proposed plan. You can accept it or ask for a change.'
+    );
+    expect(reply.body.proposedPlan.accepted).toBe(false);
   });
 
   test('a long conversation reaches the model', async () => {

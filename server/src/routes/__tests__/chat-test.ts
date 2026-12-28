@@ -143,7 +143,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
           return {
             text: '',
             toolCalls: [
-              { id: 'call-goals', name: 'read_goals', input: {} },
+              { id: 'call-goals', name: 'read_workouts', input: {} },
               { id: 'call-activity', name: 'read_activity', input: {} },
             ],
             inputTokens: 12,
@@ -202,7 +202,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       async completeChat() {
         return {
           text: '',
-          toolCalls: [{ id: 'call-load', name: 'read_load', input: {} }],
+          toolCalls: [{ id: 'call-load', name: 'read_activity', input: {} }],
           inputTokens: 8,
           outputTokens: 4,
         };
@@ -270,7 +270,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       await send('An easy workout');
       seconds = 1200;
       const revised = await send('20 min');
-      expect(systems[1]).toContain('"totalSeconds":720');
+      expect(systems[1]).toContain('"totalMinutes":12');
       expect(results[1]).toMatchObject({ status: 'proposed', totalMinutes: 20 });
       expect(revised.body.proposedWorkout.workout.blocks[0].steps[0].end.seconds).toBe(1200);
       const saved = await request(app).post('/api/ai/workouts/save').set('Authorization', auth(user)).expect(200);
