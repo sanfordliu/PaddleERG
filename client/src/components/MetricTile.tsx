@@ -12,7 +12,7 @@ import {
   type HrZone,
   type TargetResult,
 } from '@/src/metrics/bands';
-import { resolveTarget } from '@/src/metrics/trainingBands';
+import { effectiveTarget, useCoachingTargets } from '@/src/account/coachingTargets';
 import { useAthleteStore } from '@/src/store/athleteStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useTrainingStore } from '@/src/store/trainingStore';
@@ -72,6 +72,7 @@ export function MetricTile({ def, metrics, highlighted = false, stepTarget = nul
   );
   const sportType = useStravaStore((s) => s.sportType);
   const threshold = useTrainingStore((s) => s.bands[sportType]?.value);
+  const derived = useCoachingTargets();
   const measuredMaxHr = useTrainingStore((s) => s.bands.maxHr);
   const hrZones = useAthleteStore((s) => s.hrZones);
   const birthYear = useAthleteStore((s) => s.profile.birthYear);
@@ -85,7 +86,7 @@ export function MetricTile({ def, metrics, highlighted = false, stepTarget = nul
     : isTargetMetricId(def.id)
       ? evaluateTarget(
           rawValue,
-          targetConfig && resolveTarget(targetConfig, def.id, threshold),
+          targetConfig && effectiveTarget(targetConfig, def.id, threshold, derived),
           def.id
         )
       : null;

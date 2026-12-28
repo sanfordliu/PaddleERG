@@ -7,7 +7,7 @@ import {
   token,
   trustTestKeys,
 } from '../../account/__tests__/fixtures';
-import { resetAccountStoreCache } from '../../account/store';
+import { getAccountStore, MCP_PREFS_KEY, resetAccountStoreCache } from '../../account/store';
 import { createApp } from '../../app';
 
 const prev = { ...process.env };
@@ -148,5 +148,65 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       .send({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'read_workouts', arguments: {} } })
       .expect(200);
     expect(otherWorkouts.body.result.structuredContent.saved).toEqual([]);
+  });
+
+  test('the owner can reveal an encrypted token later, and older tokens keep working', async () => {
+    const user = randomUUID();
+    const other = randomUUID();
+    await request(app).post('/api/mcp/token/reveal').expect(401);
+    await request(app).post('/api/mcp/token/reveal').set('Authorization', auth(user)).expect(404);
+
+    const created = await request(app).post('/api/mcp/token').set('Authorization', auth(user)).expect(200);
+    const secret = created.body.token as string;
+    const store = getAccountStore();
+    const doc = await store.getJsonDocument(user, MCP_PREFS_KEY);
+    expect(JSON.stringify(doc?.data)).not.toContain(secret);
+
+    const settings = await request(app).get('/api/mcp').set('Authorization', auth(user)).expect(200);
+    expect(settings.body).toMatchObject({ hasToken: true, canRevealToken: true });
+    expect(settings.body.token).toBeUndefined();
+
+    const revealed = await request(app)
+      .post('/api/mcp/token/reveal')
+      .set('Authorization', auth(user))
+      .expect(200);
+    expect(revealed.body.token).toBe(secret);
+    expect(revealed.headers['cache-control']).toBe('no-store');
+    await request(app).post('/api/mcp/token/reveal').set('Authorization', auth(other)).expect(404);
+
+    await request(app).put('/api/mcp').set('Authorization', auth(user)).send({ enabled: false }).expect(200);
+    expect(
+      (await request(app).post('/api/mcp/token/reveal').set('Authorization', auth(user)).expect(200)).body.token
+    ).toBe(secret);
+    await request(app).put('/api/mcp').set('Authorization', auth(user)).send({ enabled: true }).expect(200);
+
+    // Simulate a token saved before encrypted copies were stored.
+    const current = (await store.getJsonDocument(user, MCP_PREFS_KEY))!;
+    const { encryptedToken: _encrypted, ...legacy } = current.data as Record<string, unknown>;
+    await store.putJsonDocument(user, MCP_PREFS_KEY, legacy, current.version);
+    expect(
+      (await request(app).get('/api/mcp').set('Authorization', auth(user)).expect(200)).body
+    ).toMatchObject({ hasToken: true, canRevealToken: false });
+    await request(app).post('/api/mcp/token/reveal').set('Authorization', auth(user)).expect(409);
+
+    await request(app)
+      .post('/mcp')
+      .set('Authorization', `Bearer ${secret}`)
+      .send({ jsonrpc: '2.0', id: 1, method: 'ping' })
+      .expect(200);
+    expect(
+      (await request(app).post('/api/mcp/token/reveal').set('Authorization', auth(user)).expect(200)).body.token
+    ).toBe(secret);
+
+    const replacement = await request(app).post('/api/mcp/token').set('Authorization', auth(user)).expect(200);
+    expect(
+      (await request(app).post('/api/mcp/token/reveal').set('Authorization', auth(user)).expect(200)).body.token
+    ).toBe(replacement.body.token);
+
+    await request(app).delete('/api/mcp/token').set('Authorization', auth(user)).expect(200);
+    await request(app).post('/api/mcp/token/reveal').set('Authorization', auth(user)).expect(404);
+    expect(
+      ((await store.getJsonDocument(user, MCP_PREFS_KEY))!.data as Record<string, unknown>).encryptedToken
+    ).toBeUndefined();
   });
 });

@@ -4,10 +4,9 @@ import { router } from 'expo-router';
 import { Button, Icon, Text, TextInput, useTheme } from 'react-native-paper';
 import { SelectMenu } from '@/src/components/SelectMenu';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
-import { TargetRow } from '@/src/components/settings/TargetRow';
-import { signInAvailable } from '@/src/auth/config';
+import { Notice } from '@/src/components/Notice';
+import { signInAvailable, visibleAuthMethods } from '@/src/auth/config';
 import { ageFromBirthYear } from '@/src/metrics/bandDefaults';
-import { TARGET_METRIC_IDS, type TargetMetricId } from '@/src/metrics/bands';
 import { useAuthStore } from '@/src/store/authStore';
 import {
   useAthleteStore,
@@ -110,9 +109,39 @@ function AccountCard() {
   const theme = useTheme();
   const authConfig = useAuthStore((s) => s.config);
   const authLogout = useAuthStore((s) => s.logout);
-  const accountSignedIn = useAuthStore((s) => Boolean(s.sessionUser?.userId || s.tokens?.sub));
+  const registerPasskey = useAuthStore((s) => s.registerPasskey);
+  const userId = useAuthStore((s) => s.sessionUser?.userId ?? s.tokens?.sub ?? null);
+  const accountSignedIn = Boolean(userId);
   const email = useAuthStore((s) => s.sessionUser?.email ?? s.tokens?.email ?? null);
   const showAccount = signInAvailable(authConfig) || accountSignedIn;
+  const [passkeyBusy, setPasskeyBusy] = useState(false);
+  const [passkeyMessage, setPasskeyMessage] = useState<{
+    userId: string | null;
+    tone: 'info' | 'success' | 'error';
+    text: string;
+  } | null>(null);
+
+  const addPasskey = async () => {
+    if (passkeyBusy) return;
+    setPasskeyBusy(true);
+    setPasskeyMessage({ userId, tone: 'info', text: 'Creating a passkey…' });
+    try {
+      await registerPasskey();
+      setPasskeyMessage({
+        userId,
+        tone: 'success',
+        text: 'Passkey added. You can use it the next time you sign in.',
+      });
+    } catch (e) {
+      setPasskeyMessage({
+        userId,
+        tone: 'error',
+        text: e instanceof Error ? e.message : 'Could not add a passkey.',
+      });
+    } finally {
+      setPasskeyBusy(false);
+    }
+  };
 
   if (!showAccount) return null;
 
@@ -140,33 +169,51 @@ function AccountCard() {
       </View>
       <View style={styles.accountAction}>
         {accountSignedIn ? (
-          <Button
-            mode="outlined"
-            textColor={theme.colors.error}
-            onPress={() => void authLogout()}>
-            Sign out
-          </Button>
+          <>
+            {visibleAuthMethods(authConfig).passkey ? (
+              <Button
+                mode="outlined"
+                icon="key-variant"
+                loading={passkeyBusy}
+                disabled={passkeyBusy}
+                onPress={() => void addPasskey()}>
+                Add a passkey
+              </Button>
+            ) : null}
+            <Button
+              mode="outlined"
+              textColor={theme.colors.error}
+              disabled={passkeyBusy}
+              onPress={() => void authLogout()}>
+              Sign out
+            </Button>
+          </>
         ) : (
           <Button mode="contained" onPress={() => router.push('/sign-in')}>
             Sign in
           </Button>
         )}
       </View>
+      {accountSignedIn && passkeyMessage?.userId === userId ? (
+        <View style={styles.passkeyMessage}>
+          <Notice
+            tone={passkeyMessage.tone}
+            message={passkeyMessage.text}
+            onDismiss={passkeyBusy ? undefined : () => setPasskeyMessage(null)}
+          />
+        </View>
+      ) : null}
     </View>
   );
 }
 
-/** Account sign-in, athlete profile, and the targets derived from it. */
+/** Account sign-in and athlete profile. */
 export function AthleteTab() {
   const theme = useTheme();
   const sportType = useStravaStore((s) => s.sportType);
   const profile = useAthleteStore((s) => s.profile);
   const setProfile = useAthleteStore((s) => s.setProfile);
   const applyDefaults = useAthleteStore((s) => s.applyDefaults);
-
-  const [expanded, setExpanded] = useState<TargetMetricId | null>(null);
-
-  const toggle = (id: TargetMetricId) => setExpanded((cur) => (cur === id ? null : id));
 
   return (
     <View>
@@ -219,32 +266,6 @@ export function AthleteTab() {
         </View>
       </SettingsSection>
 
-      <SettingsSection
-        title="Targets"
-        hint="Green is on target. Blue means under, orange or red means over. Arrows show whether to push or ease off.">
-        {TARGET_METRIC_IDS.map((id) => (
-          <TargetRow
-            key={id}
-            id={id}
-            expanded={expanded === id}
-            onToggleExpanded={() => toggle(id)}
-          />
-        ))}
-      </SettingsSection>
-
-      <View style={styles.footer}>
-        <Button
-          mode="outlined"
-          textColor={theme.colors.onSurface}
-          onPress={() => applyDefaults(sportType, true)}
-          style={styles.reset}>
-          Clear all my custom zones and targets
-        </Button>
-        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-          Coaching heuristics, not medical advice. Zones and targets follow your profile and workouts
-          until you edit them.
-        </Text>
-      </View>
     </View>
   );
 }
@@ -272,7 +293,13 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   accountAction: {
-    flexShrink: 0,
+    flexShrink: 1,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
+  },
+  passkeyMessage: {
+    width: '100%',
   },
   birthRow: {
     flexDirection: 'row',
@@ -285,12 +312,5 @@ const styles = StyleSheet.create({
   field: {
     gap: space.sm,
     alignItems: 'flex-start',
-  },
-  footer: {
-    marginHorizontal: space.md,
-    gap: space.md,
-  },
-  reset: {
-    alignSelf: 'flex-start',
   },
 });

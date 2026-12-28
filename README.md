@@ -21,7 +21,7 @@ Monorepo:
 - Live metric tiles (reorder, add, remove) via Settings → Display
 - Home is the workouts page. Connect ERG and Connect HR stay in the header. A workout cannot start until the erg is connected. History is a link at the bottom of that page.
 - Structured workouts: build steps and repeats (time, distance, strokes or manual, with an optional target), start a built-in workout, then follow the live tiles. Time or Distance shows step progress, and Pace shows the target band. The live screen has Pause.
-- Directional targets on Settings → Account. Heart-rate zones still color the live tile
+- Directional targets on Settings → Coaching, derived from the saved goal and the next workout in the accepted training plan. Heart-rate zones still color the live tile
 - Start / pause / finish session recording. Finishing saves the workout and returns to the workouts page (TCX built on the client)
 - Saved workouts keep sport, real start and end times, pauses, heart rate source and an optional effort rating
 - Workouts saved to the account once storage is set up: kept on the device until the server confirms them, retried after a lost connection, and shown in History with interval results. Until then, saving stays on the device

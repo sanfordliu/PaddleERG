@@ -41,8 +41,9 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `POST /api/plan/advance` | Marks the next planned session done after the athlete finishes that workout (`{ sessionId }`) |
 | `POST /api/ai/workouts/today` | Rechecks up to five ranked workout IDs against history and load limits. The model returns one label A to E and a short reason. Names are not sent. Slow, failed or invalid replies fall back to the code’s choice or a built-in workout |
 | `GET/PUT /api/safety` | Whether the athlete acknowledged the safety notice |
-| `GET/PUT /api/mcp` | Whether MCP access is on, and whether a token exists. The token itself is never returned after create |
-| `POST /api/mcp/token` | Creates a token, shown once. The server stores only a hash |
+| `GET/PUT /api/mcp` | Whether MCP access is on, whether a token exists, and whether it can be shown. Does not return the token |
+| `POST /api/mcp/token` | Creates a token. The server stores a hash for authentication and an AES-256-GCM encrypted copy for the owner |
+| `POST /api/mcp/token/reveal` | Returns the signed-in user's MCP token. Older hash-only tokens return 409 until the token is used by an MCP client or replaced |
 | `DELETE /api/mcp/token` | Revokes the token so Claude and other MCP clients stop working |
 | `POST /mcp` | MCP JSON-RPC. Send the token in `Authorization: Bearer`. A missing or invalid token gets 401 |
 

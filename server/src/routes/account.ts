@@ -41,7 +41,7 @@ import {
   TRAINING_KEY,
 } from '../account/store';
 import { guardBrowserMutations } from '../http/browserMutations';
-import { createMcpToken, readMcpPrefs, revokeMcpToken, setMcpEnabled } from '../mcp/tokens';
+import { createMcpToken, readMcpPrefs, revealMcpToken, revokeMcpToken, setMcpEnabled } from '../mcp/tokens';
 
 export interface AccountRateLimits {
   /** Before sign-in is checked, per address and minute. */
@@ -479,6 +479,7 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     res.json({
       enabled: prefs.enabled,
       hasToken: Boolean(prefs.tokenHash),
+      canRevealToken: Boolean(prefs.tokenHash && prefs.encryptedToken),
       createdAt: prefs.createdAt,
       path: '/mcp',
     });
@@ -486,7 +487,16 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.put('/mcp', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(z.strictObject({ enabled: z.boolean() }), req.body);
     const prefs = await setMcpEnabled(userOf(res), input.enabled);
-    res.json({ enabled: prefs.enabled, hasToken: Boolean(prefs.tokenHash), createdAt: prefs.createdAt, path: '/mcp' });
+    res.json({
+      enabled: prefs.enabled,
+      hasToken: Boolean(prefs.tokenHash),
+      canRevealToken: Boolean(prefs.tokenHash && prefs.encryptedToken),
+      createdAt: prefs.createdAt,
+      path: '/mcp',
+    });
+  });
+  router.post('/mcp/token/reveal', costly, async (_req, res) => {
+    res.json({ token: await revealMcpToken(userOf(res)) });
   });
   router.post('/mcp/token', costly, async (_req, res) => {
     const created = await createMcpToken(userOf(res));
@@ -494,6 +504,7 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
       token: created.token,
       enabled: created.prefs.enabled,
       hasToken: true,
+      canRevealToken: true,
       createdAt: created.prefs.createdAt,
       path: '/mcp',
     });

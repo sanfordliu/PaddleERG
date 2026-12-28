@@ -5,6 +5,7 @@ import { Button, Icon, Text, useTheme } from 'react-native-paper';
 import { ConnectButton } from '@/src/components/ConnectButton';
 import { Notice } from '@/src/components/Notice';
 import { StravaConnectButton } from '@/src/components/StravaConnectButton';
+import { McpServerSection } from '@/src/components/settings/McpServerSection';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
@@ -161,6 +162,8 @@ export function ConnectionsTab() {
           {!stravaConnected ? <StravaConnectButton /> : null}
         </View>
       </SettingsSection>
+
+      <McpServerSection />
     </View>
   );
 }

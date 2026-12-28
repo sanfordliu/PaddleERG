@@ -96,6 +96,8 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
         setWorkoutSaved(false);
         try {
           const reply = await accountApi.chat(userId, { intent, messages: history });
+          // The coach can save a new goal during the conversation.
+          void accountApi.getGoals(userId).catch(() => undefined);
           if (reply.savedWorkoutIds?.length) {
             try {
               await refreshLibraryFromAccount();
@@ -111,6 +113,7 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
           const spoken = assistantReplyText(reply);
           yield { content: [{ type: 'text', text: spoken }] };
         } catch (e) {
+          void accountApi.getGoals(userId).catch(() => undefined);
           setProposedPlan(pendingPlan.current);
           setProposedWorkout(pendingWorkout.current);
           const text = e instanceof AccountRequestError ? e.message : 'Could not reach the coach.';

@@ -80,6 +80,23 @@ function targetAround(mid: number, half: number, near: number): TargetConfig {
   };
 }
 
+/** Starting steady values for the athlete's sport and profile. */
+export function profileBaseline(sportType: StravaSportType, profile: AthleteProfileInput): SportTargets {
+  const targets = SPORT_TARGETS[sportType] ?? SPORT_TARGETS.StandUpPaddling;
+  const scale = FITNESS_SCALE[profile.fitnessLevel] ?? 1;
+
+  // Gender nudges power slightly; SPM/pace stay sport-led.
+  const genderPower =
+    profile.gender === 'female' ? 0.9 : profile.gender === 'male' ? 1.05 : 1;
+
+  return {
+    spm: targets.spm * (0.95 + 0.05 * scale),
+    // Faster athletes → lower pace seconds
+    paceSec: targets.paceSec / scale,
+    power: targets.power * scale * genderPower,
+  };
+}
+
 /**
  * Suggested targets for all directional metrics from sport + athlete profile.
  * Numbers are approximate recreational targets scaled by fitness level.
@@ -88,18 +105,7 @@ export function buildDefaultTargets(
   sportType: StravaSportType,
   profile: AthleteProfileInput
 ): Record<TargetMetricId, TargetConfig> {
-  const targets = SPORT_TARGETS[sportType] ?? SPORT_TARGETS.StandUpPaddling;
-  const scale = FITNESS_SCALE[profile.fitnessLevel] ?? 1;
-
-  // Gender nudges power slightly; SPM/pace stay sport-led.
-  const genderPower =
-    profile.gender === 'female' ? 0.9 : profile.gender === 'male' ? 1.05 : 1;
-
-  const spmMid = targets.spm * (0.95 + 0.05 * scale);
-  // Faster athletes → lower pace seconds
-  const paceMid = targets.paceSec / scale;
-  const powerMid = targets.power * scale * genderPower;
-
+  const { spm: spmMid, paceSec: paceMid, power: powerMid } = profileBaseline(sportType, profile);
   const out = {} as Record<TargetMetricId, TargetConfig>;
   for (const id of TARGET_METRIC_IDS) {
     if (id === 'spm') out[id] = targetAround(spmMid, 4, 4);
