@@ -5,6 +5,7 @@ import { Button, Text, useTheme } from 'react-native-paper';
 import { useCoachingCache } from '@/src/account/coachingCache';
 import { refreshCoachingTargets, useCoachingTargets } from '@/src/account/coachingTargets';
 import { Notice } from '@/src/components/Notice';
+import { BaselineSummary } from '@/src/components/coach/BaselinePanel';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
 import { TargetRow } from '@/src/components/settings/TargetRow';
 import { TARGET_METRIC_IDS, type TargetMetricId } from '@/src/metrics/bands';
@@ -76,6 +77,7 @@ export function TargetsSection({ onCreatePlan }: { onCreatePlan?: () => void }) 
             </Button>
           ) : null}
         </View>
+        <BaselineSummary />
         {TARGET_METRIC_IDS.map((id) => (
           <TargetRow
             key={id}

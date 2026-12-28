@@ -1,4 +1,10 @@
-import { convertAiDraft, type AiWorkoutDraft, type StructuredWorkout } from '@paddleerg/shared';
+import {
+  convertAiDraft,
+  type AiWorkoutDraft,
+  type Baseline,
+  type BaselineSport,
+  type StructuredWorkout,
+} from '@paddleerg/shared';
 
 export interface PlanSession {
   id: string;
@@ -21,6 +27,9 @@ export interface PlanState {
   sessions: PlanSession[];
   version: number;
   updatedAt: number;
+  sport?: BaselineSport;
+  baseline?: Baseline | null;
+  skippedBaseline?: boolean;
 }
 
 export function nextPlanSession(plan: PlanState | null): PlanSession | null {

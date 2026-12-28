@@ -5,7 +5,14 @@ import type {
   UploadStatus,
   WorkoutUpload,
 } from '@/src/account/types';
+import type {
+  BaselineFeedback,
+  BaselineSport,
+  BaselineView,
+  TrainingFeedback,
+} from '@paddleerg/shared';
 import { clearCoachingCache, rememberCoaching } from '@/src/account/coachingCache';
+import type { PlanState } from '@/src/account/plan';
 import { AuthApiError, fetchAuthMe } from '@/src/auth/api';
 import { currentUserId, ensureWebSessionFresh, useAuthStore } from '@/src/store/authStore';
 import { apiUrl } from '@/src/strava/config';
@@ -152,10 +159,24 @@ export async function fetchStorageLive(): Promise<boolean> {
   return res.ok && (res.body as { storage?: unknown } | undefined)?.storage === true;
 }
 
+export type BaselineAction =
+  | { action: 'confirm'; workoutId: string; feedback?: BaselineFeedback }
+  | { action: 'dismiss'; workoutId: string }
+  | {
+      action: 'undo' | 'accept-adjustment' | 'decline-adjustment';
+      sport: BaselineSport;
+    }
+  | {
+      action: 'feedback';
+      workoutId: string;
+      feedback: TrainingFeedback | null;
+    };
+
 const workoutPath = (id: string) => `/workouts/${encodeURIComponent(id)}`;
 let coachingSequence = 0;
 let appliedGoal = 0;
 let appliedPlan = 0;
+let appliedBaseline = 0;
 
 function rememberGoal(userId: string, seq: number, goal: string | null) {
   if (seq < appliedGoal) return;
@@ -201,10 +222,14 @@ export const accountApi = {
     request<{ version: number; updatedAt: number }>(userId, '/training', 'PUT', body),
 
   listBandChanges: (userId: string) =>
-    request<{ changes: { kind: string; at: number; version: number; updatedAt: number }[] }>(
-      userId,
-      '/training/band-changes'
-    ),
+    request<{
+      changes: {
+        kind: string;
+        at: number;
+        version: number;
+        updatedAt: number;
+      }[];
+    }>(userId, '/training/band-changes'),
   putBandChange: (userId: string, body: Record<string, unknown>) =>
     request<{ version: number; updatedAt: number }>(userId, '/training/band-changes', 'POST', body),
 
@@ -271,7 +296,11 @@ export const accountApi = {
     request<{
       text: string;
       savedWorkoutIds: string[];
-      question: { prompt: string; choices: string[]; allowFreeform: boolean } | null;
+      question: {
+        prompt: string;
+        choices: string[];
+        allowFreeform: boolean;
+      } | null;
       proposedPlan: import('@/src/account/plan').PlanState | null;
       proposedWorkout: import('@/src/account/proposedWorkout').ProposedWorkout | null;
     }>(userId, '/ai/chat', 'POST', body, 60_000),
@@ -280,31 +309,62 @@ export const accountApi = {
       id: string;
       workout: import('@paddleerg/shared').StructuredWorkout;
     }>(userId, '/ai/workouts/save', 'POST', {}),
+  getBaseline: async (userId: string) => {
+    const seq = ++coachingSequence;
+    const result = await request<BaselineView>(userId, '/baseline');
+    if (
+      !result ||
+      typeof result !== 'object' ||
+      !result.baselines ||
+      !Array.isArray(result.pending)
+    ) {
+      throw new Error('Could not load your baseline.');
+    }
+    if (seq >= appliedBaseline) {
+      appliedBaseline = seq;
+      rememberCoaching(userId, { baseline: result });
+    }
+    return result;
+  },
+  changeBaseline: async (userId: string, body: BaselineAction) => {
+    const result = await request<BaselineView>(userId, '/baseline', 'POST', body);
+    appliedBaseline = ++coachingSequence;
+    rememberCoaching(userId, { baseline: result });
+    return result;
+  },
+  changePlanBaseline: async (
+    userId: string,
+    action: 'skip' | 'gentle' | 'standard' | 'retest',
+    proposed = false
+  ) => {
+    const result = await request<{ plan: PlanState }>(userId, '/plan/baseline', 'POST', {
+      action,
+      proposed,
+    });
+    if (!proposed) rememberPlan(userId, ++coachingSequence, result.plan);
+    return result;
+  },
   getPlan: async (userId: string) => {
     const seq = ++coachingSequence;
-    const result = await request<{ plan: import('@/src/account/plan').PlanState | null }>(userId, '/plan');
+    const result = await request<{
+      plan: import('@/src/account/plan').PlanState | null;
+    }>(userId, '/plan');
     rememberPlan(userId, seq, result.plan ?? null);
     return result;
   },
   acceptPlan: async (userId: string) => {
-    const result = await request<{ plan: import('@/src/account/plan').PlanState }>(
-      userId,
-      '/plan/accept',
-      'POST',
-      {}
-    );
+    const result = await request<{
+      plan: import('@/src/account/plan').PlanState;
+    }>(userId, '/plan/accept', 'POST', {});
     const seq = ++coachingSequence;
     rememberPlan(userId, seq, result.plan ?? null);
     if (result.plan) rememberGoal(userId, seq, result.plan.goal);
     return result;
   },
   advancePlan: async (userId: string, sessionId: string) => {
-    const result = await request<{ plan: import('@/src/account/plan').PlanState }>(
-      userId,
-      '/plan/advance',
-      'POST',
-      { sessionId }
-    );
+    const result = await request<{
+      plan: import('@/src/account/plan').PlanState;
+    }>(userId, '/plan/advance', 'POST', { sessionId });
     rememberPlan(userId, ++coachingSequence, result.plan);
     return result;
   },
@@ -359,11 +419,12 @@ export const accountApi = {
       'POST'
     ),
   revokeMcpToken: (userId: string) =>
-    request<{ enabled: boolean; hasToken: boolean; createdAt: number | null; path: string }>(
-      userId,
-      '/mcp/token',
-      'DELETE'
-    ),
+    request<{
+      enabled: boolean;
+      hasToken: boolean;
+      createdAt: number | null;
+      path: string;
+    }>(userId, '/mcp/token', 'DELETE'),
 
   getStrava: (userId: string) =>
     request<{ connected: boolean; athleteId: number | null }>(userId, '/strava'),

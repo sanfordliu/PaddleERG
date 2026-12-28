@@ -5,7 +5,8 @@ import { getMetricDef, type MetricId } from '@/src/metrics/catalog';
 import { MAX_TILES, useLayoutStore } from '@/src/store/layoutStore';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space, zoneSwatches } from '@/src/theme';
-import { livePace, liveStep, structuredTileValue } from '@/src/workouts/liveProgress';
+import { useAthleteStore } from '@/src/store/athleteStore';
+import { livePace, liveStep, paceBar, structuredTileValue } from '@/src/workouts/liveProgress';
 
 const SIDE_COLOR = {
   in: zoneSwatches.targetIn,
@@ -32,7 +33,22 @@ export function LiveMetricGrid({ metrics }: { metrics: LiveMetrics }) {
   const tileIds = useLayoutStore((s) => s.tileIds).slice(0, MAX_TILES);
   const run = useWorkoutStore((s) => s.intervalRun);
   const step = liveStep(run);
-  const pace = livePace(run, metrics);
+  const manualPace = useAthleteStore((s) => s.bands.pace);
+  let pace = livePace(run, metrics);
+  if (
+    pace &&
+    run?.workout.coaching &&
+    manualPace?.userModified &&
+    manualPace.enabled &&
+    manualPace.lo != null &&
+    manualPace.hi != null
+  ) {
+    pace = paceBar({ type: 'pace', secondsPer500m: (manualPace.lo + manualPace.hi) / 2 }, metrics, {
+      lo: manualPace.lo,
+      hi: manualPace.hi,
+      easy: false,
+    });
+  }
   const columns = columnCount(width, height);
   const rows = chunk(tileIds, columns);
 

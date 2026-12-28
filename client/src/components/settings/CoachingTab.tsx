@@ -10,6 +10,7 @@ import { CoachingDisclaimerModal } from '@/src/components/settings/CoachingDiscl
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
 import { currentUserId, useAuthStore } from '@/src/store/authStore';
 import { TargetsSection } from '@/src/components/settings/TargetsSection';
+import { BaselineReview } from '@/src/components/coach/BaselinePanel';
 import { space } from '@/src/theme';
 
 /** Free-form goal, targets derived from the goal and plan, and hidden AI consent. */
@@ -129,6 +130,10 @@ export function CoachingTab() {
         ) : null}
       </SettingsSection>
 
+      <View style={styles.review}>
+        <BaselineReview />
+      </View>
+
       <TargetsSection
         onCreatePlan={userId && live && available ? () => gate.request('plan') : undefined}
       />
@@ -145,5 +150,12 @@ export function CoachingTab() {
 
 const styles = StyleSheet.create({
   block: { gap: space.md, marginHorizontal: space.md },
-  hidden: { display: 'none', height: 0, width: 0, overflow: 'hidden', opacity: 0 },
+  review: { marginHorizontal: space.md },
+  hidden: {
+    display: 'none',
+    height: 0,
+    width: 0,
+    overflow: 'hidden',
+    opacity: 0,
+  },
 });

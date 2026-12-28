@@ -8,6 +8,7 @@ import { usePlanFollow } from '@/src/account/planFollow';
 import { currentDetails, saveSession } from '@/src/account/session';
 import { currentUserId } from '@/src/store/authStore';
 import { LiveMetricGrid } from '@/src/components/LiveMetricGrid';
+import { LiveCoaching } from '@/src/components/workouts/LiveCoaching';
 import { Notice } from '@/src/components/Notice';
 import { formatDuration } from '@/src/metrics/catalog';
 import {
@@ -123,6 +124,7 @@ export default function LiveWorkoutScreen() {
             {leadIn.secondsLeft}
           </Text>
         ) : null}
+        <LiveCoaching />
         <LiveMetricGrid metrics={metrics} />
         {active && !leadIn ? (
           <Button

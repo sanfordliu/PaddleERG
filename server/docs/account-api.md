@@ -39,6 +39,9 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `GET /api/plan` | The accepted workout plan, or `plan: null`. If the sport threshold changed, paces are recalculated with the current mid-band math |
 | `POST /api/plan/accept` | Accepts the proposed plan and saves it on the account |
 | `POST /api/plan/advance` | Marks the next planned session done after the athlete finishes that workout (`{ sessionId }`) |
+| `POST /api/plan/baseline` | Changes the accepted plan, or the proposed plan when `proposed` is true. `{ action, proposed? }`: `skip` trains by perceived effort, `gentle` or `standard` selects the test version, and `retest` schedules a retest |
+| `GET /api/baseline` | Baseline targets for each sport, test results and adjustments waiting for review, change history, and whether the last change can be undone |
+| `POST /api/baseline` | Reviews baseline data. `confirm` (`{ workoutId, feedback? }`) applies a test result, `dismiss` (`{ workoutId }`) discards it, `undo`, `accept-adjustment` and `decline-adjustment` (`{ sport }`) change targets, and `feedback` (`{ workoutId, feedback }`) records how a training workout felt |
 | `POST /api/ai/workouts/today` | Rechecks up to five ranked workout IDs against history and load limits. The model returns one label A to E and a short reason. Names are not sent. Slow, failed or invalid replies fall back to the code’s choice or a built-in workout |
 | `GET/PUT /api/safety` | Whether the athlete acknowledged the safety notice |
 | `GET/PUT /api/mcp` | Whether MCP access is on, whether a token exists, and whether it can be shown. Does not return the token |
@@ -78,6 +81,12 @@ The API keeps the clock time, active time, distance, stroke rate, strokes, pace,
 | `samples[].metrics` | One array per reading |
 
 `totalsFrom` says whether totals can be trusted. Workouts saved before structured workouts were added can include metres from before Start, and their `version` is still 1, so the version does not tell them apart. When importing a version 1 workout from the device, work out distance, strokes, energy and average pace again from the changes between samples and send `samples`. Send `unverified` if that is not possible, and never use those totals for bests, trends or bands.
+
+## Baseline tests
+
+New workout plans are tied to the athlete's sport. The first session is a 16-minute baseline test, unless the athlete has a baseline for that sport from the last four weeks. Beginners get a gentler test. The last session of each four-week block is a retest.
+
+When a coached workout finishes uploading, the server analyzes its stored samples. First test results wait for the athlete to confirm them. The remaining planned workouts use the confirmed baseline, and comparable training adjusts the targets over time. Baselines are stored in the account and are included in account exports and full account deletion.
 
 ## Errors
 

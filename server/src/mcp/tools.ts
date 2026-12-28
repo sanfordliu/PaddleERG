@@ -17,6 +17,8 @@ import {
   TRAINING_KEY,
 } from '../account/store';
 import { readGoalText, writeGoalText } from '../ai/goalText';
+import { readBaselineState } from '../ai/baseline';
+import { allBaselineTargets, thresholdPaceOf } from '@paddleerg/shared';
 import { ageRangeFromBirthYear } from '../ai/known';
 import { assertNoPrivateData } from '../ai/privacy';
 import { readSafety } from '../ai/goals';
@@ -229,7 +231,11 @@ export async function prepareLibraryWorkout(
 export async function persistLibraryWorkout(
   userId: string,
   prepared: PreparedLibraryWorkout
-): Promise<{ id: string; workout: StructuredWorkout; ai: LibraryWorkoutAi | null }> {
+): Promise<{
+  id: string;
+  workout: StructuredWorkout;
+  ai: LibraryWorkoutAi | null;
+}> {
   const store = getAccountStore();
   const current = await store.getJsonDocument(userId, libraryKey(prepared.workout.id));
   const stored = prepared.ai ? { workout: prepared.workout, ai: prepared.ai } : prepared.workout;
@@ -243,16 +249,31 @@ async function writeWorkout(userId: string, args: Record<string, unknown>) {
 
 async function readBands(userId: string) {
   const store = getAccountStore();
-  const [profileDoc, trainingDoc] = await Promise.all([
+  const [profileDoc, trainingDoc, baselineState] = await Promise.all([
     store.getJsonDocument(userId, PROFILE_KEY),
     store.getJsonDocument(userId, TRAINING_KEY),
+    readBaselineState(userId),
   ]);
   const profile = asRecord(profileDoc?.data);
   const training = asRecord(trainingDoc?.data);
+  const baselines = Object.values(baselineState.state.baselines).flatMap((baseline) =>
+    baseline
+      ? [
+          {
+            sport: baseline.sport,
+            test: baseline.protocol,
+            thresholdPaceSecondsPer500m: thresholdPaceOf(baseline),
+            provisional: baseline.provisional,
+            targets: allBaselineTargets(baseline),
+          },
+        ]
+      : []
+  );
   return {
     paceBands: training.bands ?? {},
     heartRateZones: profile.hrZones ?? null,
     targets: profile.bands ?? null,
+    ...(baselines.length ? { baselines } : {}),
   };
 }
 

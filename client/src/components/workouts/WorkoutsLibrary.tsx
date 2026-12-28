@@ -6,6 +6,12 @@ import { Notice } from '@/src/components/Notice';
 import { useCoachingAiGate } from '@/src/components/coach/useCoachingAiGate';
 import { CoachingDisclaimerModal } from '@/src/components/settings/CoachingDisclaimerModal';
 import { useAccountStore } from '@/src/account/accountStore';
+import { useCoachingCache } from '@/src/account/coachingCache';
+import {
+  BaselinePlanChoices,
+  BaselineReview,
+  EFFORT_LABELS,
+} from '@/src/components/coach/BaselinePanel';
 import { accountApi } from '@/src/account/api';
 import {
   laterPlanSessions,
@@ -20,7 +26,14 @@ import { apiUrl } from '@/src/strava/config';
 import { selectAuthUserId, useAuthStore } from '@/src/store/authStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useTrainingStore } from '@/src/store/trainingStore';
-import { BUILT_IN_WORKOUTS, convertAiDraft, workoutMatchesDraft } from '@paddleerg/shared';
+import {
+  BUILT_IN_WORKOUTS,
+  convertAiDraft,
+  isBaselineTest,
+  TRAINING_EFFORTS,
+  workoutMatchesDraft,
+  type TrainingEffort,
+} from '@paddleerg/shared';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
 import { space } from '@/src/theme';
 import { formatClock, totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
@@ -61,14 +74,27 @@ export function WorkoutsLibrary() {
       active = false;
     };
   }, [focused, live, userId]);
-  const visiblePlan = live && userId ? plan : null;
+  const cachedPlan = useCoachingCache((s) => (s.userId === userId ? s.plan : null));
+  // Follow changes made by baseline actions and uploads.
+  const currentPlan =
+    cachedPlan &&
+    (cachedPlan.sport || plan?.sport) &&
+    (!plan || cachedPlan.version >= plan.version)
+      ? cachedPlan
+      : plan;
+  const visiblePlan = live && userId ? currentPlan : null;
   const next = nextPlanSession(visiblePlan);
-  const later = visiblePlan?.pacesUpdated ? laterPlanSessions(visiblePlan) : [];
+  const later = visiblePlan?.pacesUpdated
+    ? laterPlanSessions(visiblePlan)
+    : visiblePlan?.sport
+      ? laterPlanSessions(visiblePlan)
+      : [];
   const followingPlan = Boolean(visiblePlan && next);
 
   return (
     <View style={styles.column}>
-      {visiblePlan?.pacesUpdated ? (
+      <BaselineReview />
+      {visiblePlan?.pacesUpdated && !visiblePlan.sport ? (
         <Notice
           message={`Pace bands updated. Threshold moved from ${formatPace(visiblePlan.previousThresholdPaceSecondsPer500m ?? undefined)} to ${formatPace(visiblePlan.thresholdPaceSecondsPer500m ?? undefined)} /500m. Plan paces were recalculated from the same effort bands.`}
         />
@@ -90,7 +116,8 @@ export function WorkoutsLibrary() {
               visiblePlan.weeks ? `${visiblePlan.weeks} weeks` : null,
               visiblePlan.daysPerWeek ? `${visiblePlan.daysPerWeek} times a week` : null,
               `Session ${visiblePlan.nextIndex + 1} of ${visiblePlan.sessionCount}`,
-              visiblePlan.thresholdPaceSecondsPer500m
+              visiblePlan.thresholdPaceSecondsPer500m &&
+              visiblePlan.baseline?.protocol !== 'beginner'
                 ? `Threshold ${formatPace(visiblePlan.thresholdPaceSecondsPer500m)} /500m`
                 : null,
             ]
@@ -107,6 +134,7 @@ export function WorkoutsLibrary() {
             canStart={canStart}
             onStart={() => start(next.workout, next.id)}
           />
+          <BaselinePlanChoices plan={visiblePlan} onChange={setPlan} />
           {later.length > 0 ? (
             <>
               <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
@@ -313,6 +341,48 @@ function CreateAiButton({
 }
 
 function planSessionLines(session: PlanSession, plan: PlanState): string[] {
+  if (isBaselineTest(session.workout)) {
+    return [
+      session.workout.coaching?.test === 'beginner'
+        ? 'Warm-up, three progressive stages, cool-down'
+        : 'Warm-up, 4-minute best effort, cool-down',
+      totalsLabel(session.workout),
+    ];
+  }
+  if (plan.sport && session.workout.coaching) {
+    const efforts = (session.workout.coaching.efforts ?? []).filter(
+      (effort): effort is TrainingEffort => effort !== 'rest'
+    );
+    const main = efforts.reduce<TrainingEffort | null>(
+      (hardest, effort) =>
+        hardest == null || TRAINING_EFFORTS.indexOf(effort) > TRAINING_EFFORTS.indexOf(hardest)
+          ? effort
+          : hardest,
+      null
+    );
+    const limited =
+      plan.baseline?.protocol === 'beginner' && (main === 'threshold' || main === 'hard')
+        ? 'steady'
+        : main;
+    const targets = limited ? session.workout.coaching.targets?.[limited] : undefined;
+    const lines = [workoutDescription(session.workout), totalsLabel(session.workout)];
+    if (limited) {
+      lines.push(
+        targets
+          ? [
+              `${EFFORT_LABELS[limited]}: ${formatPace(targets.pace.lo)}–${formatPace(targets.pace.hi)} /500m`,
+              targets.power ? `${targets.power.lo}–${targets.power.hi} W` : null,
+              targets.spm ? `${targets.spm.lo}–${targets.spm.hi} SPM` : null,
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : plan.skippedBaseline
+            ? `${EFFORT_LABELS[limited]} effort. Go by how it feels.`
+            : `${EFFORT_LABELS[limited]} effort. Targets will be set after your baseline test.`
+      );
+    }
+    return lines;
+  }
   const lines = [workoutDescription(session.workout), totalsLabel(session.workout)];
   if (!plan.pacesUpdated) return lines;
   const previous = previousPlanWorkout(session, plan.previousThresholdPaceSecondsPer500m);

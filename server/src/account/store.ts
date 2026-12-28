@@ -74,6 +74,7 @@ export const SETTINGS_KEY = 'SETTINGS#prefs';
 export const PROFILE_KEY = 'PROFILE#athlete';
 export const LAYOUT_KEY = 'LAYOUT#tiles';
 export const TRAINING_KEY = 'TRAINING#state';
+export const BASELINE_KEY = 'TRAINING#baseline';
 export const STRAVA_KEY = 'STRAVA#tokens';
 export const SESSION_GSI_PK = (sid: string) => `SESS#${sid}`;
 export const SESSION_GSI_SK = 'v1';
@@ -123,7 +124,12 @@ export interface SavedWorkoutSummary extends Omit<WorkoutUpload, 'detail'> {
 
 export type UploadStatus =
   | { status: 'complete' }
-  | { status: 'pending'; uploadId: string; samplesPerChunk: number; missingChunks: number[] };
+  | {
+      status: 'pending';
+      uploadId: string;
+      samplesPerChunk: number;
+      missingChunks: number[];
+    };
 
 export interface AccountUsage {
   workouts: number;
@@ -858,7 +864,12 @@ export class AccountStore {
   }
 
   async listJsonDocuments(userId: string, prefix: string) {
-    const items: { sk: string; version: number; updatedAt: number; data: unknown }[] = [];
+    const items: {
+      sk: string;
+      version: number;
+      updatedAt: number;
+      data: unknown;
+    }[] = [];
     for await (const row of this.queryAll(userId, { prefix })) {
       if (!row.data) continue;
       items.push({

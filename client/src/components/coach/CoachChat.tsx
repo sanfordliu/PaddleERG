@@ -17,6 +17,7 @@ import { refreshLibraryFromAccount } from '@/src/account/libraryAccount';
 import type { PlanState } from '@/src/account/plan';
 import type { ProposedWorkout } from '@/src/account/proposedWorkout';
 import { assistantReplyText } from '@/src/components/coach/replyText';
+import { BaselinePlanChoices } from '@/src/components/coach/BaselinePanel';
 import { WaitingDots } from '@/src/components/coach/WaitingDots';
 import { assistantReplyWaiting } from '@/src/components/coach/waiting';
 import { formatPace } from '@/src/metrics/catalog';
@@ -138,6 +139,10 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
         intent={intent}
         question={question}
         proposedPlan={proposedPlan}
+        onProposedPlanChange={(plan) => {
+          pendingPlan.current = plan;
+          setProposedPlan(plan);
+        }}
         proposedWorkout={proposedWorkout}
         workoutSaved={workoutSaved}
         onWorkoutSaved={() => {
@@ -154,6 +159,7 @@ function CoachThread({
   intent,
   question,
   proposedPlan,
+  onProposedPlanChange,
   proposedWorkout,
   workoutSaved,
   onWorkoutSaved,
@@ -161,6 +167,7 @@ function CoachThread({
   intent: ChatIntent;
   question: ChatQuestion | null;
   proposedPlan: PlanState | null;
+  onProposedPlanChange: (plan: PlanState) => void;
   proposedWorkout: ProposedWorkout | null;
   workoutSaved: boolean;
   onWorkoutSaved: () => void;
@@ -321,13 +328,27 @@ function CoachThread({
                   proposedPlan.weeks ? `${proposedPlan.weeks} weeks` : 'No set date',
                   proposedPlan.daysPerWeek ? `${proposedPlan.daysPerWeek} times a week` : null,
                   `${proposedPlan.sessionCount} sessions`,
-                  proposedPlan.thresholdPaceSecondsPer500m
+                  proposedPlan.thresholdPaceSecondsPer500m &&
+                  proposedPlan.baseline?.protocol !== 'beginner'
                     ? `Threshold ${formatPace(proposedPlan.thresholdPaceSecondsPer500m)} /500m`
                     : null,
                 ]
                   .filter(Boolean)
                   .join(' · ')}
               </Text>
+              <BaselinePlanChoices
+                plan={proposedPlan}
+                proposed
+                disabled={accepting}
+                onChange={onProposedPlanChange}
+              />
+              {proposedPlan.sport && !proposedPlan.baseline ? (
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                  {proposedPlan.skippedBaseline
+                    ? 'Workouts use perceived effort.'
+                    : 'Targets will be set after your baseline test.'}
+                </Text>
+              ) : null}
               {proposedPlan.sessions.map((session, index) => (
                 <View key={session.id} style={styles.planItem}>
                   <Text variant="titleSmall">

@@ -195,13 +195,22 @@ export const TargetRow = forwardRef<HostInstance, Props>(function TargetRow(
       onToggleExpanded={onToggleExpanded}>
       {cfg.enabled ? (
         <>
-          {derived ? (
+          {derived?.personalized && cfg.userModified ? (
+            <TargetFields
+              key={`${cfg.lo}|${cfg.hi}|${cfg.nearMargin}`}
+              id={id}
+              cfg={cfg}
+              onSave={(next) => setTarget(id, { ...cfg, ...next, enabled: true })}
+            />
+          ) : derived ? (
             <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-              {derived.source === 'plan'
-                ? id === 'avgPace' || id === 'avgPower'
-                  ? 'Average across the paddling steps of your next planned workout.'
-                  : `Based on the ${derived.session?.effort} main effort of your next planned workout.`
-                : 'Based on your saved goal and current fitness.'}
+              {derived.personalized
+                ? 'Based on your baseline test. Targets change with each step of a planned workout.'
+                : derived.source === 'plan'
+                  ? id === 'avgPace' || id === 'avgPower'
+                    ? 'Average across the paddling steps of your next planned workout.'
+                    : `Based on the ${derived.session?.effort} main effort of your next planned workout.`
+                  : 'Based on your saved goal and current fitness.'}
             </Text>
           ) : (
             <TargetFields
@@ -248,7 +257,19 @@ export const TargetRow = forwardRef<HostInstance, Props>(function TargetRow(
         </Text>
       )}
 
-      {derived ? null : (
+      {derived?.personalized && !derived.baselineTest && stored.userModified ? (
+        <View style={styles.actions}>
+          <Button mode="text" compact onPress={() => resetTarget(id, sportType)}>
+            Use coached target
+          </Button>
+        </View>
+      ) : derived?.personalized && !derived.baselineTest && cfg.enabled ? (
+        <View style={styles.actions}>
+          <Button mode="text" compact onPress={() => setTarget(id, { ...cfg, enabled: true })}>
+            Set my own target
+          </Button>
+        </View>
+      ) : derived ? null : (
         <View style={styles.actions}>
           <Button mode="text" compact onPress={() => resetTarget(id, sportType)}>
             {calculated ? 'Use my steady pace' : 'Use profile defaults'}

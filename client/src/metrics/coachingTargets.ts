@@ -11,9 +11,18 @@ type Range = Pick<TargetConfig, 'lo' | 'hi' | 'nearMargin'>;
 export interface CoachingTargets {
   source: 'plan' | 'goal';
   goal: string;
-  session: { number: number; count: number; name: string; effort: Effort } | null;
+  session: {
+    number: number;
+    count: number;
+    name: string;
+    effort: Effort;
+  } | null;
   /** The saved goal changed after the current plan was accepted. */
   planGoalChanged: boolean;
+  /** Targets come from a baseline test, or wait for one. */
+  personalized?: boolean;
+  baselineTest?: boolean;
+  effort?: Effort | null;
   targets: Record<TargetMetricId, Range>;
 }
 
@@ -178,7 +187,12 @@ export function deriveCoachingTargets(input: CoachingTargetInput): CoachingTarge
   };
 
   if (usePlan && plan && next) {
-    const steps: { effort: Effort; seconds: number; meters: number; share: number }[] = [];
+    const steps: {
+      effort: Effort;
+      seconds: number;
+      meters: number;
+      share: number;
+    }[] = [];
     for (const block of next.draft?.blocks ?? []) {
       for (const step of block.steps) {
         if (step.effort === 'rest' || !EFFORTS.includes(step.effort)) continue;

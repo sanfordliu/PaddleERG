@@ -102,6 +102,17 @@ const stepTarget = z.discriminatedUnion('type', [
 
 const stepKind = z.enum(['paddle', 'rest']);
 
+const metricRange = z.strictObject({
+  lo: z.number().min(0).max(10000),
+  hi: z.number().min(0).max(10000),
+});
+const effortTargets = z.strictObject({
+  pace: metricRange,
+  planPace: z.number().min(60).max(900),
+  power: metricRange.nullable(),
+  spm: metricRange.nullable(),
+});
+
 /** Matches version 1 of the structured workout format in the client. */
 export const structuredWorkout = z.strictObject({
   version: z.literal(1),
@@ -120,6 +131,22 @@ export const structuredWorkout = z.strictObject({
     50
   ),
   skipLastRest: z.boolean(),
+  coaching: z
+    .strictObject({
+      sport: z.enum(['StandUpPaddling', 'Rowing', 'Canoeing', 'Kayaking']),
+      test: z.enum(['standard', 'beginner']).optional(),
+      retest: z.boolean().optional(),
+      efforts: list(z.enum(['easy', 'steady', 'threshold', 'hard', 'rest']), 0, 1000).optional(),
+      targets: z
+        .strictObject({
+          easy: effortTargets.optional(),
+          steady: effortTargets.optional(),
+          threshold: effortTargets.optional(),
+          hard: effortTargets.optional(),
+        })
+        .optional(),
+    })
+    .optional(),
 });
 
 const stepResult = z.strictObject({

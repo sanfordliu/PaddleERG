@@ -240,6 +240,8 @@ export function parseAiDraft(input: unknown): { ok: true; draft: AiWorkoutDraft 
 export interface ConvertDraftOptions {
   id: string;
   thresholdPaceSecondsPer500m?: number | null;
+  /** Distance steps may wait for the baseline test to set their pace. */
+  allowPendingDistance?: boolean;
 }
 
 /** Turns a draft into a workout the existing validator, totals and load limits can check. */
@@ -263,13 +265,13 @@ export function convertAiDraft(input: unknown, options: ConvertDraftOptions): Co
   if (!checked.ok) return checked;
 
   const totals = workoutTotals(checked.workout);
-  if (totals.seconds == null) {
+  if (totals.seconds == null && !options.allowPendingDistance) {
     return {
       ok: false,
       errors: [{ path: 'blocks', message: 'Must have a known length, so every step needs a pace or a time.' }],
     };
   }
-  if (totals.seconds > AI_WORKOUT_LIMITS.seconds) {
+  if (totals.seconds != null && totals.seconds > AI_WORKOUT_LIMITS.seconds) {
     return {
       ok: false,
       errors: [{ path: 'blocks', message: 'Must be 2 hours or shorter.' }],

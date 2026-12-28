@@ -62,6 +62,17 @@ beforeEach(() => {
       }
     } else if (path === '/api/plan') {
       body = { plan: null };
+    } else if (path === '/api/baseline') {
+      body = {
+        baselines: {},
+        pending: [],
+        pendingAdjustments: {},
+        history: {},
+        undo: {},
+        earlyRetest: {},
+        feedback: null,
+        canUpgrade: {},
+      };
     } else if (path === '/api/ai') {
       return { status: 204, ok: true, headers: new Headers(), text: async () => '' };
     }

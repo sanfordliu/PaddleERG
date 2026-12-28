@@ -39,6 +39,35 @@ export interface WorkoutBlock {
   steps: WorkoutStep[];
 }
 
+export type TrainingEffort = 'easy' | 'steady' | 'threshold' | 'hard';
+
+export interface MetricRange {
+  lo: number;
+  hi: number;
+}
+
+/** Marks a workout that belongs to a plan with baseline testing. */
+export interface WorkoutCoaching {
+  sport: 'StandUpPaddling' | 'Rowing' | 'Canoeing' | 'Kayaking';
+  /** Present when the workout is itself a baseline test. */
+  test?: 'standard' | 'beginner';
+  retest?: boolean;
+  /** Intended effort of each step, in block order, before repeats. */
+  efforts?: (TrainingEffort | 'rest')[];
+  /** Personalized targets in use when the workout was created. */
+  targets?: Partial<
+    Record<
+      TrainingEffort,
+      {
+        pace: MetricRange;
+        planPace: number;
+        power: MetricRange | null;
+        spm: MetricRange | null;
+      }
+    >
+  >;
+}
+
 export interface StructuredWorkout {
   version: typeof WORKOUT_FORMAT_VERSION;
   /** Stable for the life of the workout; edits keep it. */
@@ -47,6 +76,7 @@ export interface StructuredWorkout {
   blocks: WorkoutBlock[];
   /** Leave out rest that would come after the last paddle step. */
   skipLastRest: boolean;
+  coaching?: WorkoutCoaching;
 }
 
 export const WORKOUT_LIMITS = {
@@ -211,6 +241,12 @@ export function parseWorkout(input: unknown): WorkoutParseResult {
     skipLastRest: input.skipLastRest === true,
   };
 
+  if (input.coaching != null) {
+    const coaching = parseCoaching(input.coaching);
+    if (coaching) workout.coaching = coaching;
+    else fail('coaching', 'Must describe a plan workout or a baseline test.');
+  }
+
   if (errors.length === 0) {
     if (!workout.blocks.some((b) => b.steps.some((s) => s.kind === 'paddle'))) {
       fail('blocks', 'Must have at least one paddle step.');
@@ -222,6 +258,86 @@ export function parseWorkout(input: unknown): WorkoutParseResult {
   }
 
   return errors.length > 0 ? { ok: false, errors } : { ok: true, workout };
+}
+
+function parseCoaching(input: unknown): WorkoutCoaching | null {
+  if (!isRecord(input)) return null;
+  const sports = ['StandUpPaddling', 'Rowing', 'Canoeing', 'Kayaking'] as const;
+  const sport = sports.find((s) => s === input.sport);
+  if (!sport) return null;
+  const out: WorkoutCoaching = { sport };
+  if (input.test != null) {
+    if (input.test !== 'standard' && input.test !== 'beginner') return null;
+    out.test = input.test;
+  }
+  if (input.retest != null) {
+    if (typeof input.retest !== 'boolean') return null;
+    out.retest = input.retest;
+  }
+  if (input.efforts != null) {
+    if (
+      !Array.isArray(input.efforts) ||
+      input.efforts.length > WORKOUT_LIMITS.blocks * WORKOUT_LIMITS.stepsPerBlock ||
+      !input.efforts.every((e) =>
+        ['easy', 'steady', 'threshold', 'hard', 'rest'].includes(e as string)
+      )
+    ) {
+      return null;
+    }
+    out.efforts = [...input.efforts] as (TrainingEffort | 'rest')[];
+  }
+  if (input.targets != null) {
+    if (!isRecord(input.targets)) return null;
+    const range = (value: unknown): MetricRange | null => {
+      if (!isRecord(value)) return null;
+      const { lo, hi } = value;
+      if (
+        typeof lo !== 'number' ||
+        typeof hi !== 'number' ||
+        !Number.isFinite(lo) ||
+        !Number.isFinite(hi)
+      ) {
+        return null;
+      }
+      return lo >= 0 && hi >= lo && hi <= 10000 ? { lo, hi } : null;
+    };
+    const targets: NonNullable<WorkoutCoaching['targets']> = {};
+    for (const effort of ['easy', 'steady', 'threshold', 'hard'] as const) {
+      const value = input.targets[effort];
+      if (value == null) continue;
+      if (!isRecord(value)) return null;
+      const pace = range(value.pace);
+      const power = value.power == null ? null : range(value.power);
+      const spm = value.spm == null ? null : range(value.spm);
+      if (
+        !pace ||
+        (value.power != null && !power) ||
+        (value.spm != null && !spm) ||
+        typeof value.planPace !== 'number' ||
+        !Number.isFinite(value.planPace) ||
+        value.planPace < 60 ||
+        value.planPace > 900
+      ) {
+        return null;
+      }
+      targets[effort] = { pace, planPace: value.planPace, power, spm };
+    }
+    out.targets = targets;
+  }
+  return out;
+}
+
+/** Intended effort of a step in a coached plan workout. */
+export function coachedEffort(
+  workout: Pick<StructuredWorkout, 'blocks' | 'coaching'>,
+  blockIndex: number,
+  stepIndex: number
+): TrainingEffort | 'rest' | null {
+  const efforts = workout.coaching?.efforts;
+  if (!efforts) return null;
+  let offset = 0;
+  for (let i = 0; i < blockIndex; i++) offset += workout.blocks[i]?.steps.length ?? 0;
+  return efforts[offset + stepIndex] ?? null;
 }
 
 /** A step in the order it is done, with repeats written out. */
