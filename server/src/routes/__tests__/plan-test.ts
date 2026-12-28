@@ -371,7 +371,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(requests).toHaveLength(10);
     expect(reply.body.proposedPlan.sessionCount).toBe(6);
     expect(reply.body.proposedPlan.sessions[0].workout.coaching.test).toBe('standard');
-    expect(reply.body.proposedPlan.sessions[2].draft).toEqual(draft(20));
+    expect(reply.body.proposedPlan.sessions[2].draft).toEqual({ ...draft(20), why: 'Third session.' });
   });
 
   test.each(['error', 'loop', 'invalid'] as const)('plan chat does not invent a plan after failure (%s)', async (mode) => {
