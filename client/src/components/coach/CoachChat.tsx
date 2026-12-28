@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import {
@@ -68,6 +68,9 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
   const [proposedPlan, setProposedPlan] = useState<PlanState | null>(null);
   const [proposedWorkout, setProposedWorkout] = useState<ProposedWorkout | null>(null);
   const [workoutSaved, setWorkoutSaved] = useState(false);
+  // Keep the current proposal available for review while the athlete discusses it.
+  const pendingPlan = useRef<PlanState | null>(null);
+  const pendingWorkout = useRef<ProposedWorkout | null>(null);
   const adapter = useMemo<ChatModelAdapter>(
     () => ({
       async *run({ messages }) {
@@ -100,12 +103,16 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
               // The workout is on the account. The next sync still loads it.
             }
           }
+          pendingPlan.current = reply.proposedPlan ?? pendingPlan.current;
+          pendingWorkout.current = reply.proposedWorkout ?? pendingWorkout.current;
           setQuestion(reply.question ?? null);
-          setProposedPlan(reply.proposedPlan ?? null);
-          setProposedWorkout(reply.proposedWorkout ?? null);
+          setProposedPlan(pendingPlan.current);
+          setProposedWorkout(pendingWorkout.current);
           const spoken = assistantReplyText(reply);
           yield { content: [{ type: 'text', text: spoken }] };
         } catch (e) {
+          setProposedPlan(pendingPlan.current);
+          setProposedWorkout(pendingWorkout.current);
           const text = e instanceof AccountRequestError ? e.message : 'Could not reach the coach.';
           yield { content: [{ type: 'text', text }] };
         }
@@ -131,6 +138,7 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
         proposedWorkout={proposedWorkout}
         workoutSaved={workoutSaved}
         onWorkoutSaved={() => {
+          pendingWorkout.current = null;
           setProposedWorkout(null);
           setWorkoutSaved(true);
         }}
@@ -317,7 +325,7 @@ function CoachThread({
                   .filter(Boolean)
                   .join(' · ')}
               </Text>
-              {proposedPlan.sessions.slice(0, 3).map((session, index) => (
+              {proposedPlan.sessions.map((session, index) => (
                 <View key={session.id} style={styles.planItem}>
                   <Text variant="titleSmall">
                     {index + 1}. {session.name}
@@ -332,11 +340,6 @@ function CoachThread({
                   ) : null}
                 </View>
               ))}
-              {proposedPlan.sessionCount > 3 ? (
-                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                  Then {proposedPlan.sessionCount - 3} more sessions
-                </Text>
-              ) : null}
               {proposedPlan.milestones?.length ? (
                 <View style={styles.planItem}>
                   <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>

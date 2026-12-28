@@ -27,7 +27,7 @@ Monorepo:
 - Workouts saved to the account once storage is set up: kept on the device until the server confirms them, retried after a lost connection, and shown in History with interval results. Until then, saving stays on the device
 - Heart rate and pace bands recalculated after each saved workout: small changes apply with an undo, larger ones ask, and values set by hand stay. Workout plans use those bands for target paces. AI stays off until it is turned on
 - Goals saved on the account as free-form text on Settings. Before the first workout the app shows a short safety notice and a link to the PAR-Q+ questionnaire
-- Coaching chat can write a goal or build a workout. Code sets paces and names. Plan with AI asks for a timeframe and weekly frequency when needed, then proposes a plan to accept. Create workout with AI shows the session first; Save writes it to the account library. AI stays off until it is turned on
+- Coaching chat can write a goal, build a workout, or create a plan. The coach leads the conversation, and the app sets paces and names. Plan with AI proposes a plan to accept. Create workout with AI shows the session first; Save writes it to the account library. AI stays off until it is turned on
 - Server-owned Strava OAuth (authorize → callback → one-time session handoff → refresh)
 - Cognito sign-in screens for email, Google, Apple, and passkeys (live Cognito setup is separate). On the web, sign-in uses an httpOnly session cookie; native apps keep bearer tokens
 - Account-backed settings, athlete profile, tile layout, training bands, workout library (saved as soon as a workout is kept), the free-form goal, and Strava connection when storage is configured

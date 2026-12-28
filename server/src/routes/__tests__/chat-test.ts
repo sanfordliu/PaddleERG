@@ -143,7 +143,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
           return {
             text: '',
             toolCalls: [
-              { id: 'call-goals', name: 'read_goals', input: {} },
+              { id: 'call-goals', name: 'read_workouts', input: {} },
               { id: 'call-activity', name: 'read_activity', input: {} },
             ],
             inputTokens: 12,
@@ -202,7 +202,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       async completeChat() {
         return {
           text: '',
-          toolCalls: [{ id: 'call-load', name: 'read_load', input: {} }],
+          toolCalls: [{ id: 'call-load', name: 'read_activity', input: {} }],
           inputTokens: 8,
           outputTokens: 4,
         };
@@ -217,9 +217,64 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       expect(reply.body.text).not.toMatch(/I saved what I could/);
       expect(reply.body.savedWorkoutIds).toEqual([]);
       expect(reply.body.proposedWorkout).toBeNull();
-      expect(reply.body.question.choices.length).toBeGreaterThan(1);
+      expect(reply.body.question).toBeNull();
+      expect(reply.body.text).toMatch(/could not finish/);
       const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
       expect(library.body.workouts).toEqual([]);
+    } finally {
+      setModelClient(null);
+    }
+  });
+
+  test('workout chat gives the model the previous proposal and actual duration', async () => {
+    const user = randomUUID();
+    await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
+    let seconds = 720;
+    const systems: string[] = [];
+    const results: unknown[] = [];
+    setModelClient({
+      async complete() {
+        return { text: '', inputTokens: 1, outputTokens: 1 };
+      },
+      async completeChat(chat) {
+        const last = chat.messages.at(-1);
+        if (last?.role === 'tool') {
+          results.push(last.result);
+          return { text: 'Here is the workout.', toolCalls: [], inputTokens: 1, outputTokens: 1 };
+        }
+        systems.push(chat.system);
+        return {
+          text: '',
+          toolCalls: [{
+            id: 'workout',
+            name: 'write_workouts',
+            input: {
+              draft: JSON.stringify({
+                blocks: [{ repeat: '1', steps: [{ effort: 'easy', endsBy: 'time', amount: String(seconds) }] }],
+                why: 'An easy paddle.',
+              }),
+            },
+          }],
+          inputTokens: 1,
+          outputTokens: 1,
+        };
+      },
+    });
+    try {
+      const send = (text: string) =>
+        request(app)
+          .post('/api/ai/chat')
+          .set('Authorization', auth(user))
+          .send({ intent: 'workout', messages: [{ role: 'user', text }] })
+          .expect(200);
+      await send('An easy workout');
+      seconds = 1200;
+      const revised = await send('20 min');
+      expect(systems[1]).toContain('"totalMinutes":12');
+      expect(results[1]).toMatchObject({ status: 'proposed', totalMinutes: 20 });
+      expect(revised.body.proposedWorkout.workout.blocks[0].steps[0].end.seconds).toBe(1200);
+      const saved = await request(app).post('/api/ai/workouts/save').set('Authorization', auth(user)).expect(200);
+      expect(saved.body.id).toBe(revised.body.proposedWorkout.id);
     } finally {
       setModelClient(null);
     }

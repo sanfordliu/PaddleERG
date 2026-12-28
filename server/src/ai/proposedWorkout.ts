@@ -1,4 +1,4 @@
-import type { StructuredWorkout } from '@paddleerg/shared';
+import { workoutTotals, type StructuredWorkout } from '@paddleerg/shared';
 import { AccountError } from '../account/errors';
 import { getAccountStore, PROPOSED_WORKOUT_KEY } from '../account/store';
 import {
@@ -60,6 +60,19 @@ export async function proposeWorkout(userId: string, input: unknown): Promise<Pr
   const stored: StoredProposedWorkout = { workout: prepared.workout, ai: prepared.ai };
   await getAccountStore().putJsonDocument(userId, PROPOSED_WORKOUT_KEY, stored, current?.version ?? null);
   return viewOf(stored);
+}
+
+/** The workout currently waiting for the athlete to save it. */
+export async function readProposedWorkoutForCoach(userId: string) {
+  const current = await readStored(userId);
+  if (!current) return null;
+  const { workout, ai } = current.proposed;
+  return {
+    status: 'proposed, not saved',
+    name: workout.name,
+    totalSeconds: workoutTotals(workout).seconds,
+    ...(ai ? { draft: ai.draft } : { blocks: workout.blocks }),
+  };
 }
 
 /** Writes the proposed workout to the library, then clears the proposal. */

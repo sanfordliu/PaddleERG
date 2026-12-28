@@ -31,7 +31,12 @@ export async function readAiUsage(userId: string, now = Date.now()): Promise<AiU
   };
 }
 
-export async function reserveCall(userId: string, modelId: string, now = Date.now()) {
+export async function reserveCall(
+  userId: string,
+  modelId: string,
+  now = Date.now(),
+  lockMs: number = AI_LIMITS.lockMs
+) {
   const reserved = reserveMicros(modelId);
   await getAccountStore().reserveAiCall(userId, {
     day: utcDay(now),
@@ -40,7 +45,7 @@ export async function reserveCall(userId: string, modelId: string, now = Date.no
     userMonthLimit: AI_LIMITS.userMonthMicros,
     appMonthLimit: AI_LIMITS.appMonthMicros,
     dailyCalls: AI_LIMITS.callsPerUserPerDay,
-    lockMs: AI_LIMITS.lockMs,
+    lockMs,
     now,
     dayResetsOn: nextUtcDay(now),
     monthResetsOn: nextUtcMonth(now),

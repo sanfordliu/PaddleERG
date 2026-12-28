@@ -30,6 +30,15 @@ export function nextUtcMonth(now = Date.now()): string {
   return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1)).toISOString().slice(0, 10);
 }
 
+export const CHAT_LIMITS = {
+  maxSteps: 12,
+  maxInputTokens: 24_000,
+  maxOutputTokens: 6_000,
+  // Lightsail closes requests after about 60 seconds.
+  timeoutMs: 55_000,
+  lockMs: 90_000,
+} as const;
+
 /** Conservative token estimate. Real usage from the model replaces it after the call. */
 export function estimateTokens(text: string): number {
   return Math.ceil(Buffer.byteLength(text, 'utf8') / 3);

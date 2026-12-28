@@ -80,7 +80,7 @@ test('mid-band pace is the middle of each band', () => {
 test('size limits reject too many blocks, steps, repeats and hours', () => {
   const manyBlocks = {
     why: 'Too many.',
-    blocks: Array.from({ length: 11 }, () => ({
+    blocks: Array.from({ length: 51 }, () => ({
       repeat: 1,
       steps: [{ effort: 'easy', endsBy: 'time', amount: 60 }],
     })),
@@ -92,7 +92,7 @@ test('size limits reject too many blocks, steps, repeats and hours', () => {
     blocks: [
       {
         repeat: 1,
-        steps: Array.from({ length: 7 }, () => ({ effort: 'easy', endsBy: 'time', amount: 60 })),
+        steps: Array.from({ length: 21 }, () => ({ effort: 'easy', endsBy: 'time', amount: 60 })),
       },
     ],
   };

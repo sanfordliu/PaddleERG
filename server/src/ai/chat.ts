@@ -1,29 +1,36 @@
 import { randomBytes } from 'crypto';
+import { convertAiDraft, type AiWorkoutDraft } from '@paddleerg/shared';
 import { z } from 'zod';
 import { AccountError } from '../account/errors';
 import { getAccountStore } from '../account/store';
-import { callMcpTool, MCP_TOOLS } from '../mcp/tools';
-import { getAiConfig, isAiConfigured } from './config';
-import { AI_LIMITS, estimateTokens } from './limits';
+import { callMcpTool } from '../mcp/tools';
+import { parseChatQuestion, type ChatQuestion } from './chatQuestion';
 import {
-  ASK_QUESTION_TOOL,
-  fallbackQuestion,
-  needsClarification,
-  parseChatQuestion,
-  planNeedsClarification,
-  workoutNeedsClarification,
-  type ChatIntent,
-  type ChatQuestion,
-} from './chatQuestion';
-import { readPlanForCoach, writeProposedPlan, type PlanView } from './plan';
-import { generatePlan } from './planGeneration';
-import { proposeWorkout, type ProposedWorkoutView } from './proposedWorkout';
-import { getModelClient, type ModelChatMessage, type ModelTool } from './model';
+  coachingSystem,
+  coachingTools,
+  conversionError,
+  decode,
+  draftForModel,
+  isDegenerateText,
+  minutes,
+  planForModel,
+  planSummary,
+  proposePlan,
+  record,
+  safeContext,
+  visibleText,
+  workoutInput,
+} from './coaching';
+import { getAiConfig, isAiConfigured } from './config';
+import { AI_LIMITS, CHAT_LIMITS, estimateTokens } from './limits';
+import { readPlanForCoach, type PlanView } from './plan';
+import { proposeWorkout, readProposedWorkoutForCoach, type ProposedWorkoutView } from './proposedWorkout';
+import { getModelClient, type ModelChatMessage, type ModelChatReply } from './model';
 import { costMicros } from './prices';
-import { assertNoPrivateData } from './privacy';
+import { assertNoPrivateData, containsPrivateData } from './privacy';
 import { reserveCall, settleCall } from './spend';
+import { loadWorkoutBuildContext } from './workoutContext';
 
-const MAX_STEPS = 6;
 const credentials = new Map<string, { userId: string; expiresAt: number }>();
 
 export const chatBody = z.strictObject({
@@ -61,37 +68,46 @@ function userForChatCredential(token: string, now = Date.now()): string | null {
   return found.userId;
 }
 
-const SYSTEM = `You are the PaddleERG coach. Help the athlete write a free-form goal or build a workout.
-Use the tools to read activity, profile, goals, bands, load and workouts, and to save a goal or a workout.
-Code sets every pace, name, ID and total. Do not set a heart rate, pace, or any other training number.
-Do not mention names, emails, account IDs, birth year, Strava, devices, or second-by-second data.
-A saved workout is stored in the account library. Starting a workout stays a separate tap.
-If the athlete's latest message is vague or too short, do not save a goal or workout yet.
-Ask one clarifying question with ask_question. Prefer 3 to 5 multiple-choice answers.
-Ask a free-form question only when multiple choice cannot work, such as a race name or an injury detail.
-When the athlete answers a question, continue from that answer.`;
+async function withDeadline<T>(run: (signal: AbortSignal) => Promise<T>, ms: number): Promise<T> {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      run(controller.signal),
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          const error = new Error('Coaching chat timed out');
+          error.name = 'TimeoutError';
+          reject(error);
+        }, ms);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
 
-const WORKOUT_SYSTEM = `You are the PaddleERG coach. Help the athlete build one workout.
-Use the tools to read activity, profile, goals, bands, load and workouts, then call write_workouts with one AI draft.
-Code sets every pace, name, ID and total. Do not set a heart rate, pace, or any other training number.
-write_workouts proposes the workout. It is not saved to the library until the athlete taps Save.
-Do not say the workout is saved. After write_workouts, tell the athlete they can save it or ask for a change.
-If the session is vague, too short, or intervals are missing a rest length, do not write a workout yet.
-Ask one clarifying question with ask_question. Prefer 3 to 5 multiple-choice answers.
-Ask a free-form question only when multiple choice cannot work, such as a race name or an injury detail.
-When the athlete answers a question, continue from that answer.
-Do not mention names, emails, account IDs, birth year, Strava, devices, or second-by-second data.`;
-
-const CHAT_TOOLS: ModelTool[] = [...MCP_TOOLS, ASK_QUESTION_TOOL];
-const WORKOUT_TOOLS: ModelTool[] = CHAT_TOOLS.map((tool) =>
-  tool.name === 'write_workouts'
-    ? {
-        ...tool,
-        description:
-          'Propose a library workout from an AI draft. Code sets paces and names. The workout is saved only after the athlete taps Save.',
-      }
-    : tool
-);
+/** Removes duplicate stored representations from library results sent to the coach. */
+function compactWorkouts(result: unknown): unknown {
+  const data = record(result);
+  const compact = (value: unknown) => {
+    const item = record(value);
+    const workout = record(item.workout);
+    const ai = record(item.ai);
+    const totals = record(item.totals);
+    return {
+      id: item.id,
+      name: workout.name,
+      ...(ai.draft ? draftForModel(ai.draft as AiWorkoutDraft) : { blocks: workout.blocks }),
+      totalMinutes: typeof totals.seconds === 'number' ? Math.round((totals.seconds / 60) * 100) / 100 : null,
+    };
+  };
+  return {
+    saved: Array.isArray(data.saved) ? data.saved.map(compact) : [],
+    builtIn: Array.isArray(data.builtIn) ? data.builtIn.map(compact) : [],
+  };
+}
 
 export async function takeChatTurn(userId: string, body: ChatBody) {
   if (!isAiConfigured()) {
@@ -108,46 +124,18 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
     throw new AccountError(401, 'unauthorized', 'Sign in again to continue');
   }
 
-  const opening =
-    body.intent === 'goal'
-      ? 'The athlete opened this chat to set a goal.'
-      : body.intent === 'plan'
-        ? 'The athlete opened this chat to create a plan from a goal.'
-        : 'The athlete opened this chat to create a workout.';
-  const system = body.intent === 'workout' ? WORKOUT_SYSTEM : SYSTEM;
-  const tools = body.intent === 'workout' ? WORKOUT_TOOLS : CHAT_TOOLS;
-  const messages: ModelChatMessage[] = [
-    { role: 'user', text: opening },
-    ...body.messages.map((message) =>
-      message.role === 'user'
-        ? ({ role: 'user', text: message.text } as const)
-        : ({ role: 'assistant', text: message.text } as const)
-    ),
-  ];
   try {
-    assertNoPrivateData(messages);
+    assertNoPrivateData(body.messages);
   } catch {
-    throw new AccountError(400, 'invalid_request', 'The request is not valid');
-  }
-  const inputTokensEstimate = estimateTokens(system) + estimateTokens(JSON.stringify(messages));
-  if (inputTokensEstimate > AI_LIMITS.maxInputTokens) {
-    throw new AccountError(400, 'invalid_request', 'The request is too large');
-  }
-
-  if (body.intent === 'plan' && planNeedsClarification(body.messages)) {
     credentials.delete(credential);
-    const asked = fallbackQuestion('plan', body.messages);
-    return {
-      text: asked.prompt,
-      savedWorkoutIds: [],
-      question: asked,
-      proposedPlan: null,
-      proposedWorkout: null,
-    };
+    throw new AccountError(400, 'invalid_request', 'The request is not valid');
   }
 
   const { modelId } = getAiConfig();
-  const reserved = await reserveCall(userId, modelId);
+  const reserved = await reserveCall(userId, modelId, Date.now(), CHAT_LIMITS.lockMs).catch((error: unknown) => {
+    credentials.delete(credential);
+    throw error;
+  });
   const started = Date.now();
   let usedIn = 0;
   let usedOut = 0;
@@ -159,132 +147,249 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
   const savedWorkoutIds: string[] = [];
   let proposedPlan: PlanView | null = null;
   let proposedWorkout: ProposedWorkoutView | null = null;
-  const model = getModelClient();
-  const clarify =
-    body.intent === 'plan'
-      ? planNeedsClarification(body.messages)
-      : body.intent === 'workout'
-        ? workoutNeedsClarification(body.messages)
-        : needsClarification(body.messages);
-  const intent: ChatIntent = body.intent;
-  let planFallback = false;
+  let steps = 0;
+  let degenerateReplies = 0;
+  const modelCalls: Record<string, unknown>[] = [];
+
+  const interrupted = (message: string): string => {
+    if (proposedPlan) return 'Here is the proposed plan. You can accept it or ask for a change.';
+    if (proposedWorkout) return 'Here is the proposed workout. You can save it or ask for a change.';
+    return message;
+  };
 
   try {
+    const model = getModelClient();
+    const [training, profile] = await Promise.all([
+      loadWorkoutBuildContext(actingUser),
+      callMcpTool(actingUser, 'read_athlete_profile', {}, false),
+    ]);
+    const context: Record<string, unknown> = {
+      savedGoal: training.model.goals?.text ?? null,
+      profile,
+      training: {
+        recentTraining: training.model.recentTraining,
+        allowedLoad: training.model.allowedLoad,
+        thresholdPaceSecondsPer500m: training.load.thresholdPaceSecondsPer500m ?? null,
+      },
+    };
     if (body.intent === 'plan') {
-      const generated = await generatePlan(actingUser, body.messages, model);
-      usedIn += generated.inputTokens;
-      usedOut += generated.outputTokens;
-      proposedPlan = generated.plan;
-      text = generated.text;
-      outcome = 'ok';
-      planFallback = generated.fallback;
+      context.currentPlan = planForModel(await readPlanForCoach(actingUser));
+    } else if (body.intent === 'workout') {
+      const previous = await readProposedWorkoutForCoach(actingUser);
+      context.currentProposedWorkout = previous
+        ? {
+            status: previous.status,
+            totalMinutes: previous.totalSeconds == null ? null : Math.round((previous.totalSeconds / 60) * 100) / 100,
+            ...('draft' in previous && previous.draft
+              ? draftForModel(previous.draft)
+              : { blocks: 'blocks' in previous ? previous.blocks : [] }),
+          }
+        : null;
     }
-    for (let step = 0; body.intent !== 'plan' && step < MAX_STEPS; step++) {
-      const reply = model.completeChat
-        ? await model.completeChat({ system, messages, tools })
-        : { ...(await model.complete({ system, user: JSON.stringify(messages) })), toolCalls: [] };
+    const threshold = training.load.thresholdPaceSecondsPer500m ?? null;
+    const tools = coachingTools(body.intent, threshold != null);
+    const system = coachingSystem(body.intent, safeContext(context) as Record<string, unknown>);
+
+    // Bedrock conversations start with a user message. The screen's opening greeting is not needed.
+    const messages: ModelChatMessage[] = body.messages
+      .filter((message) => message.text.trim())
+      .filter((message) => message.role !== 'assistant' || !isDegenerateText(message.text))
+      .map((message) => ({ role: message.role, text: message.text }));
+    const toolSize = estimateTokens(JSON.stringify(tools));
+    const size = () => estimateTokens(system) + toolSize + estimateTokens(JSON.stringify(messages));
+    while (messages.length > 1 && size() > CHAT_LIMITS.maxInputTokens) messages.shift();
+    while (messages.length > 1 && messages[0].role === 'assistant') messages.shift();
+    if (!messages.length || messages[0].role !== 'user') {
+      messages.unshift({ role: 'user', text: 'Start of conversation.' });
+    }
+
+    text = interrupted('The coach could not finish this reply. Please try again.');
+    for (let step = 0; step < CHAT_LIMITS.maxSteps; step++) {
+      const remaining = CHAT_LIMITS.timeoutMs - (Date.now() - started);
+      if (remaining <= 0) {
+        const error = new Error('Coaching chat timed out');
+        error.name = 'TimeoutError';
+        throw error;
+      }
+      steps += 1;
+      const reply: ModelChatReply = await withDeadline(
+        async (signal) =>
+          model.completeChat
+            ? model.completeChat({
+                system,
+                messages,
+                tools,
+                maxTokens: CHAT_LIMITS.maxOutputTokens,
+                coachingIntent: body.intent,
+                signal,
+              })
+            : { ...(await model.complete({ system, user: JSON.stringify(messages) })), toolCalls: [] },
+        remaining
+      );
       usedIn += reply.inputTokens;
       usedOut += reply.outputTokens;
-      const asked = reply.toolCalls
-        .filter((call) => call.name === 'ask_question')
-        .map((call) => parseChatQuestion(call.input))
-        .find((item): item is ChatQuestion => item != null);
-      if (asked) {
-        question = asked;
-        text = reply.text.trim() || asked.prompt;
-        outcome = 'ok';
-        break;
-      }
-      if (!reply.toolCalls.length) {
-        text = reply.text.trim() || 'Done.';
-        if (clarify && !savedWorkoutIds.length && !proposedPlan && !proposedWorkout) {
-          question = fallbackQuestion(intent, body.messages);
-          text = question.prompt;
+      let replyText = visibleText(reply.text);
+      const degenerate = isDegenerateText(replyText);
+      modelCalls.push({
+        stopReason: reply.stopReason ?? null,
+        inputTokens: reply.inputTokens,
+        outputTokens: reply.outputTokens,
+        toolCalls: reply.toolCalls.length,
+        ...(reply.reasoningCharacters != null ? { reasoningCharacters: reply.reasoningCharacters } : {}),
+        ...(degenerate ? { degenerate: true } : {}),
+      });
+
+      if (degenerate) {
+        if (reply.toolCalls.length) {
+          // Keep the structured tool calls and discard the corrupted accompanying text.
+          replyText = '';
+        } else if (degenerateReplies++ === 0) {
+          messages.push({
+            role: 'user',
+            text: 'Your previous response contained repetitive or corrupted text and was not shown to the athlete. Please write a short, coherent reply in the athlete’s language based on the conversation and tool results.',
+          });
+          continue;
+        } else {
+          outcome = 'invalid_response';
+          text = interrupted('The coach could not finish this reply. Please try again.');
+          break;
         }
-        outcome = 'ok';
-        break;
       }
-      messages.push({ role: 'assistant', text: reply.text, toolCalls: reply.toolCalls });
-      for (const call of reply.toolCalls) {
-        let result: unknown;
-        if (
-          clarify &&
-          (call.name === 'write_goals' || call.name === 'write_workouts' || call.name === 'write_plan')
-        ) {
-          question = fallbackQuestion(intent, body.messages);
-          text = question.prompt;
+
+      if (reply.stopReason === 'max_tokens') {
+        // A truncated response may contain an incomplete workout or plan. Do not store it.
+        if (reply.toolCalls.length) {
+          messages.push({ role: 'assistant', text: '', toolCalls: reply.toolCalls });
+          for (const call of reply.toolCalls) {
+            messages.push({
+              role: 'tool',
+              toolCallId: call.id,
+              name: call.name,
+              result: {
+                error:
+                  'Your response exceeded the output limit and was not applied. Send a more compact response, using sessions or repeat for repeated workouts.',
+              },
+            });
+          }
+        } else {
+          messages.push({
+            role: 'user',
+            text: 'Your previous response exceeded the output limit and was not applied. Please send a shorter response.',
+          });
+        }
+        continue;
+      }
+
+      if (!reply.toolCalls.length) {
+        if (replyText) {
+          text = replyText;
           outcome = 'ok';
           break;
         }
+        if (proposedPlan || proposedWorkout) {
+          text = interrupted(text);
+          outcome = 'ok';
+          break;
+        }
+        messages.push({
+          role: 'user',
+          text: 'Your previous response was empty. Please reply to the athlete or use a tool.',
+        });
+        continue;
+      }
+
+      messages.push({ role: 'assistant', text: replyText, toolCalls: reply.toolCalls });
+      for (const call of reply.toolCalls) {
+        let result: unknown;
         try {
-          result =
-            call.name === 'write_plan'
-              ? await writeProposedPlan(actingUser, call.input)
-              : call.name === 'read_plan'
-                ? await readPlanForCoach(actingUser)
-                : body.intent === 'workout' && call.name === 'write_workouts'
-                  ? await proposeWorkout(actingUser, call.input)
-                  : await callMcpTool(actingUser, call.name, call.input);
+          if (!tools.some((tool) => tool.name === call.name)) {
+            throw invalidTool(call.name);
+          }
+          const input = decode(call.input);
+          if (call.name === 'ask_question') {
+            const asked = parseChatQuestion(input);
+            if (!asked) throw new AccountError(400, 'invalid_request', 'ask_question needs a non-empty prompt.');
+            question = asked;
+            result = { shown: true };
+          } else if (call.name === 'write_plan') {
+            proposedPlan = await proposePlan(actingUser, input, training.load.thresholdPaceSecondsPer500m ?? null);
+            result = planSummary(proposedPlan);
+          } else if (call.name === 'write_workouts') {
+            const normalized = workoutInput(input);
+            const converted = convertAiDraft(normalized.draft, {
+              id: 'workoutcheck1',
+              thresholdPaceSecondsPer500m: threshold,
+            });
+            if (!converted.ok) {
+              throw new AccountError(400, 'invalid_request', conversionError(converted.errors, normalized.draft, threshold));
+            }
+            try {
+              proposedWorkout = await proposeWorkout(actingUser, normalized);
+            } catch (error) {
+              if (!(error instanceof AccountError)) throw error;
+              throw new AccountError(
+                error.status,
+                error.code,
+                `${error.message} The submitted workout lasts ${minutes(converted.workout)} minutes.`
+              );
+            }
+            result = {
+              status: 'proposed',
+              waitingFor: 'The athlete to tap Save.',
+              name: proposedWorkout.name,
+              totalMinutes: minutes(proposedWorkout.workout),
+            };
+          } else {
+            // The coach filters individual private values below, keeping the remaining data.
+            result = await callMcpTool(actingUser, call.name, record(input), false);
+            if (call.name === 'read_workouts') result = compactWorkouts(result);
+          }
+          if (containsPrivateData(result)) {
+            result = safeContext(result) ?? { error: 'The tool result included private data.' };
+          }
         } catch (e) {
-          result = { error: e instanceof AccountError ? e.message : 'The tool could not run' };
-        }
-        if (call.name === 'write_plan' && result && typeof result === 'object' && 'sessions' in result) {
-          proposedPlan = result as PlanView;
-        }
-        if (
-          body.intent === 'workout' &&
-          call.name === 'write_workouts' &&
-          result &&
-          typeof result === 'object' &&
-          'workout' in result &&
-          !('error' in result)
-        ) {
-          proposedWorkout = result as ProposedWorkoutView;
-        }
-        if (
-          body.intent !== 'workout' &&
-          call.name === 'write_workouts' &&
-          result &&
-          typeof result === 'object' &&
-          'id' in result &&
-          typeof (result as { id: unknown }).id === 'string'
-        ) {
-          savedWorkoutIds.push((result as { id: string }).id);
+          console.log(
+            JSON.stringify({
+              event: 'ai_chat_tool_error',
+              intent: body.intent,
+              tool: call.name,
+              errorName: e instanceof Error ? e.name : 'unknown',
+              ...(e instanceof AccountError ? { code: e.code } : {}),
+            })
+          );
+          result = { error: e instanceof AccountError ? e.message : 'The tool could not run.' };
         }
         messages.push({ role: 'tool', toolCallId: call.id, name: call.name, result });
       }
-      if (question) break;
-      if (proposedWorkout) {
-        text =
-          reply.text.trim() ||
-          'Here is a workout. Save it to add it to your library, or ask for a change.';
-        outcome = 'ok';
-        break;
-      }
-      if (proposedPlan) {
-        text =
-          reply.text.trim() ||
-          'Here is a plan of workouts. Accept the plan to put it on Home.';
-        outcome = 'ok';
-        break;
-      }
-      if (step === MAX_STEPS - 1) {
-        if (intent === 'workout') {
-          question = fallbackQuestion(intent, body.messages);
-          text = question.prompt;
-        } else {
-          text = 'I saved what I could. Ask if you want to change the goal or the workout.';
+      // Once a proposal succeeds, earlier rejected attempts no longer need to influence the reply.
+      for (const call of reply.toolCalls) {
+        if (call.name !== 'write_plan' && call.name !== 'write_workouts') continue;
+        const result = messages.find(
+          (message) => message.role === 'tool' && message.toolCallId === call.id
+        );
+        if (result?.role === 'tool' && record(result.result).status === 'proposed') {
+          removeFailedProposals(messages, call.name);
         }
+      }
+      if (question) {
+        text = replyText || question.prompt;
         outcome = 'ok';
+        break;
       }
     }
+    if (outcome !== 'ok' && outcome !== 'invalid_response') {
+      // The model used every step without a final reply.
+      outcome = proposedPlan || proposedWorkout ? 'ok' : 'incomplete';
+      text = interrupted('The coach could not finish this reply. Please try again.');
+    }
   } catch (error) {
-    text = 'AI is unavailable right now';
+    text = interrupted('AI is unavailable right now');
     outcome = 'unavailable';
     errorName = error instanceof Error ? error.name : 'unknown';
     errorMessage = error instanceof Error ? error.message.slice(0, 240) : 'unknown';
   } finally {
-    const actual = outcome === 'unavailable' ? reserved : costMicros(modelId, usedIn, usedOut);
+    const actual =
+      outcome === 'unavailable' ? Math.max(reserved, costMicros(modelId, usedIn, usedOut)) : costMicros(modelId, usedIn, usedOut);
     await settleCall(userId, reserved, actual);
     credentials.delete(credential);
     logAi({
@@ -292,14 +397,41 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       model: modelId,
       inputTokens: usedIn,
       outputTokens: usedOut,
-      costMicros: outcome === 'unavailable' ? reserved : costMicros(modelId, usedIn, usedOut),
+      costMicros: actual,
       durationMs: Date.now() - started,
       result: outcome,
       intent: body.intent,
-      ...(body.intent === 'plan' ? { planFallback } : {}),
+      steps,
+      modelCalls,
       ...(outcome === 'unavailable' ? { errorName, errorMessage } : {}),
     });
   }
 
   return { text, savedWorkoutIds, question, proposedPlan, proposedWorkout };
+}
+
+function removeFailedProposals(messages: ModelChatMessage[], name: string) {
+  const failed = new Set(
+    messages.flatMap((message) =>
+      message.role === 'tool' && message.name === name && typeof record(message.result).error === 'string'
+        ? [message.toolCallId]
+        : []
+    )
+  );
+  if (!failed.size) return;
+  const kept: ModelChatMessage[] = [];
+  for (const message of messages) {
+    if (message.role === 'tool' && failed.has(message.toolCallId)) continue;
+    if (message.role === 'assistant' && message.toolCalls?.some((call) => failed.has(call.id))) {
+      const toolCalls = message.toolCalls.filter((call) => !failed.has(call.id));
+      if (toolCalls.length) kept.push({ ...message, toolCalls });
+      continue;
+    }
+    kept.push(message);
+  }
+  messages.splice(0, messages.length, ...kept);
+}
+
+function invalidTool(name: string): AccountError {
+  return new AccountError(400, 'invalid_request', `The tool ${name} is not available in this chat.`);
 }
