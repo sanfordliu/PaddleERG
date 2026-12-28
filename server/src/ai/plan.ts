@@ -23,6 +23,7 @@ import { AccountError } from '../account/errors';
 import { getAccountStore, GOAL_PLAN_KEY, PROFILE_KEY } from '../account/store';
 import { readBaselineState, recentBaseline, refreshBaselines } from './baseline';
 import { writeGoalText, readGoalText } from './goalText';
+import { fitWorkoutToTime } from './fitDuration';
 import {
   intensityForDraft,
   loadWorkoutBuildContext,
@@ -414,7 +415,7 @@ function protocolFor(
 export async function convertPlanSessions(
   userId: string,
   sessions: { draft: unknown; availableSeconds?: number }[],
-  options: { allowPendingDistance?: boolean } = {}
+  options: { allowPendingDistance?: boolean; fitDuration?: boolean } = {}
 ): Promise<{
   sessions: StoredPlanSession[];
   thresholdPaceSecondsPer500m: number | null;
@@ -427,7 +428,7 @@ export async function convertPlanSessions(
   const converted: StoredPlanSession[] = [];
   for (const [index, session] of sessions.entries()) {
     const id = newSessionId();
-    const result = convertAiDraft(session.draft, {
+    let result = convertAiDraft(session.draft, {
       id,
       thresholdPaceSecondsPer500m: threshold,
       allowPendingDistance: options.allowPendingDistance,
@@ -435,7 +436,12 @@ export async function convertPlanSessions(
     if (!result.ok) {
       throw new AccountError(400, 'invalid_request', result.errors.map((error) => error.message).join(' '));
     }
-    if (index === 0) {
+    if (options.fitDuration && session.availableSeconds != null) {
+      const fitted = fitWorkoutToTime(result.draft, result.workout, session.availableSeconds, threshold);
+      if (fitted) result = fitted;
+    }
+    // Proposed plans check the actual first workout after adding the baseline test.
+    if (index === 0 && !options.fitDuration) {
       const load = checkLoadLimits(result.workout, {
         ...context.load,
         athleteChosenDuration: session.availableSeconds != null,
@@ -593,7 +599,7 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
         ...(typeof available === 'number' ? { availableSeconds: available } : {}),
       };
     }),
-    { allowPendingDistance: true }
+    { allowPendingDistance: true, fitDuration: true }
   );
 
   const now = Date.now();
@@ -609,6 +615,17 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
   const protocol = protocolFor(athlete, savedBaseline);
 
   let sessions = converted.sessions.map((session) => personalizedSession(session, sport, baseline));
+  sessions = sessions.map((session) => {
+    if (session.availableSeconds == null || workoutTotals(session.workout).seconds === session.availableSeconds)
+      return session;
+    const fitted = fitWorkoutToTime(
+      session.draft,
+      session.workout,
+      session.availableSeconds,
+      baseline ? thresholdPaceOf(baseline) : null
+    );
+    return fitted ? personalizedSession({ ...session, draft: fitted.draft, workout: fitted.workout }, sport, baseline) : session;
+  });
   const mismatches: string[] = [];
   sessions.forEach((session, index) => {
     if (session.availableSeconds == null) return;
@@ -624,7 +641,7 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
       400,
       'invalid_request',
       mismatches.slice(0, 8).join(' ') +
-        ' Adjust each workout so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step.'
+        ' Adjust each workout so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step and every recovery; for example, 45 seconds is 0.75 minutes.'
     );
   }
   if (!reuse) {

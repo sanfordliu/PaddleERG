@@ -426,7 +426,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     const requests = scripted((_, step) => {
       if (step === 1) return { calls: [{ name: 'write_plan', input: plan(18) }], stopReason: 'max_tokens' };
       if (step === 2) return { calls: [{ name: 'write_plan', input: bad }] };
-      if (step === 3) return { calls: [{ name: 'write_plan', input: { ...plan(45), availableMinutes: 60 } }] };
+      if (step === 3) return { calls: [{ name: 'write_plan', input: { ...plan(120), availableMinutes: 60 } }] };
       if (step < 6) return { calls: [{ name: 'read_activity', input: {} }] };
       if (step === 6) return { calls: [{ name: 'write_plan', input: plan(20) }] };
       return { text: 'Here is your plan.' };
@@ -555,7 +555,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
         return {
           calls: [{
             name: 'write_plan',
-            input: { goal: 'Paddle', trainingPlan: 'Build endurance.', availableMinutes: 15, daysPerWeek: 2, workouts: [{ steps: [{ effort: 'easy', minutes: -1 }] }] },
+            input: { goal: 'Paddle', trainingPlan: 'Build endurance.', availableMinutes: 15, daysPerWeek: 2, workouts: [{ steps: [{ effort: 'easy', minutes: 'unknown' }] }] },
           }],
         };
       }
@@ -663,7 +663,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       };
       const mismatch = {
         ...input,
-        workouts: [{ sessions: 3, steps: [{ effort: 'easy', minutes: 20 }] }],
+        workouts: [{ sessions: 3, steps: [{ effort: 'easy', minutes: 120 }] }],
         repeat: 1,
       };
       const requests = scripted((_, step) => {
@@ -770,7 +770,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
               callback: () => void,
               ms?: number,
               ...args: unknown[]
-            ) => originalTimeout(callback, ms === 24_000 ? 10 : ms, ...args)) as typeof setTimeout)
+            ) => originalTimeout(callback, ms === 20_000 ? 10 : ms, ...args)) as typeof setTimeout)
           : null;
       setModelClient({
         async complete() {
@@ -843,7 +843,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
         expect(requests).toHaveLength(4);
         expect(requests.map((item) => item.disableReasoning ?? false)).toEqual([
           true,
-          false,
+          true,
           true,
           true,
         ]);
@@ -851,10 +851,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
         expect(requests[0].tools.map((tool) => tool.name)).toContain('write_training_goal');
         expect(requests[0].tools.map((tool) => tool.name)).not.toContain('write_plan');
         const workoutTool = requests[1].tools.find((tool) => tool.name === 'write_plan');
-        expect(Object.keys(workoutTool!.inputSchema.properties as object)).toEqual([
-          'workouts',
-          'repeat',
-        ]);
+        expect(Object.keys(workoutTool!.inputSchema.properties as object)).toEqual(['phases']);
         expect(requests[2].system).toContain('"draftGoal"');
         expect(requests[2].system).toContain('Finish 500 m in two minutes');
         expect(requests[2].system).not.toContain('maxSessionMinutes');
@@ -872,4 +869,135 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       }
     }
   );
+
+  test('phased plans fit approximate durations, preserve grouped intervals, and support revisions', async () => {
+    const user = await consentedUser();
+    const phases = [
+      {
+        weeks: 2,
+        workouts: [
+          {
+            steps: [
+              { effort: 'easy', minutes: 4 },
+              { repeat: 4, steps: [{ effort: 'steady', minutes: 2 }, { effort: 'easy', minutes: 1 }] },
+              { effort: 'easy', minutes: 3 },
+              { effort: 'easy', minutes: 0 },
+            ],
+            why: 'Build endurance.',
+          },
+          {
+            steps: [
+              { effort: 'easy', minutes: 4 },
+              { effort: 'steady', minutes: 14 },
+              { effort: 'easy', minutes: 3.5 },
+            ],
+            why: 'Practise technique.',
+          },
+        ],
+      },
+      {
+        weeks: 2,
+        workouts: [
+          { steps: [{ effort: 'easy', minutes: 3 }, { effort: 'steady', minutes: 15 }, { effort: 'easy', minutes: 3 }] },
+          { steps: [{ effort: 'easy', minutes: 18 }] },
+        ],
+      },
+    ];
+    const requests: ModelChatRequest[] = [];
+    let revising = false;
+    setModelClient({
+      async complete() {
+        return { text: '', inputTokens: 1, outputTokens: 1 };
+      },
+      async completeChat(input) {
+        requests.push(JSON.parse(JSON.stringify({ ...input, signal: undefined })));
+        const last = input.messages.at(-1)!;
+        let calls: { id: string; name: string; input: unknown }[] = [];
+        let text = '';
+        if (last.role === 'user' && last.text.startsWith('Make')) {
+          text = 'I will update your plan. Phase 1 will use longer workouts. '.repeat(12);
+        } else if (last.role === 'user' && last.text.startsWith('Your message did not')) {
+          calls = [{ id: 'revise', name: 'revise_training_goal', input: { availableMinutes: 30 } }];
+        } else if (last.role === 'user') {
+          calls = [
+            {
+              id: 'goal',
+              name: 'write_training_goal',
+              input: {
+                goal: {
+                  objective: 'Paddle 500 m in two minutes within four weeks.',
+                  fitness: 'Build aerobic endurance.',
+                  technique: 'Start with a clean catch and finish each stroke.',
+                  progress: 'Compare retests with the baseline.',
+                },
+                trainingPlan: 'Build a base for two weeks, then develop endurance for two weeks.',
+                availableMinutes: 20,
+                daysPerWeek: 2,
+                weeks: 4,
+              },
+            },
+          ];
+        } else if (last.role === 'tool' && (last.name === 'write_training_goal' || last.name === 'revise_training_goal')) {
+          const submitted = revising ? JSON.stringify(phases).slice(0, -1) : JSON.stringify(phases);
+          calls = [{ id: 'plan', name: 'write_plan', input: { phases: submitted } }];
+        } else {
+          text = 'Here is your plan.';
+        }
+        return {
+          text,
+          toolCalls: calls,
+          stopReason: calls.length ? 'tool_use' : 'end_turn',
+          inputTokens: 8,
+          outputTokens: 4,
+        };
+      },
+    });
+    const send = (text: string) =>
+      request(app)
+        .post('/api/ai/chat')
+        .set('Authorization', auth(user))
+        .send({ intent: 'plan', messages: [{ role: 'user', text }] })
+        .expect(200);
+
+    const first = await send('500 m in 2 minutes. Two times a week, 20 minutes each.');
+    const proposed = first.body.proposedPlan;
+    expect(proposed).toMatchObject({ weeks: 4, daysPerWeek: 2, sessionCount: 8 });
+    expect(proposed.goal).toBe(
+      [
+        'Target: Paddle 500 m in two minutes within four weeks.',
+        'Fitness: Build aerobic endurance.',
+        'Technique and pacing: Start with a clean catch and finish each stroke.',
+        'Progress: Compare retests with the baseline.',
+      ].join('\n\n')
+    );
+    expect(proposed.sessions[0].workout.coaching.test).toBe('standard');
+    for (const session of proposed.sessions) expect(workoutTotals(session.workout).seconds).toBe(1200);
+    expect(proposed.sessions[2].draft.blocks).toEqual([
+      { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 300 }] },
+      {
+        repeat: 4,
+        steps: [
+          { effort: 'steady', endsBy: 'time', amount: 120 },
+          { effort: 'easy', endsBy: 'time', amount: 60 },
+        ],
+      },
+      { repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 180 }] },
+    ]);
+
+    revising = true;
+    requests.length = 0;
+    const revised = await send('Make every workout 30 minutes.');
+    expect(requests[0].tools.map((tool) => tool.name)).toContain('revise_training_goal');
+    expect(revised.body.proposedPlan).toMatchObject({
+      goal: proposed.goal,
+      trainingPlan: proposed.trainingPlan,
+      weeks: 4,
+      daysPerWeek: 2,
+      sessionCount: 8,
+    });
+    expect(revised.body.proposedPlan.sessions[0].workout.coaching.test).toBe('standard');
+    for (const session of revised.body.proposedPlan.sessions) {
+      expect(workoutTotals(session.workout).seconds).toBe(1800);
+    }
+  });
 });
