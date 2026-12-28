@@ -9,6 +9,7 @@ export interface PlanSession {
 
 export interface PlanState {
   accepted: boolean;
+  milestones?: { session: number; title: string; detail: string }[];
   goal: string;
   weeks: number | null;
   daysPerWeek: number | null;

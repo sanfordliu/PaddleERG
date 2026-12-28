@@ -29,6 +29,8 @@ export interface StoredPlan {
   sessions: StoredPlanSession[];
   nextIndex: number;
   thresholdPaceSecondsPer500m: number | null;
+  /** A replacement for an accepted plan. The accepted plan stays active until this one is accepted. */
+  pending?: StoredPlan;
 }
 
 export interface PlanSessionView {
@@ -38,8 +40,15 @@ export interface PlanSessionView {
   draft: AiWorkoutDraft;
 }
 
+export interface PlanMilestone {
+  session: number;
+  title: string;
+  detail: string;
+}
+
 export interface PlanView {
   accepted: boolean;
+  milestones: PlanMilestone[];
   goal: string;
   weeks: number | null;
   daysPerWeek: number | null;
@@ -69,7 +78,7 @@ function newSessionId(): string {
   return randomUUID().replace(/-/g, '');
 }
 
-function storedPlan(data: unknown): StoredPlan | null {
+function storedPlan(data: unknown, includePending = true): StoredPlan | null {
   const raw = asRecord(data);
   if (typeof raw.goal !== 'string' || !Array.isArray(raw.sessions) || raw.sessions.length === 0) return null;
   const sessions: StoredPlanSession[] = [];
@@ -86,7 +95,9 @@ function storedPlan(data: unknown): StoredPlan | null {
     typeof raw.nextIndex === 'number' && Number.isInteger(raw.nextIndex)
       ? Math.max(0, Math.min(raw.nextIndex, sessions.length))
       : 0;
+  const pending = includePending && raw.accepted === true && raw.pending ? storedPlan(raw.pending, false) : null;
   return {
+    ...(pending ? { pending: { ...pending, accepted: false } } : {}),
     accepted: raw.accepted === true,
     goal: raw.goal,
     weeks: typeof raw.weeks === 'number' ? raw.weeks : null,
@@ -98,6 +109,23 @@ function storedPlan(data: unknown): StoredPlan | null {
   };
 }
 
+/** Checkpoints spread across the plan, based on the workouts the athlete will complete. */
+function milestonesOf(plan: StoredPlan): PlanMilestone[] {
+  const count = plan.sessions.length;
+  const points = [...new Set([Math.ceil(count / 3), Math.ceil((count * 2) / 3), count])].filter((point) => point > 0);
+  return points.map((point, index) => {
+    const session = plan.sessions[point - 1];
+    const last = index === points.length - 1;
+    return {
+      session: point,
+      title: last ? `Session ${point}: finish the plan` : `Session ${point}: ${index === 0 ? 'build a base' : 'build progress'}`,
+      detail: last
+        ? `Complete ${count === 1 ? 'this workout' : `all ${count} workouts`} and check your progress toward your goal.`
+        : `Complete ${point} workouts. ${session.draft.why || session.workout.name}`,
+    };
+  });
+}
+
 function viewOf(
   plan: StoredPlan,
   version: number,
@@ -107,6 +135,7 @@ function viewOf(
 ): PlanView {
   return {
     accepted: plan.accepted,
+    milestones: milestonesOf(plan),
     goal: plan.goal,
     weeks: plan.weeks,
     daysPerWeek: plan.daysPerWeek,
@@ -209,14 +238,16 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
     nextIndex: 0,
     thresholdPaceSecondsPer500m: converted.thresholdPaceSecondsPer500m,
   };
-  const saved = await writeStored(userId, plan, current?.version ?? null);
+  const stored = current?.plan.accepted ? { ...current.plan, pending: plan } : plan;
+  const saved = await writeStored(userId, stored, current?.version ?? null);
   return viewOf(plan, saved.version, saved.updatedAt, false, null);
 }
 
 export async function acceptPlan(userId: string): Promise<PlanView> {
   const current = await readStored(userId);
   if (!current) throw new AccountError(404, 'not_found', 'There is no plan to accept');
-  const plan = { ...current.plan, accepted: true, nextIndex: current.plan.accepted ? current.plan.nextIndex : 0 };
+  const selected = current.plan.pending ?? current.plan;
+  const plan = { ...selected, accepted: true, nextIndex: selected.accepted ? selected.nextIndex : 0 };
   const saved = await writeStored(userId, plan, current.version);
   const goal = await readGoalText(userId);
   await writeGoalText(userId, plan.goal, goal.version);
@@ -240,7 +271,7 @@ export async function readAcceptedPlan(userId: string): Promise<PlanView | null>
 export async function readPlanForCoach(userId: string): Promise<PlanView | null> {
   const current = await readStored(userId);
   if (!current) return null;
-  return viewOf(current.plan, current.version, current.updatedAt, false, null);
+  return viewOf(current.plan.pending ?? current.plan, current.version, current.updatedAt, false, null);
 }
 
 export async function advancePlan(userId: string, sessionId: string): Promise<PlanView> {
