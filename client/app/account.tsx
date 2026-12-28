@@ -91,9 +91,14 @@ export default function AccountScreen() {
             message="Your workout isn’t saved yet. Save or discard it before you sign out."
           />
         ) : null}
-        {error ? <Notice tone="error" message={error} onDismiss={clearMessages} /> : null}
-        {status ? <Notice tone="info" message={status} onDismiss={clearMessages} /> : null}
-        {methods.passkey && userId ? <PasskeyAccountSection key={userId} userId={userId} /> : null}
+        {methods.passkey && userId ? (
+          <PasskeyAccountSection key={userId} userId={userId} />
+        ) : (
+          <>
+            {error ? <Notice tone="error" message={error} onDismiss={clearMessages} /> : null}
+            {status ? <Notice tone="info" message={status} onDismiss={clearMessages} /> : null}
+          </>
+        )}
         <Button
           mode="contained"
           disabled={unsaved}

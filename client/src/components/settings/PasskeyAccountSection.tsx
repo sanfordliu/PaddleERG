@@ -35,6 +35,7 @@ export function PasskeyAccountSection({ userId }: { userId: string }) {
   const listPasskeys = useAuthStore((s) => s.listPasskeys);
   const revokePasskey = useAuthStore((s) => s.revokePasskey);
   const [passkeys, setPasskeys] = useState<PasskeyCredential[] | null>(null);
+  const [listFailed, setListFailed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [pendingRevoke, setPendingRevoke] = useState<PasskeyCredential | null>(null);
   const [message, setMessage] = useState<{
@@ -44,6 +45,7 @@ export function PasskeyAccountSection({ userId }: { userId: string }) {
 
   const refresh = useCallback(async () => {
     const next = await listPasskeys();
+    setListFailed(false);
     setPasskeys(next);
   }, [listPasskeys]);
 
@@ -51,11 +53,15 @@ export function PasskeyAccountSection({ userId }: { userId: string }) {
     let cancelled = false;
     void listPasskeys()
       .then((next) => {
-        if (!cancelled) setPasskeys(next);
+        if (!cancelled) {
+          setListFailed(false);
+          setPasskeys(next);
+        }
       })
       .catch((e) => {
         if (!cancelled) {
-          setPasskeys([]);
+          setListFailed(true);
+          setPasskeys(null);
           setMessage({
             tone: 'error',
             text: e instanceof Error ? e.message : 'Could not load passkeys.',
@@ -116,7 +122,7 @@ export function PasskeyAccountSection({ userId }: { userId: string }) {
       <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
         Passkeys
       </Text>
-      {passkeys == null ? (
+      {listFailed ? null : passkeys == null ? (
         <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
           Loading passkeys…
         </Text>
