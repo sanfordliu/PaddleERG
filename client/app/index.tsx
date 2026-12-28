@@ -1,19 +1,29 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { IconButton, Text, useTheme } from 'react-native-paper';
 import { ConnectButton } from '@/src/components/ConnectButton';
 import { Notice } from '@/src/components/Notice';
+import { PrimaryTabs, type PrimaryTab } from '@/src/components/PrimaryTabs';
+import { PlanHome } from '@/src/components/workouts/PlanHome';
 import { WorkoutsLibrary } from '@/src/components/workouts/WorkoutsLibrary';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
 import { useFinishNotice } from '@/src/workouts/finishNotice';
 
+type HomeTab = 'plan' | 'workouts';
+
+const HOME_TABS: readonly PrimaryTab<HomeTab>[] = [
+  { key: 'plan', label: 'Plan' },
+  { key: 'workouts', label: 'Workouts' },
+];
+
 export default function HomeScreen() {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const compactHeader = width < 700;
+  const [tab, setTab] = useState<HomeTab>('plan');
   const connection = useWorkoutStore((s) => s.connection);
   const hrConnection = useWorkoutStore((s) => s.hrConnection);
   const error = useWorkoutStore((s) => s.error);
@@ -84,8 +94,10 @@ export default function HomeScreen() {
           <Notice tone="success" message={finished} onDismiss={() => clearFinished(null)} />
         ) : null}
 
+        <PrimaryTabs tabs={HOME_TABS} value={tab} onChange={setTab} equal />
+
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          <WorkoutsLibrary />
+          {tab === 'plan' ? <PlanHome /> : <WorkoutsLibrary />}
         </ScrollView>
       </View>
     </SafeAreaView>

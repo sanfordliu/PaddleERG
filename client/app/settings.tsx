@@ -15,11 +15,11 @@ import { space } from '@/src/theme';
 type SettingsTab = 'display' | 'athlete' | 'coaching' | 'connections' | 'advanced';
 
 const TABS: readonly PrimaryTab<SettingsTab>[] = [
-  { key: 'display', label: 'Display', icon: 'view-dashboard-outline' },
-  { key: 'athlete', label: 'Account', icon: 'account-outline' },
-  { key: 'coaching', label: 'Coaching', icon: 'flag-outline' },
-  { key: 'connections', label: 'Connections', icon: 'bluetooth' },
-  { key: 'advanced', label: 'Advanced', icon: 'tune-variant' },
+  { key: 'display', label: 'Display' },
+  { key: 'athlete', label: 'Account' },
+  { key: 'coaching', label: 'Coaching' },
+  { key: 'connections', label: 'Connections' },
+  { key: 'advanced', label: 'Advanced' },
 ];
 
 function isSettingsTab(value: unknown): value is SettingsTab {
@@ -58,11 +58,13 @@ export default function SettingsScreen() {
       onClose={close}
       closeAccessibilityLabel="Close settings"
       scroll={false}>
-      <PrimaryTabs
-        tabs={TABS}
-        value={tab}
-        onChange={(next) => router.setParams({ tab: next })}
-      />
+      <View style={styles.tabs}>
+        <PrimaryTabs
+          tabs={TABS}
+          value={tab}
+          onChange={(next) => router.setParams({ tab: next })}
+        />
+      </View>
       <ScrollView
         ref={scrollRef}
         style={styles.scroll}
@@ -85,6 +87,11 @@ const styles = StyleSheet.create({
   scrollContent: {
     paddingTop: space.md,
     paddingBottom: 48,
+  },
+  tabs: {
+    width: '100%',
+    maxWidth: 720,
+    alignSelf: 'center',
   },
   column: {
     width: '100%',
