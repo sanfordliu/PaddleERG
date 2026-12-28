@@ -108,7 +108,7 @@ test('size limits reject too many blocks, steps, repeats and hours', () => {
   const tooLong = convertAiDraft(
     {
       why: 'Too long.',
-      blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 2 * 60 * 60 + 1 }] }],
+      blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 4 * 60 * 60 + 1 }] }],
     },
     { id: 'ai-long-1', thresholdPaceSecondsPer500m: THRESHOLD }
   );

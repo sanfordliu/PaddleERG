@@ -174,11 +174,39 @@ export const BASELINE_STEPS: Record<BaselineProtocol, readonly ProtocolStep[]> =
   ],
 };
 
+export const BASELINE_MIN_SECONDS = 16 * 60;
+
+/** Keeps the measured stages unchanged and uses additional time for easy paddling. */
+function baselineSteps(protocol: BaselineProtocol, totalSeconds?: number): ProtocolStep[] {
+  const steps = BASELINE_STEPS[protocol].map((step) => ({ ...step }));
+  if (totalSeconds == null || totalSeconds <= BASELINE_MIN_SECONDS) return steps;
+  const extra = Math.round(totalSeconds) - BASELINE_MIN_SECONDS;
+  const warmUp = Math.min(10 * 60, Math.floor(extra / 3 / 60) * 60);
+  steps[0].seconds += warmUp;
+  const last = steps[steps.length - 1];
+  last.seconds += extra - warmUp;
+  last.instruction =
+    'Continue paddling easily at a conversational pace. Gradually slow down at the end to cool down.';
+  return steps;
+}
+
+export function baselineInstruction(
+  workout: Pick<StructuredWorkout, 'blocks' | 'coaching'>,
+  stepIndex: number
+): string {
+  const protocol = workout.coaching?.test;
+  if (!protocol) return '';
+  const steps = workout.blocks[0]?.steps ?? [];
+  const total = steps.reduce((sum, step) => sum + (step.end.type === 'time' ? step.end.seconds : 0), 0);
+  return baselineSteps(protocol, total)[stepIndex]?.instruction ?? '';
+}
+
 export function baselineWorkout(
   id: string,
   protocol: BaselineProtocol,
   sport: BaselineSport,
-  retest = false
+  retest = false,
+  totalSeconds?: number
 ): StructuredWorkout {
   const name =
     protocol === 'beginner'
@@ -195,7 +223,7 @@ export function baselineWorkout(
     blocks: [
       {
         repeat: 1,
-        steps: BASELINE_STEPS[protocol].map((step): WorkoutStep => ({
+        steps: baselineSteps(protocol, totalSeconds).map((step): WorkoutStep => ({
           kind: step.rest ? 'rest' : 'paddle',
           end: { type: 'time', seconds: step.seconds },
           target: null,
@@ -215,7 +243,12 @@ export function isBaselineTest(
   if (!workout || !protocol || !BASELINE_STEPS[protocol]) return false;
   if (workout.blocks.length !== 1 || workout.blocks[0].repeat !== 1) return false;
   const steps = workout.blocks[0].steps;
-  const expected = BASELINE_STEPS[protocol];
+  const total = workout.blocks[0].steps.reduce(
+    (sum, step) => sum + (step.end.type === 'time' ? step.end.seconds : 0),
+    0
+  );
+  if (total > WORKOUT_LIMITS.seconds.max) return false;
+  const expected = baselineSteps(protocol, total);
   return (
     steps.length === expected.length &&
     steps.every(

@@ -52,9 +52,9 @@ const STARTERS = {
 } as const;
 
 const OPENING = {
-  goal: 'Tell me the goal in your own words. I can help write it and save it.',
-  plan: 'Tell me the goal in your own words. I can ask a few questions, then propose a plan of workouts.',
-  workout: 'Tell me what kind of session you want. I can build a workout. You can save it or ask for a change.',
+  goal: 'Tell me what you want to achieve. I’ll ask how much time you have for each workout, then write a detailed goal and a training plan.',
+  plan: 'Tell me what you want to achieve. I’ll ask how much time you have for each workout, then write a detailed goal and a training plan.',
+  workout: 'Tell me what kind of session you want and how much time you have. I can build a workout. You can save it or ask for a change.',
 } as const;
 
 function textOf(message: { content?: readonly { type?: string; text?: string }[] }): string {
@@ -320,9 +320,27 @@ function CoachThread({
               Proposed plan
             </Text>
             <ScrollView style={styles.planScroll} contentContainerStyle={styles.planContent} nestedScrollEnabled>
+              {proposedPlan.trainingPlan ? (
+                <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                  Goal
+                </Text>
+              ) : null}
               <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
                 {proposedPlan.goal}
               </Text>
+              {proposedPlan.trainingPlan ? (
+                <>
+                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                    Training plan
+                  </Text>
+                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                    {proposedPlan.trainingPlan}
+                  </Text>
+                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                    Workouts
+                  </Text>
+                </>
+              ) : null}
               <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
                 {[
                   proposedPlan.weeks ? `${proposedPlan.weeks} weeks` : 'No set date',
@@ -484,7 +502,7 @@ const styles = StyleSheet.create({
   },
   choice: { alignSelf: 'stretch' },
   planItem: { gap: 2 },
-  planScroll: { maxHeight: 360, flexGrow: 0, flexShrink: 1 },
+  planScroll: { maxHeight: 480, flexGrow: 0, flexShrink: 1 },
   planContent: { gap: space.sm },
   composer: {
     flexDirection: 'row',

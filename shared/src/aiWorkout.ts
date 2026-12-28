@@ -19,7 +19,7 @@ export const AI_WORKOUT_LIMITS = {
   blocks: WORKOUT_LIMITS.blocks,
   stepsPerBlock: WORKOUT_LIMITS.stepsPerBlock,
   repeat: 20,
-  seconds: 2 * 60 * 60,
+  seconds: 4 * 60 * 60,
   whyLength: 400,
 } as const;
 
@@ -274,7 +274,7 @@ export function convertAiDraft(input: unknown, options: ConvertDraftOptions): Co
   if (totals.seconds != null && totals.seconds > AI_WORKOUT_LIMITS.seconds) {
     return {
       ok: false,
-      errors: [{ path: 'blocks', message: 'Must be 2 hours or shorter.' }],
+      errors: [{ path: 'blocks', message: 'Must be 4 hours or shorter.' }],
     };
   }
   return { ok: true, workout: checked.workout, draft: parsed.draft };

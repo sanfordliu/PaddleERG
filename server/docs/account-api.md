@@ -34,7 +34,7 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `DELETE /api/ai` | Deletes this user's AI consent, usage, saved goal and workout plan |
 | `GET /api/goals` | Free-form goal text and whether AI is available |
 | `PUT /api/goals` | Saves free-form goal text (`{ text, version }`). Coaching chat, MCP and today's workout read the text |
-| `POST /api/ai/chat` | One shared coaching chat turn. Intents `goal`, `workout`, and `plan` use a shared coaching prompt and tool loop; Bedrock stays on the server. The model decides when to answer, ask a `question`, or propose changes, using the conversation and the current proposal. Intent `workout` returns a `proposedWorkout` and does not write the library until Save. Intent `plan` returns a `proposedPlan` of workouts and milestones for the athlete to accept. An existing accepted plan stays active until the athlete accepts a replacement. Plan chat does not save a goal or a library workout |
+| `POST /api/ai/chat` | One shared coaching chat turn. Intents `goal`, `workout`, and `plan` use a shared coaching prompt and tool loop; Bedrock stays on the server. The model decides when to answer, ask a `question`, or propose changes, using the conversation and the current proposal. Intent `workout` returns a `proposedWorkout` and does not write the library until Save. Intents `plan` and `goal` return a `proposedPlan` with a detailed coaching `goal`, a `trainingPlan` overview, workouts and milestones for the athlete to accept. The coach asks how much time the athlete has for each workout. Every workout, including warm-up and cool-down, lasts that long; sessions store it as `availableSeconds`. An existing accepted plan stays active until the athlete accepts a replacement. Plan chat does not save a goal or a library workout |
 | `POST /api/ai/workouts/save` | Saves the proposed workout from Create workout with AI to the account library |
 | `GET /api/plan` | The accepted workout plan, or `plan: null`. If the sport threshold changed, paces are recalculated with the current mid-band math |
 | `POST /api/plan/accept` | Accepts the proposed plan and saves it on the account |
@@ -84,7 +84,7 @@ The API keeps the clock time, active time, distance, stroke rate, strokes, pace,
 
 ## Baseline tests
 
-New workout plans are tied to the athlete's sport. The first session is a 16-minute baseline test, unless the athlete has a baseline for that sport from the last four weeks. Beginners get a gentler test. The last session of each four-week block is a retest.
+New workout plans are tied to the athlete's sport. The first session is a baseline test, unless the athlete has a baseline for that sport from the last four weeks. The test needs at least 16 minutes and fills any additional available time with easy paddling, keeping the measured stages unchanged. Beginners get a gentler test. The last session of each four-week block is a retest.
 
 When a coached workout finishes uploading, the server analyzes its stored samples. First test results wait for the athlete to confirm them. The remaining planned workouts use the confirmed baseline, and comparable training adjusts the targets over time. Baselines are stored in the account and are included in account exports and full account deletion.
 

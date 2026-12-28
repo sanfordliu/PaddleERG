@@ -7,6 +7,7 @@ import {
   BASELINE_DAY_MS,
   BASELINE_STEPS,
   baselineFromResult,
+  baselineInstruction,
   baselineTargets,
   baselineWorkout,
   isBaselineTest,
@@ -20,9 +21,13 @@ import { checkLoadLimits } from '../loadLimits';
 
 const START = Date.UTC(2026, 11, 1, 12);
 
-function recording(protocol: BaselineProtocol = 'standard'): BaselineSource {
-  const workout = baselineWorkout('baseline01', protocol, 'Kayaking');
-  const steps = BASELINE_STEPS[protocol].map((step) => ({
+function recording(protocol: BaselineProtocol = 'standard', total = 960): BaselineSource {
+  const workout = baselineWorkout('baseline01', protocol, 'Kayaking', false, total);
+  const protocolSteps = workout.blocks[0].steps.map((step) => ({
+    seconds: step.end.type === 'time' ? step.end.seconds : 0,
+    rest: step.kind === 'rest',
+  }));
+  const steps = protocolSteps.map((step) => ({
     outcome: 'completed' as const,
     seconds: step.seconds,
     meters: 0,
@@ -30,13 +35,13 @@ function recording(protocol: BaselineProtocol = 'standard'): BaselineSource {
   const samples = [];
   let distance = 0;
   let index = 0;
-  let boundary = BASELINE_STEPS[protocol][0].seconds;
-  for (let t = 0; t <= 960; t++) {
+  let boundary = protocolSteps[0].seconds;
+  for (let t = 0; t <= total; t++) {
     while (index < steps.length - 1 && t >= boundary) {
       index++;
       boundary += steps[index].seconds;
     }
-    const step = BASELINE_STEPS[protocol][index];
+    const step = protocolSteps[index];
     const test = protocol === 'standard' && index === 3;
     const speed = step.rest
       ? 0
@@ -86,6 +91,29 @@ describe('baseline tests', () => {
         workout,
       });
       expect(workout.blocks[0].steps.every((step) => step.target == null)).toBe(true);
+    }
+  );
+
+  test.each(['standard', 'beginner'] as const)(
+    '%s test fills the available time and measures the same stages',
+    (protocol) => {
+      const original = analyzeBaseline(recording(protocol), meta)!;
+      for (const total of [960, 961, 2700, 4 * 60 * 60]) {
+        const source = recording(protocol, total);
+        expect(workoutTotals(source.workout).seconds).toBe(total);
+        expect(isBaselineTest(source.workout)).toBe(true);
+        expect(parseWorkout(source.workout).ok).toBe(true);
+        const result = analyzeBaseline(source, meta)!;
+        expect(result.valid).toBe(true);
+        expect(result.stages).toEqual(original.stages);
+      }
+      const extended = baselineWorkout('baseline01', protocol, 'Kayaking', false, 2700);
+      expect(baselineInstruction(extended, extended.blocks[0].steps.length - 1)).toContain(
+        'Continue paddling easily'
+      );
+      const altered = JSON.parse(JSON.stringify(extended));
+      altered.blocks[0].steps[3].end.seconds -= 10;
+      expect(isBaselineTest(altered)).toBe(false);
     }
   );
 

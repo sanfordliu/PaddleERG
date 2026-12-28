@@ -39,6 +39,8 @@ export interface ModelChatRequest {
   maxTokens?: number;
   signal?: AbortSignal;
   coachingIntent?: 'goal' | 'workout' | 'plan';
+  /** Use a direct response for a short final reply or a retry after excessive reasoning. */
+  disableReasoning?: boolean;
 }
 
 export interface ConverseMessage {
@@ -95,6 +97,44 @@ export async function checkBedrockIdentity(): Promise<{ ok: boolean; arn: string
 /** Local and test simulation only. Production always uses Bedrock. */
 class FakeModel implements ModelClient {
   async completeChat(request: ModelChatRequest): Promise<ModelChatReply> {
+    const has = (name: string) => request.tools.some((tool) => tool.name === name);
+    const last = request.messages[request.messages.length - 1];
+    const drafting = has('write_training_goal') && !has('write_plan');
+    const writingWorkouts =
+      has('write_plan') && last?.role === 'tool' && last.name === 'write_training_goal';
+    if (!drafting && !writingWorkouts) {
+      return this.completeFakeChat(request);
+    }
+    // Simulate the two planning steps using the same generated plan.
+    const conversation = request.messages.filter(
+      (message) => message.role === 'user' || (message.role === 'assistant' && !message.toolCalls)
+    );
+    const generated = await this.completeFakeChat({
+      ...request,
+      messages: conversation,
+      tools: [{ name: 'write_plan', description: '', inputSchema: {} }],
+    });
+    const call = generated.toolCalls[0];
+    if (call?.name !== 'write_plan') return generated;
+    const { goal, trainingPlan, availableMinutes, daysPerWeek, workouts } = call.input as Record<
+      string,
+      unknown
+    >;
+    return {
+      ...generated,
+      toolCalls: drafting
+        ? [
+            {
+              id: 'call-write_training_goal',
+              name: 'write_training_goal',
+              input: { goal, trainingPlan, availableMinutes, daysPerWeek },
+            },
+          ]
+        : [{ ...call, input: { workouts } }],
+    };
+  }
+
+  private async completeFakeChat(request: ModelChatRequest): Promise<ModelChatReply> {
     const reply = (text: string, name?: string, input?: unknown): ModelChatReply => ({
       text,
       toolCalls: name ? [{ id: `call-${name}`, name, input }] : [],
@@ -132,21 +172,42 @@ class FakeModel implements ModelClient {
       const words: Record<string, number> = { two: 2, three: 3, four: 4, five: 5 };
       const daysPerWeek = daysMatch ? words[daysMatch[1].toLowerCase()] ?? Number(daysMatch[1]) : 3;
       const duration = [...joined.matchAll(/(\d+)\s*(?:min|mins|minute|minutes)\b/gi)].pop();
-      const seconds = duration ? Number(duration[1]) * 60 : 720;
+      if (!duration) {
+        return ask(
+          'How much time do you have for each workout, including warm-up and cool-down?',
+          ['20 minutes', '30 minutes', '45 minutes', '60 minutes']
+        );
+      }
+      const availableMinutes = Number(duration[1]);
       const count = Math.min(36, (weeks ?? 8) * daysPerWeek);
       const groups = [
-        { effort: 'easy', why: 'An easy session to start the plan.' },
-        { effort: 'steady', why: 'A steady session in the plan.' },
+        { effort: 'easy', why: 'Build an aerobic base and practise consistent technique.' },
+        { effort: 'steady', why: 'Develop endurance for your goal.' },
       ];
       const first = Math.ceil(count / 2);
+      const edge = Math.min(5, Math.floor(availableMinutes / 6));
       const workouts = groups
         .map((group, index) => ({
           sessions: index === 0 ? first : count - first,
-          steps: [{ effort: group.effort, minutes: seconds / 60 }],
+          steps:
+            edge > 0
+              ? [
+                  { effort: 'easy', minutes: edge },
+                  { effort: group.effort, minutes: availableMinutes - 2 * edge },
+                  { effort: 'easy', minutes: edge },
+                ]
+              : [{ effort: group.effort, minutes: availableMinutes }],
           why: group.why,
         }))
         .filter((group) => group.sessions > 0);
-      return reply('', 'write_plan', { goal: (users[0] ?? '').slice(0, 400), daysPerWeek, workouts });
+      return reply('', 'write_plan', {
+        goal: `${(users[0] ?? '').slice(0, 400)}\n\nBuild the endurance and consistent technique needed to reach this goal. Train ${daysPerWeek} times a week for ${availableMinutes} minutes per workout, and compare your progress with retests every four weeks.`,
+        trainingPlan:
+          'First phase: build an aerobic base with easy paddling and focus on a stable posture, a clean catch and a smooth finish.\nSecond phase: develop endurance with steady paddling, keeping a warm-up and cool-down in every workout.\nStart with a baseline test to set your targets, and use retests every four weeks to adjust them.',
+        availableMinutes,
+        daysPerWeek,
+        workouts,
+      });
     }
 
     if (has('write_workouts')) {
@@ -157,20 +218,33 @@ class FakeModel implements ModelClient {
       if (!answering && text.trim().length < 12) {
         return ask('What kind of session do you want?', ['An easy steady paddle', 'Intervals with rests', 'A longer endurance session']);
       }
-      const duration = [...joined.matchAll(/(\d+)\s*(?:min|mins|minute|minutes)\b/gi)].pop();
-      return reply(
-        '',
-        'write_workouts',
-        intervals
-          ? {
-              steps: [{ effort: 'steady', minutes: 2, repeat: 5, recoveryMinutes: 1 }],
-              why: 'Five rounds of two minutes with rest between them.',
-            }
-          : {
-              steps: [{ effort: 'easy', minutes: duration ? Number(duration[1]) : 20 }],
-              why: 'An easy session that fits today.',
-            }
-      );
+      const duration = [
+        ...joined.matchAll(/(\d+)\s*(?:min|mins|minute|minutes)\b(?!\s+easy)/gi),
+      ].pop();
+      if (!duration) {
+        return ask(
+          'How much time do you have for this workout, including warm-up and cool-down?',
+          ['20 minutes', '30 minutes', '45 minutes', '60 minutes']
+        );
+      }
+      const availableMinutes = Number(duration[1]);
+      if (intervals && availableMinutes > 15) {
+        const remaining = availableMinutes - 15;
+        return reply('', 'write_workouts', {
+          availableMinutes,
+          steps: [
+            { effort: 'easy', minutes: remaining / 2 },
+            { effort: 'steady', minutes: 2, repeat: 5, recoveryMinutes: 1 },
+            { effort: 'easy', minutes: remaining / 2 },
+          ],
+          why: 'Five rounds of two minutes with rest between them.',
+        });
+      }
+      return reply('', 'write_workouts', {
+        availableMinutes,
+        steps: [{ effort: 'easy', minutes: availableMinutes }],
+        why: 'An easy session that fits today.',
+      });
     }
 
     if (!answering && text.trim().length < 12) {
@@ -239,10 +313,7 @@ class BedrockModel implements ModelClient {
     const nemotronChat = Boolean(request.coachingIntent) && modelId.includes('nemotron');
     // Bedrock enables Nemotron reasoning through reasoning_effort; high is the level that produces reasoning.
     const extra = nemotronChat
-      ? {
-          reasoning_effort:
-            request.coachingIntent === 'plan' || request.coachingIntent === 'workout' ? 'high' : 'none',
-        }
+      ? { reasoning_effort: request.disableReasoning ? 'none' : 'high' }
       : extraFields(modelId);
     const messages = toConverseMessages(request.messages);
     const response = await client.send(
