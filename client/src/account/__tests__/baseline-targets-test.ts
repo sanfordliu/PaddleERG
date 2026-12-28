@@ -349,7 +349,7 @@ test('caches baseline changes and only accepted plan changes', async () => {
     ok: true,
     headers: new Headers(),
     text: async () => '{}',
-  })) as typeof fetch;
+  })) as unknown as typeof fetch;
   await expect(accountApi.getBaseline('u1')).rejects.toThrow('Could not load your baseline.');
   expect(useCoachingCache.getState().baseline?.baselines.Kayaking).toBeDefined();
 
