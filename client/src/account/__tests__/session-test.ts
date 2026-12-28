@@ -1,5 +1,6 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useAccountStore } from '@/src/account/accountStore';
+import { useCoachingCache } from '@/src/account/coachingCache';
 import { useHistoryStore } from '@/src/account/historyStore';
 import { getEntry, mapEntries, putEntry, removeEntry } from '@/src/account/outbox';
 import { retryPending, usePendingStore } from '@/src/account/pendingStore';
@@ -96,6 +97,7 @@ beforeAll(async () => {
   // The first read runs before the mocks above exist.
   const stores = [
     useAccountStore,
+    useCoachingCache,
     useWorkoutStore,
     useTrainingStore,
     useAthleteStore,

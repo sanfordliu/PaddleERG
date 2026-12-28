@@ -39,6 +39,8 @@ interface AthleteState {
   setProfile: (partial: Partial<AthleteProfile>) => void;
   setTarget: (id: TargetMetricId, config: TargetConfig) => void;
   resetTarget: (id: TargetMetricId, sportType: StravaSportType) => void;
+  /** Show or hide a derived target while keeping the previously saved values. */
+  setDerivedTargetEnabled: (id: TargetMetricId, enabled: boolean) => void;
   setHrZones: (config: HrZonesConfig) => void;
   /** Apply suggested defaults; overwrite only non–userModified unless force. */
   applyDefaults: (sportType: StravaSportType, force?: boolean) => void;
@@ -71,7 +73,11 @@ function mergeTargets(
   for (const id of TARGET_METRIC_IDS) {
     const existing = current[id];
     if (!force && existing?.userModified) continue;
-    next[id] = { ...suggested[id], userModified: false };
+    next[id] = {
+      ...suggested[id],
+      enabled: !force && existing ? existing.enabled : suggested[id].enabled,
+      userModified: false,
+    };
   }
   return next;
 }
@@ -117,6 +123,13 @@ export const useAthleteStore = create<AthleteState>()(
 
       setTarget(id, config) {
         set({ bands: { ...get().bands, [id]: { ...config, userModified: true } } });
+      },
+
+      setDerivedTargetEnabled(id, enabled) {
+        const existing =
+          get().bands[id] ??
+          buildDefaultTargets(INITIAL_SPORT, profileInput(get().profile))[id];
+        set({ bands: { ...get().bands, [id]: { ...existing, enabled } } });
       },
 
       resetTarget(id, sportType) {

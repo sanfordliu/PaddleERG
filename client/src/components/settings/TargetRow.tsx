@@ -11,7 +11,7 @@ import {
   type TargetConfig,
   type TargetMetricId,
 } from '@/src/metrics/bands';
-import { resolveTarget } from '@/src/metrics/trainingBands';
+import { effectiveTarget, useCoachingTargets } from '@/src/account/coachingTargets';
 import { useAthleteStore } from '@/src/store/athleteStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { useTrainingStore } from '@/src/store/trainingStore';
@@ -174,7 +174,9 @@ export const TargetRow = forwardRef<HostInstance, Props>(function TargetRow(
   const resetTarget = useAthleteStore((s) => s.resetTarget);
   const sportType = useStravaStore((s) => s.sportType);
   const threshold = useTrainingStore((s) => s.bands[sportType]?.value);
-  const cfg = resolveTarget(stored, id, threshold);
+  const derived = useCoachingTargets();
+  const setDerivedEnabled = useAthleteStore((s) => s.setDerivedTargetEnabled);
+  const cfg = effectiveTarget(stored, id, threshold, derived);
   const calculated = isPaceMetric(id) && threshold != null;
   const labels = stripLabels(id, cfg);
 
@@ -186,17 +188,29 @@ export const TargetRow = forwardRef<HostInstance, Props>(function TargetRow(
       leading={<MiniBar />}
       custom={cfg.userModified}
       enabled={cfg.enabled}
-      onEnabledChange={(enabled) => setTarget(id, { ...cfg, enabled })}
+      onEnabledChange={(enabled) =>
+        derived ? setDerivedEnabled(id, enabled) : setTarget(id, { ...cfg, enabled })
+      }
       expanded={expanded}
       onToggleExpanded={onToggleExpanded}>
       {cfg.enabled ? (
         <>
-          <TargetFields
-            key={`${cfg.lo}|${cfg.hi}|${cfg.nearMargin}`}
-            id={id}
-            cfg={cfg}
-            onSave={(next) => setTarget(id, { ...cfg, ...next, enabled: true })}
-          />
+          {derived ? (
+            <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+              {derived.source === 'plan'
+                ? id === 'avgPace' || id === 'avgPower'
+                  ? 'Average across the paddling steps of your next planned workout.'
+                  : `Based on the ${derived.session?.effort} main effort of your next planned workout.`
+                : 'Based on your saved goal and current fitness.'}
+            </Text>
+          ) : (
+            <TargetFields
+              key={`${cfg.lo}|${cfg.hi}|${cfg.nearMargin}`}
+              id={id}
+              cfg={cfg}
+              onSave={(next) => setTarget(id, { ...cfg, ...next, enabled: true })}
+            />
+          )}
 
           {labels.length === 4 ? (
             <View accessible accessibilityLabel={`Color preview: ${labels.join(', ')}`}>
@@ -234,11 +248,13 @@ export const TargetRow = forwardRef<HostInstance, Props>(function TargetRow(
         </Text>
       )}
 
-      <View style={styles.actions}>
-        <Button mode="text" compact onPress={() => resetTarget(id, sportType)}>
-          {calculated ? 'Use my steady pace' : 'Use profile defaults'}
-        </Button>
-      </View>
+      {derived ? null : (
+        <View style={styles.actions}>
+          <Button mode="text" compact onPress={() => resetTarget(id, sportType)}>
+            {calculated ? 'Use my steady pace' : 'Use profile defaults'}
+          </Button>
+        </View>
+      )}
     </ExpandableRow>
   );
 });

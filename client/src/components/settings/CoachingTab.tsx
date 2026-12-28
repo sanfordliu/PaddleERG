@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
-import { Button, Switch, Text, TextInput, useTheme } from 'react-native-paper';
+import { Button, Switch, TextInput } from 'react-native-paper';
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { useAccountStore } from '@/src/account/accountStore';
 import { Notice } from '@/src/components/Notice';
@@ -9,12 +9,11 @@ import { useCoachingAiGate } from '@/src/components/coach/useCoachingAiGate';
 import { CoachingDisclaimerModal } from '@/src/components/settings/CoachingDisclaimerModal';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
 import { currentUserId, useAuthStore } from '@/src/store/authStore';
-import { apiUrl } from '@/src/strava/config';
+import { TargetsSection } from '@/src/components/settings/TargetsSection';
 import { space } from '@/src/theme';
 
-/** Free-form goal, hidden AI consent, and MCP access. */
+/** Free-form goal, targets derived from the goal and plan, and hidden AI consent. */
 export function CoachingTab() {
-  const theme = useTheme();
   const focused = useIsFocused();
   useAuthStore((s) => s.sessionUser);
   useAuthStore((s) => s.tokens);
@@ -26,22 +25,16 @@ export function CoachingTab() {
   const [available, setAvailable] = useState(false);
   /** Stored Coaching AI consent. Hidden on this screen; still loaded and kept. */
   const [consent, setConsent] = useState(false);
-  const [mcpEnabled, setMcpEnabled] = useState(false);
-  const [hasToken, setHasToken] = useState(false);
-  const [shownToken, setShownToken] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const muted = { color: theme.colors.onSurfaceVariant };
 
   const load = async () => {
     if (!userId || !live) return;
-    const [state, mcp] = await Promise.all([accountApi.getGoals(userId), accountApi.getMcp(userId)]);
+    const state = await accountApi.getGoals(userId);
     setText(state.text ?? '');
     setVersion(state.textVersion);
     setAvailable(state.ai.available);
     setConsent(state.ai.consent);
-    setMcpEnabled(mcp.enabled);
-    setHasToken(mcp.hasToken);
   };
 
   useEffect(() => {
@@ -49,14 +42,12 @@ export function CoachingTab() {
     void (async () => {
       if (!focused || !userId || !live) return;
       try {
-        const [state, mcp] = await Promise.all([accountApi.getGoals(userId), accountApi.getMcp(userId)]);
+        const state = await accountApi.getGoals(userId);
         if (!active) return;
         setText(state.text ?? '');
         setVersion(state.textVersion);
         setAvailable(state.ai.available);
         setConsent(state.ai.consent);
-        setMcpEnabled(mcp.enabled);
-        setHasToken(mcp.hasToken);
       } catch (e) {
         if (active) setNotice(e instanceof AccountRequestError ? e.message : 'Could not load coaching details.');
       }
@@ -138,66 +129,9 @@ export function CoachingTab() {
         ) : null}
       </SettingsSection>
 
-      <SettingsSection
-        title="MCP server"
-        hint="Claude and other MCP clients can use this server with a token. The in-app chat uses your sign-in instead.">
-        {userId && live ? (
-          <View style={styles.block}>
-            <Text variant="bodyMedium" style={muted}>
-              Server URL: {apiUrl('/mcp')}
-            </Text>
-            <View style={styles.row}>
-              <Text variant="bodyLarge">Allow MCP access</Text>
-              <Switch
-                value={mcpEnabled}
-                onValueChange={(value) =>
-                  void run(async () => {
-                    if (!userId) return;
-                    const next = await accountApi.putMcp(userId, value);
-                    setMcpEnabled(next.enabled);
-                  })
-                }
-                disabled={busy}
-                accessibilityLabel="Allow MCP access"
-              />
-            </View>
-            {shownToken ? (
-              <Notice message={`Copy this token now. It will not be shown again. ${shownToken}`} />
-            ) : null}
-            <Button
-              mode="contained-tonal"
-              onPress={() =>
-                void run(async () => {
-                  if (!userId) return;
-                  const created = await accountApi.createMcpToken(userId);
-                  setShownToken(created.token);
-                  setHasToken(true);
-                  setMcpEnabled(created.enabled);
-                })
-              }
-              disabled={busy}>
-              {hasToken ? 'Replace token' : 'Create token'}
-            </Button>
-            {hasToken ? (
-              <Button
-                mode="outlined"
-                onPress={() =>
-                  void run(async () => {
-                    if (!userId) return;
-                    await accountApi.revokeMcpToken(userId);
-                    setHasToken(false);
-                    setShownToken(null);
-                  })
-                }
-                disabled={busy}>
-                Revoke token
-              </Button>
-            ) : null}
-          </View>
-        ) : (
-          <Notice message="Sign in to manage MCP access." />
-        )}
-      </SettingsSection>
+      <TargetsSection
+        onCreatePlan={userId && live && available ? () => gate.request('plan') : undefined}
+      />
 
       <CoachingDisclaimerModal
         visible={gate.visible}
@@ -211,6 +145,5 @@ export function CoachingTab() {
 
 const styles = StyleSheet.create({
   block: { gap: space.md, marginHorizontal: space.md },
-  row: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', gap: space.md },
   hidden: { display: 'none', height: 0, width: 0, overflow: 'hidden', opacity: 0 },
 });

@@ -1,5 +1,8 @@
 import { AppState } from 'react-native';
 import { useAccountStore } from '@/src/account/accountStore';
+import { clearCoachingCache, useCoachingCache } from '@/src/account/coachingCache';
+import { currentCoachingTargets, effectiveTarget, refreshCoachingTargets } from '@/src/account/coachingTargets';
+import { TARGET_METRIC_IDS } from '@/src/metrics/bands';
 import { syncBands } from '@/src/account/bandSync';
 import { watchLibraryAccount } from '@/src/account/libraryAccount';
 import { resetDocumentSync, syncAccountDocuments } from '@/src/account/settingsSync';
@@ -36,8 +39,17 @@ export function currentDetails(
   sportType: StravaSportType,
   effortRating: number | null
 ): WorkoutDetails {
-  const { profile, hrZones, bands: targets } = useAthleteStore.getState();
+  const { profile, hrZones, bands: storedTargets } = useAthleteStore.getState();
   const { bands } = useTrainingStore.getState();
+  const derived = currentCoachingTargets(sportType);
+  const targets = derived
+    ? Object.fromEntries(
+        TARGET_METRIC_IDS.map((id) => [
+          id,
+          effectiveTarget(storedTargets[id], id, bands[sportType]?.value, derived),
+        ])
+      )
+    : storedTargets;
   return {
     sportType,
     effortRating,
@@ -199,6 +211,7 @@ export async function deleteWorkout(id: string, userId: string): Promise<void> {
 function resume(): void {
   void useAccountStore.getState().check();
   void sendPending();
+  void refreshCoachingTargets();
 }
 
 const tokensLoaded = () =>
@@ -235,7 +248,14 @@ export async function startAccount(): Promise<void> {
   });
   void useAuthStore.getState().hydrate();
   await Promise.all([
-    ...[useAccountStore, useWorkoutStore, useTrainingStore, useAthleteStore, useWorkoutLibraryStore].map(
+    ...[
+      useAccountStore,
+      useWorkoutStore,
+      useTrainingStore,
+      useAthleteStore,
+      useWorkoutLibraryStore,
+      useCoachingCache,
+    ].map(
       hydrated
     ),
     tokensLoaded(),
@@ -252,9 +272,12 @@ export async function startAccount(): Promise<void> {
     reconcile();
     void sendPending();
     const user = currentUserId();
+    const cachedUser = useCoachingCache.getState().userId;
+    if (cachedUser && cachedUser !== user) clearCoachingCache();
     if (user && useAccountStore.getState().live) {
       void syncBands(user);
       void syncAccountDocuments(user);
+      void refreshCoachingTargets(user);
     }
   };
   useAccountStore.subscribe((next, prev) => {

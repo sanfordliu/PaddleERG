@@ -5,6 +5,7 @@ import type {
   UploadStatus,
   WorkoutUpload,
 } from '@/src/account/types';
+import { clearCoachingCache, rememberCoaching } from '@/src/account/coachingCache';
 import { AuthApiError, fetchAuthMe } from '@/src/auth/api';
 import { currentUserId, ensureWebSessionFresh, useAuthStore } from '@/src/store/authStore';
 import { apiUrl } from '@/src/strava/config';
@@ -152,6 +153,21 @@ export async function fetchStorageLive(): Promise<boolean> {
 }
 
 const workoutPath = (id: string) => `/workouts/${encodeURIComponent(id)}`;
+let coachingSequence = 0;
+let appliedGoal = 0;
+let appliedPlan = 0;
+
+function rememberGoal(userId: string, seq: number, goal: string | null) {
+  if (seq < appliedGoal) return;
+  appliedGoal = seq;
+  rememberCoaching(userId, { goal });
+}
+
+function rememberPlan(userId: string, seq: number, plan: import('@/src/account/plan').PlanState | null) {
+  if (seq < appliedPlan) return;
+  appliedPlan = seq;
+  rememberCoaching(userId, { plan });
+}
 
 export const accountApi = {
   start: (userId: string, id: string, upload: WorkoutUpload) =>
@@ -224,15 +240,27 @@ export const accountApi = {
     }>(userId, '/ai'),
   putAiConsent: (userId: string, enabled: boolean) =>
     request<{ consent: boolean }>(userId, '/ai/consent', 'PUT', { enabled }),
-  deleteAi: (userId: string) => request<void>(userId, '/ai', 'DELETE'),
+  deleteAi: async (userId: string) => {
+    await request<void>(userId, '/ai', 'DELETE');
+    appliedGoal = appliedPlan = ++coachingSequence;
+    if (currentUserId() === userId) clearCoachingCache();
+  },
 
-  getGoals: (userId: string) => request<import('@/src/account/goals').GoalsState>(userId, '/goals'),
-  putGoals: (userId: string, body: { text: string; version: number | null }) =>
-    request<{
+  getGoals: async (userId: string) => {
+    const seq = ++coachingSequence;
+    const result = await request<import('@/src/account/goals').GoalsState>(userId, '/goals');
+    rememberGoal(userId, seq, result.text ?? null);
+    return result;
+  },
+  putGoals: async (userId: string, body: { text: string; version: number | null }) => {
+    const result = await request<{
       text: string | null;
       version: number;
       updatedAt: number;
-    }>(userId, '/goals', 'PUT', body),
+    }>(userId, '/goals', 'PUT', body);
+    rememberGoal(userId, ++coachingSequence, result.text ?? null);
+    return result;
+  },
   getSafety: (userId: string) => request<{ acknowledged: boolean }>(userId, '/safety'),
   putSafety: (userId: string) =>
     request<{ acknowledged: boolean }>(userId, '/safety', 'PUT', { acknowledged: true }),
@@ -252,12 +280,34 @@ export const accountApi = {
       id: string;
       workout: import('@paddleerg/shared').StructuredWorkout;
     }>(userId, '/ai/workouts/save', 'POST', {}),
-  getPlan: (userId: string) =>
-    request<{ plan: import('@/src/account/plan').PlanState | null }>(userId, '/plan'),
-  acceptPlan: (userId: string) =>
-    request<{ plan: import('@/src/account/plan').PlanState }>(userId, '/plan/accept', 'POST', {}),
-  advancePlan: (userId: string, sessionId: string) =>
-    request<{ plan: import('@/src/account/plan').PlanState }>(userId, '/plan/advance', 'POST', { sessionId }),
+  getPlan: async (userId: string) => {
+    const seq = ++coachingSequence;
+    const result = await request<{ plan: import('@/src/account/plan').PlanState | null }>(userId, '/plan');
+    rememberPlan(userId, seq, result.plan ?? null);
+    return result;
+  },
+  acceptPlan: async (userId: string) => {
+    const result = await request<{ plan: import('@/src/account/plan').PlanState }>(
+      userId,
+      '/plan/accept',
+      'POST',
+      {}
+    );
+    const seq = ++coachingSequence;
+    rememberPlan(userId, seq, result.plan ?? null);
+    if (result.plan) rememberGoal(userId, seq, result.plan.goal);
+    return result;
+  },
+  advancePlan: async (userId: string, sessionId: string) => {
+    const result = await request<{ plan: import('@/src/account/plan').PlanState }>(
+      userId,
+      '/plan/advance',
+      'POST',
+      { sessionId }
+    );
+    rememberPlan(userId, ++coachingSequence, result.plan);
+    return result;
+  },
   chooseTodayWorkout: (
     userId: string,
     body: {
@@ -283,11 +333,25 @@ export const accountApi = {
     }>(userId, '/ai/workouts/today', 'POST', body, 15_000),
 
   getMcp: (userId: string) =>
-    request<{ enabled: boolean; hasToken: boolean; createdAt: number | null; path: string }>(userId, '/mcp'),
+    request<{
+      enabled: boolean;
+      hasToken: boolean;
+      canRevealToken?: boolean;
+      createdAt: number | null;
+      path: string;
+    }>(userId, '/mcp'),
   putMcp: (userId: string, enabled: boolean) =>
-    request<{ enabled: boolean; hasToken: boolean; createdAt: number | null; path: string }>(userId, '/mcp', 'PUT', {
+    request<{
+      enabled: boolean;
+      hasToken: boolean;
+      canRevealToken?: boolean;
+      createdAt: number | null;
+      path: string;
+    }>(userId, '/mcp', 'PUT', {
       enabled,
     }),
+  revealMcpToken: (userId: string) =>
+    request<{ token: string }>(userId, '/mcp/token/reveal', 'POST', {}),
   createMcpToken: (userId: string) =>
     request<{ token: string; enabled: boolean; hasToken: boolean; createdAt: number | null; path: string }>(
       userId,
