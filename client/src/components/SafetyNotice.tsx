@@ -11,10 +11,25 @@ export function SafetyNotice() {
   const visible = useSafetyGate((s) => s.visible);
   const confirm = useSafetyGate((s) => s.confirm);
   const cancel = useSafetyGate((s) => s.cancel);
+  const test = useSafetyGate((s) => s.test);
 
   return (
     <AppModal visible={visible} title="Before you start" onClose={cancel} closeAccessibilityLabel="Close safety notice">
       <View style={styles.content}>
+        {test ? (
+          <View style={{ gap: space.sm }}>
+            <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
+              {test === 'standard'
+                ? 'This 16-minute test includes a 4-minute best effort. Do not pause during those 4 minutes.'
+                : 'This gentle 16-minute test has three progressive stages. Keep every stage controlled.'}
+            </Text>
+            <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
+              Use the same ergometer and resistance for later tests. If you switch sides, use the
+              same switching pattern each time. Skip the test if you are ill, injured or have been
+              told to avoid hard exercise.
+            </Text>
+          </View>
+        ) : null}
         <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
           {SAFETY_NOTICE}
         </Text>

@@ -50,8 +50,14 @@ export function currentDetails(
         ])
       )
     : storedTargets;
+  // A planned workout is recorded under the sport of its plan.
+  const session = useWorkoutStore.getState();
+  const plannedSport = session.intervalRun?.workout.coaching?.sport;
+  const plannedBaseline = plannedSport
+    ? useCoachingCache.getState().baseline?.baselines[plannedSport]
+    : null;
   return {
-    sportType,
+    sportType: plannedSport ?? sportType,
     effortRating,
     context: {
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone ?? null,
@@ -59,7 +65,11 @@ export function currentDetails(
       bands: {
         version: 1,
         maxHrBpm: resolveMaxHr(hrZones, profile.birthYear, bands.maxHr),
-        thresholdPaceSecondsPer500m: bands[sportType]?.value ?? null,
+        thresholdPaceSecondsPer500m: plannedSport
+          ? plannedBaseline
+            ? Math.round(500 / plannedBaseline.thresholdSpeed)
+            : null
+          : (bands[sportType]?.value ?? null),
         hrZones,
         targets,
       },
@@ -225,7 +235,10 @@ const tokensLoaded = () =>
   });
 
 const hydrated = (store: {
-  persist: { hasHydrated: () => boolean; onFinishHydration: (done: () => void) => () => void };
+  persist: {
+    hasHydrated: () => boolean;
+    onFinishHydration: (done: () => void) => () => void;
+  };
 }) =>
   store.persist.hasHydrated()
     ? Promise.resolve()
@@ -244,6 +257,10 @@ export async function startAccount(): Promise<void> {
     onConfirmed(pending, owner) {
       useWorkoutStore.getState().markSaved(pending.id, 'account');
       useHistoryStore.getState().add(owner, pending.workout);
+      const calculated = pending.workout.calculated;
+      if (calculated && 'coached' in calculated && calculated.coached) {
+        void refreshCoachingTargets(owner, true);
+      }
     },
   });
   void useAuthStore.getState().hydrate();

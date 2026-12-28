@@ -170,6 +170,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         recentTraining: training.model.recentTraining,
         allowedLoad: training.model.allowedLoad,
         thresholdPaceSecondsPer500m: training.load.thresholdPaceSecondsPer500m ?? null,
+        baseline: training.model.baseline ?? null,
       },
     };
     if (body.intent === 'plan') {

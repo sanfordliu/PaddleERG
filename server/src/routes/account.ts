@@ -7,7 +7,15 @@ import { isAiConfigured } from '../ai/config';
 import { putSafety, readGoalsState, readSafety, saveGoalText } from '../ai/goals';
 import { goalTextBody, safetyBody } from '../ai/goalsSchema';
 import { chatBody, takeChatTurn } from '../ai/chat';
-import { acceptPlan, advancePlan, readAcceptedPlan } from '../ai/plan';
+import { acceptPlan, advancePlan, changePlanBaseline, readAcceptedPlan } from '../ai/plan';
+import {
+  changeBaseline,
+  forgetBaselineWorkout,
+  processBaselineWorkout,
+  readBaselineView,
+  updateBaselineWorkout,
+} from '../ai/baseline';
+
 import { saveProposedWorkout } from '../ai/proposedWorkout';
 import { chooseTodayWorkout } from '../ai/today';
 import { chooseTodayBody } from '../ai/todaySchema';
@@ -42,6 +50,39 @@ import {
 } from '../account/store';
 import { guardBrowserMutations } from '../http/browserMutations';
 import { createMcpToken, readMcpPrefs, revealMcpToken, revokeMcpToken, setMcpEnabled } from '../mcp/tokens';
+
+const baselineSport = z.enum(['StandUpPaddling', 'Rowing', 'Canoeing', 'Kayaking']);
+const baselineAction = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('confirm'),
+    workoutId: z.string().min(1).max(64),
+    feedback: z
+      .strictObject({
+        bestEffort: z.boolean().optional(),
+        conversational: z.boolean().optional(),
+        conversationalStage: z.number().int().min(-1).max(2).optional(),
+      })
+      .optional(),
+  }),
+  z.strictObject({
+    action: z.literal('dismiss'),
+    workoutId: z.string().min(1).max(64),
+  }),
+  z.strictObject({ action: z.literal('undo'), sport: baselineSport }),
+  z.strictObject({
+    action: z.literal('accept-adjustment'),
+    sport: baselineSport,
+  }),
+  z.strictObject({
+    action: z.literal('decline-adjustment'),
+    sport: baselineSport,
+  }),
+  z.strictObject({
+    action: z.literal('feedback'),
+    workoutId: z.string().min(1).max(64),
+    feedback: z.enum(['easier', 'expected', 'harder', 'tired']).nullable(),
+  }),
+]);
 
 export interface AccountRateLimits {
   /** Before sign-in is checked, per address and minute. */
@@ -262,6 +303,12 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     const id = workoutId(req);
     const { uploadId } = parse(completeUpload, req.body);
     await getAccountStore().completeUpload(userOf(res), id, uploadId);
+    try {
+      await processBaselineWorkout(userOf(res), id);
+    } catch (error) {
+      // The workout is saved. Coached workouts are picked up again when the baseline is read.
+      logFailure(req, error);
+    }
     res.json({ status: 'complete' });
   });
 
@@ -277,12 +324,25 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.patch('/workouts/:id', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const id = workoutId(req);
     const changes = parse(workoutChanges, req.body);
-    res.json(await getAccountStore().updateWorkout(userOf(res), id, changes));
+    const updated = await getAccountStore().updateWorkout(userOf(res), id, changes);
+    await updateBaselineWorkout(userOf(res), id, changes);
+    res.json(updated);
   });
 
   router.delete('/workouts/:id', costly, async (req, res) => {
-    await getAccountStore().deleteWorkout(userOf(res), workoutId(req));
+    const id = workoutId(req);
+    await getAccountStore().deleteWorkout(userOf(res), id);
+    await forgetBaselineWorkout(userOf(res), id);
     res.status(204).end();
+  });
+
+  router.get('/baseline', async (_req, res) => {
+    res.json(await readBaselineView(userOf(res)));
+  });
+
+  router.post('/baseline', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const input = parse(baselineAction, req.body);
+    res.json(await changeBaseline(userOf(res), input));
   });
 
   router.get('/settings', async (_req, res) => {
@@ -389,10 +449,13 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   });
 
   router.get('/strava', async (_req, res) => {
-    const tokens = await getAccountStore().readStravaTokens<{ athlete?: { id?: number } }>(
-      userOf(res),
-    );
-    res.json({ connected: Boolean(tokens), athleteId: tokens?.athlete?.id ?? null });
+    const tokens = await getAccountStore().readStravaTokens<{
+      athlete?: { id?: number };
+    }>(userOf(res));
+    res.json({
+      connected: Boolean(tokens),
+      athleteId: tokens?.athlete?.id ?? null,
+    });
   });
   router.delete('/strava', costly, async (_req, res) => {
     await getAccountStore().clearStravaTokens(userOf(res));
@@ -466,6 +529,18 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.post('/plan/advance', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
     const input = parse(z.strictObject({ sessionId: z.string().min(8).max(64) }), req.body);
     res.json({ plan: await advancePlan(userOf(res), input.sessionId) });
+  });
+  router.post('/plan/baseline', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const input = parse(
+      z.strictObject({
+        action: z.enum(['skip', 'gentle', 'standard', 'retest']),
+        proposed: z.boolean().optional(),
+      }),
+      req.body
+    );
+    res.json({
+      plan: await changePlanBaseline(userOf(res), input.action, input.proposed === true),
+    });
   });
   router.post('/ai/workouts/save', costly, body(ACCOUNT_LIMITS.smallBody), async (_req, res) => {
     res.json(await saveProposedWorkout(userOf(res)));

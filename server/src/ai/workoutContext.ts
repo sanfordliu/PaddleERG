@@ -5,7 +5,12 @@ import {
   NEW_USER_WORKOUTS,
   SESSION_LENGTH_HEADROOM,
   WEEKLY_TIME_HEADROOM,
+  allBaselineTargets,
   draftIntensity,
+  isBaselineSport,
+  nextRetestAt,
+  thresholdPaceOf,
+  type BaselineSport,
   type AiWorkoutDraft,
   type BestEffortDuration,
   type Feeling,
@@ -14,7 +19,14 @@ import {
   type OtherTraining,
   usualStrokeRateSpm,
 } from '@paddleerg/shared';
-import { getAccountStore, PROFILE_KEY, SETTINGS_KEY, TRAINING_KEY } from '../account/store';
+import {
+  getAccountStore,
+  BASELINE_KEY,
+  PROFILE_KEY,
+  SETTINGS_KEY,
+  TRAINING_KEY,
+} from '../account/store';
+import type { BaselineState } from './baseline';
 import { readGoalText } from './goalText';
 import { ageRangeFromBirthYear } from './known';
 
@@ -52,6 +64,7 @@ export interface WorkoutModelContext {
   recentTraining: RecentTrainingSummary[];
   allowedLoad: AllowedLoad;
   feeling: Feeling;
+  baseline?: Record<string, unknown> | null;
 }
 
 export interface WorkoutBuildContext {
@@ -77,7 +90,10 @@ function readMaxHr(profileDoc: unknown): {
 } {
   const data = profileDoc as
     | {
-        profile?: { maxHeartRate?: { bpm?: unknown; source?: unknown }; birthYear?: unknown };
+        profile?: {
+          maxHeartRate?: { bpm?: unknown; source?: unknown };
+          birthYear?: unknown;
+        };
         hrZones?: { maxHr?: unknown };
       }
     | undefined;
@@ -109,8 +125,15 @@ function isHardSession(
   },
   maxHr: number | null
 ): boolean {
-  const effort = (workout.calculated as { effort?: { even?: boolean; sustainedHr?: number | null; activeSeconds?: number } } | null)
-    ?.effort;
+  const effort = (
+    workout.calculated as {
+      effort?: {
+        even?: boolean;
+        sustainedHr?: number | null;
+        activeSeconds?: number;
+      };
+    } | null
+  )?.effort;
   const seconds = effort?.activeSeconds ?? workout.summary.activeSeconds;
   if (!effort?.even || seconds < 600 || seconds > 3600) return false;
   if ((workout.effortRating ?? 0) >= 7) return true;
@@ -196,29 +219,44 @@ export async function loadWorkoutBuildContext(
   otherTraining: OtherTraining = 'none'
 ): Promise<WorkoutBuildContext> {
   const store = getAccountStore();
-  const [profileDoc, settingsDoc, trainingDoc, goalText, recent] = await Promise.all([
+  const [profileDoc, settingsDoc, trainingDoc, goalText, recent, baselineDoc] = await Promise.all([
     store.getJsonDocument(userId, PROFILE_KEY),
     store.getJsonDocument(userId, SETTINGS_KEY),
     store.getJsonDocument(userId, TRAINING_KEY),
     readGoalText(userId),
     listRecent(userId, now),
+    store.getJsonDocument(userId, BASELINE_KEY),
   ]);
   const goals = goalText.text ? { text: goalText.text } : null;
   const settings = settingsDoc?.data as { stravaSportType?: unknown } | undefined;
   const sport = asSport(settings?.stravaSportType);
-  const threshold = readThreshold(trainingDoc?.data, sport);
+  const baselineState = baselineDoc?.data as Partial<BaselineState> | undefined;
+  const baselineSport: BaselineSport = isBaselineSport(sport) ? sport : 'StandUpPaddling';
+  const baseline = baselineState?.baselines?.[baselineSport] ?? null;
+  const threshold = baseline ? thresholdPaceOf(baseline) : readThreshold(trainingDoc?.data, sport);
+  const baselineHard = new Set((baselineState?.hard ?? []).map((h) => h.workoutId));
   const maxHr = readMaxHr(profileDoc?.data);
   const profile = (profileDoc?.data as { profile?: { birthYear?: unknown } } | undefined)?.profile;
   const history: LoadHistorySession[] = recent.map((workout) => ({
     startedAt: workout.summary.startedAt,
     activeSeconds: workout.summary.activeSeconds,
     distanceMeters: workout.summary.distanceMeters,
-    hard: isHardSession(workout, maxHr.bpm),
+    hard: baselineHard.has(workout.id) || isHardSession(workout, maxHr.bpm),
   }));
+  const best = bestPaces(recent);
+  if (baseline && baseline.protocol === 'standard' && !baseline.cautious) {
+    // Extend the 4-minute result to durations the athlete has not recorded yet.
+    for (const duration of BEST_EFFORT_DURATIONS) {
+      const speed =
+        duration <= 240 ? baseline.referenceSpeed : baseline.thresholdSpeed * (1 + 40 / duration);
+      const pace = Math.round(500 / speed);
+      if (best[duration] == null || pace < best[duration]!) best[duration] = pace;
+    }
+  }
   const load: LoadContext = {
     now,
     history,
-    bestPaceSecondsPer500m: bestPaces(recent),
+    bestPaceSecondsPer500m: best,
     thresholdPaceSecondsPer500m: threshold,
     usualStrokeRateSpm: usualStrokeRateSpm(recent.map((workout) => workout.summary.averageStrokeRateSpm)),
     feeling,
@@ -248,11 +286,32 @@ export async function loadWorkoutBuildContext(
         daysAgo: Math.max(0, Math.round((now - workout.summary.startedAt) / DAY_MS)),
         activeMinutes: Math.round(workout.summary.activeSeconds / 60),
         distanceMeters: workout.summary.distanceMeters,
-        hard: isHardSession(workout, maxHr.bpm),
+        hard: baselineHard.has(workout.id) || isHardSession(workout, maxHr.bpm),
         sport: workout.summary.sportType,
       })),
       allowedLoad: allowedLoad(history, now),
       feeling,
+      baseline: baseline
+        ? {
+            sport: baseline.sport,
+            test:
+              baseline.protocol === 'beginner' ? 'gentle submaximal test' : '4-minute best effort',
+            daysAgo: Math.max(0, Math.floor((now - baseline.testedAt) / DAY_MS)),
+            retestInDays: Math.max(0, Math.ceil((nextRetestAt(baseline) - now) / DAY_MS)),
+            provisional: baseline.provisional,
+            targets: allBaselineTargets(baseline),
+            recentAdjustments: (baselineState?.history?.[baselineSport] ?? [])
+              .slice(-3)
+              .map((h) => h.reason),
+            recentFeedback: (baselineState?.training ?? [])
+              .filter((w) => w.sport === baselineSport && w.feedback != null)
+              .slice(-5)
+              .map((w) => ({
+                daysAgo: Math.max(0, Math.floor((now - w.startedAt) / DAY_MS)),
+                feedback: w.feedback,
+              })),
+          }
+        : null,
     },
   };
 }

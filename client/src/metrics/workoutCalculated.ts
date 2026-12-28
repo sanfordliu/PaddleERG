@@ -32,6 +32,8 @@ export interface WorkoutCalculated {
   effort: WorkoutEffort;
   timeInBand: TimeInBand;
   sessionLoad: SessionLoad;
+  /** The workout belongs to a plan with baseline testing. */
+  coached?: boolean;
 }
 
 export interface WorkoutBands {

@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { isBaselineTest } from '@paddleerg/shared';
 import { usePlanFollow } from '@/src/account/planFollow';
 import { useSafetyGate } from '@/src/safety/gate';
 import { useWorkoutStore } from '@/src/store/workoutStore';
@@ -21,12 +22,15 @@ export function useStartWorkout(): {
   return {
     blocked: !idle || leadIn ? 'session' : !connected ? 'erg' : null,
     start: (workout, planSessionId) => {
-      void useSafetyGate.getState().requestStart(() => {
-        usePlanFollow.getState().setSessionId(planSessionId ?? null);
-        primeCues();
-        startStructuredWorkout(workout);
-        openLive();
-      });
+      void useSafetyGate.getState().requestStart(
+        () => {
+          usePlanFollow.getState().setSessionId(planSessionId ?? null);
+          primeCues();
+          startStructuredWorkout(workout);
+          openLive();
+        },
+        isBaselineTest(workout) ? workout.coaching?.test : undefined
+      );
     },
     startFreePaddle: () => {
       void useSafetyGate.getState().requestStart(() => {

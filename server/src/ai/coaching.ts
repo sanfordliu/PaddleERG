@@ -322,7 +322,9 @@ export function coachingTools(intent: ChatIntent, allowDistance = false): ModelT
 }
 
 const PURPOSES: Record<ChatIntent, string> = {
-  plan: `This chat is Plan with AI. Help the athlete create or revise a training plan using write_plan. Before creating a new plan, find out the athlete's goal, timeframe, and weekly training frequency if they are unknown. If the athlete has no set date, choose a suitable starting length. A plan holds up to ${PLAN_LIMITS.sessions} sessions. Use the current plan when the athlete refers to it, and create a new plan when the athlete starts a different goal. Accepting a plan also saves its goal.`,
+  plan: `This chat is Plan with AI. Help the athlete create or revise a training plan using write_plan. Before creating a new plan, find out the athlete's goal, timeframe, and weekly training frequency if they are unknown. If the athlete has no set date, choose a suitable starting length. A plan holds up to ${PLAN_LIMITS.sessions} sessions. Use the current plan when the athlete refers to it, and create a new plan when the athlete starts a different goal. Accepting a plan also saves its goal.
+
+Write the complete sequence of training sessions for the plan. When the athlete has no baseline from the last four weeks for their sport, the app replaces the first session with a 16-minute baseline test (a 4-minute best effort, or a gentler progressive test for beginners) and makes the second session an easy recovery workout. A recent baseline is reused. The app also replaces the last session of every four weeks with a 16-minute retest and makes the session before it easy. These replacements preserve the number of sessions. Use the baseline and recent results in the athlete context to choose suitable workouts. Before a baseline exists, describe workouts by effort. Keep the first weeks to sessions of roughly 16 to 20 minutes and increase duration gradually. Beginners train with easy and steady efforts until they complete the 4-minute test. Leave 48 hours between hard sessions.`,
   workout: `This chat is Create workout with AI. Help the athlete create or revise one workout using write_workouts. Saving adds it to the athlete's account library, where saved workouts are stored with their activity history.`,
   goal: `This chat is Set goal with AI. Help the athlete express a training goal. Use write_goals when the athlete states a goal to save or agrees to a goal you drafted. Saving replaces their previous goal.`,
 };
@@ -449,7 +451,11 @@ export function planForModel(plan: PlanView | null): Record<string, unknown> | n
 
 /** A short result for the model to check the proposal against the athlete's request. */
 export function planSummary(plan: PlanView): Record<string, unknown> {
-  const groups: { fromSession: number; toSession: number; totalMinutes: number | null }[] = [];
+  const groups: {
+    fromSession: number;
+    toSession: number;
+    totalMinutes: number | null;
+  }[] = [];
   plan.sessions.forEach((session, index) => {
     const totalMinutes = minutes(session.workout);
     const last = groups[groups.length - 1];
@@ -463,6 +469,14 @@ export function planSummary(plan: PlanView): Record<string, unknown> {
     daysPerWeek: plan.daysPerWeek,
     sessionCount: plan.sessionCount,
     durations: groups,
+    ...(plan.sport
+      ? {
+          baselineTests: plan.sessions.flatMap((session, index) =>
+            session.workout.coaching?.test ? [{ session: index + 1, name: session.name }] : []
+          ),
+          ...(plan.baseline ? { baseline: 'Reusing the athlete’s recent baseline.' } : {}),
+        }
+      : {}),
   };
 }
 
@@ -507,7 +521,11 @@ export async function proposePlan(userId: string, input: unknown, threshold: num
           throw invalid(`A plan can contain at most ${PLAN_LIMITS.sessions} sessions.`);
         }
         const draft = normalizeDraft(item.draft ?? item);
-        const converted = convertAiDraft(draft, { id: 'plancheck1', thresholdPaceSecondsPer500m: threshold });
+        const converted = convertAiDraft(draft, {
+          id: 'plancheck1',
+          thresholdPaceSecondsPer500m: threshold,
+          allowPendingDistance: true,
+        });
         if (!converted.ok) throw invalid(conversionError(converted.errors, draft, threshold));
         for (let i = 0; i < sessions; i++) cycle.push(converted.draft);
       } catch (error) {
@@ -550,7 +568,11 @@ export async function proposePlan(userId: string, input: unknown, threshold: num
         const path = `schedule[${groupIndex}].workouts[${index}]`;
         try {
           const draft = normalizeDraft(item.draft ?? item);
-          const converted = convertAiDraft(draft, { id: 'plancheck1', thresholdPaceSecondsPer500m: threshold });
+          const converted = convertAiDraft(draft, {
+            id: 'plancheck1',
+            thresholdPaceSecondsPer500m: threshold,
+            allowPendingDistance: true,
+          });
           if (!converted.ok) throw invalid(conversionError(converted.errors, draft, threshold));
           checked.push(converted.draft);
         } catch (error) {

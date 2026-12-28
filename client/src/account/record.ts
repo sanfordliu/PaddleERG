@@ -140,7 +140,7 @@ export function toUpload(workout: SavedWorkout): WorkoutUpload {
     effortRating: workout.effortRating,
     notes: null,
     excludedFromBands: false,
-    calculated,
+    calculated: structured?.workout.coaching ? { ...calculated, coached: true } : calculated,
     detail: {
       pauses: [...thin(workout.pauses, MAX_PAUSES)],
       structured: structured ?? null,

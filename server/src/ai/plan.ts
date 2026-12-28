@@ -1,15 +1,31 @@
 import { randomUUID } from 'crypto';
 import {
+  aiWorkoutName,
+  allBaselineTargets,
+  baselineTargets,
+  baselineWorkout,
   checkLoadLimits,
   convertAiDraft,
+  draftIntensity,
+  isBaselineSport,
+  nextRetestAt,
+  thresholdPaceOf,
   workoutTotals,
   type AiWorkoutDraft,
+  type Baseline,
+  type BaselineProtocol,
+  type BaselineSport,
   type StructuredWorkout,
 } from '@paddleerg/shared';
 import { AccountError } from '../account/errors';
-import { getAccountStore, GOAL_PLAN_KEY } from '../account/store';
+import { getAccountStore, GOAL_PLAN_KEY, PROFILE_KEY } from '../account/store';
+import { readBaselineState, recentBaseline, refreshBaselines } from './baseline';
 import { writeGoalText, readGoalText } from './goalText';
-import { intensityForDraft, loadWorkoutBuildContext } from './workoutContext';
+import {
+  intensityForDraft,
+  loadWorkoutBuildContext,
+  type WorkoutBuildContext,
+} from './workoutContext';
 
 export const PLAN_LIMITS = {
   sessions: 36,
@@ -20,6 +36,10 @@ export interface StoredPlanSession {
   id: string;
   draft: AiWorkoutDraft;
   workout: StructuredWorkout;
+  /** Training workout that a baseline test replaced, restored when the athlete skips the test. */
+  original?: AiWorkoutDraft;
+  /** Training workout made easy for recovery or to prepare for a test. */
+  beforeEasy?: AiWorkoutDraft;
 }
 
 export interface StoredPlan {
@@ -30,6 +50,14 @@ export interface StoredPlan {
   sessions: StoredPlanSession[];
   nextIndex: number;
   thresholdPaceSecondsPer500m: number | null;
+  /** Sport and baseline revision of plans that use baseline testing. */
+  sport?: BaselineSport;
+  baselineRevision?: string;
+  skippedBaseline?: boolean;
+  /** An older baseline that this plan does not use until the athlete completes a new test. */
+  staleBaseline?: string;
+  /** After skipping a due retest, wait before scheduling another one. */
+  deferredRetestUntil?: number;
   /** A replacement for an accepted plan. The accepted plan stays active until this one is accepted. */
   pending?: StoredPlan;
 }
@@ -61,6 +89,9 @@ export interface PlanView {
   sessions: PlanSessionView[];
   version: number;
   updatedAt: number;
+  sport?: BaselineSport;
+  baseline?: Baseline | null;
+  skippedBaseline?: boolean;
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
@@ -90,6 +121,8 @@ function storedPlan(data: unknown, includePending = true): StoredPlan | null {
       id: session.id,
       draft: session.draft as AiWorkoutDraft,
       workout: session.workout as StructuredWorkout,
+      ...(session.original ? { original: session.original as AiWorkoutDraft } : {}),
+      ...(session.beforeEasy ? { beforeEasy: session.beforeEasy as AiWorkoutDraft } : {}),
     });
   }
   const nextIndex =
@@ -107,6 +140,13 @@ function storedPlan(data: unknown, includePending = true): StoredPlan | null {
     nextIndex,
     thresholdPaceSecondsPer500m:
       typeof raw.thresholdPaceSecondsPer500m === 'number' ? raw.thresholdPaceSecondsPer500m : null,
+    ...(isBaselineSport(raw.sport) ? { sport: raw.sport } : {}),
+    ...(typeof raw.baselineRevision === 'string' ? { baselineRevision: raw.baselineRevision } : {}),
+    ...(raw.skippedBaseline === true ? { skippedBaseline: true } : {}),
+    ...(typeof raw.staleBaseline === 'string' ? { staleBaseline: raw.staleBaseline } : {}),
+    ...(typeof raw.deferredRetestUntil === 'number'
+      ? { deferredRetestUntil: raw.deferredRetestUntil }
+      : {}),
   };
 }
 
@@ -132,7 +172,8 @@ function viewOf(
   version: number,
   updatedAt: number,
   pacesUpdated: boolean,
-  previousThreshold: number | null
+  previousThreshold: number | null,
+  baseline?: Baseline | null
 ): PlanView {
   return {
     accepted: plan.accepted,
@@ -153,14 +194,188 @@ function viewOf(
     })),
     version,
     updatedAt,
+    ...(plan.sport
+      ? {
+          sport: plan.sport,
+          ...(baseline !== undefined ? { baseline } : {}),
+          skippedBaseline: plan.skippedBaseline === true,
+        }
+      : {}),
   };
+}
+
+function revisionOf(baseline: Baseline | null | undefined): string {
+  if (!baseline) return 'none';
+  return JSON.stringify([
+    baseline.workoutId,
+    baseline.protocol,
+    baseline.thresholdSpeed,
+    baseline.powerWatts,
+    baseline.easySpm,
+    baseline.testSpm,
+    baseline.spmAdjustments,
+  ]);
+}
+
+/** Converts a training session for a plan tied to a sport. */
+function personalizedSession(
+  session: StoredPlanSession,
+  sport: BaselineSport,
+  baseline: Baseline | null
+): StoredPlanSession {
+  if (session.workout.coaching?.test) return session;
+  const threshold = baseline ? thresholdPaceOf(baseline) : null;
+  const result = convertAiDraft(session.draft, {
+    id: session.id,
+    thresholdPaceSecondsPer500m: threshold,
+    allowPendingDistance: true,
+  });
+  if (!result.ok) return session;
+  const targets = baseline ? allBaselineTargets(baseline) : {};
+  const workout: StructuredWorkout = {
+    ...result.workout,
+    blocks: result.workout.blocks.map((block, b) => ({
+      ...block,
+      steps: block.steps.map((step, s) => {
+        const effort = result.draft.blocks[b].steps[s].effort;
+        if (effort === 'rest') return step;
+        const target = baseline ? baselineTargets(baseline, effort) : null;
+        return {
+          ...step,
+          target: target ? { type: 'pace' as const, secondsPer500m: target.planPace } : null,
+        };
+      }),
+    })),
+    coaching: {
+      sport,
+      efforts: result.draft.blocks.flatMap((block) => block.steps.map((step) => step.effort)),
+      ...(baseline ? { targets } : {}),
+    },
+  };
+  // Name the workout from the targets actually assigned, especially for beginners.
+  if (baseline?.protocol === 'beginner') workout.name = aiWorkoutName(workout);
+  return { ...session, draft: result.draft, workout };
+}
+
+function testSession(
+  session: StoredPlanSession,
+  protocol: BaselineProtocol,
+  sport: BaselineSport,
+  retest: boolean
+): StoredPlanSession {
+  const workout = baselineWorkout(session.id, protocol, sport, retest);
+  const draft: AiWorkoutDraft = {
+    blocks: [
+      {
+        repeat: 1,
+        steps: workout.blocks[0].steps.map((step, index) => ({
+          effort:
+            step.kind === 'rest'
+              ? 'rest'
+              : protocol === 'standard' && index === 3
+                ? 'hard'
+                : protocol === 'beginner' && (index === 3 || index === 5)
+                  ? 'steady'
+                  : 'easy',
+          endsBy: 'time',
+          amount: step.end.type === 'time' ? step.end.seconds : 60,
+        })),
+      },
+    ],
+    why:
+      protocol === 'beginner'
+        ? 'A gentle, progressive workout that sets your initial easy and steady targets.'
+        : retest
+          ? 'Repeat the 4-minute best effort to update your training targets.'
+          : 'A 4-minute best effort that sets your pace, power, stroke rate and heart-rate targets.',
+  };
+  return {
+    id: session.id,
+    draft,
+    workout,
+    original: session.original ?? session.beforeEasy ?? session.draft,
+  };
+}
+
+function easySession(
+  session: StoredPlanSession,
+  sport: BaselineSport,
+  baseline: Baseline | null,
+  why: string
+): StoredPlanSession {
+  if (session.workout.coaching?.test) return session;
+  if (draftIntensity(session.draft) === 'easy') {
+    const seconds = workoutTotals(session.workout).seconds;
+    if (seconds != null && seconds <= 30 * 60) return session;
+  }
+  const draft: AiWorkoutDraft = {
+    blocks: [
+      {
+        repeat: 1,
+        steps: [{ effort: 'easy', endsBy: 'time', amount: 15 * 60 }],
+      },
+    ],
+    why,
+  };
+  return personalizedSession(
+    { ...session, draft, beforeEasy: session.beforeEasy ?? session.draft },
+    sport,
+    baseline
+  );
+}
+
+function restoreTraining(
+  session: StoredPlanSession,
+  sport: BaselineSport,
+  baseline: Baseline | null
+): StoredPlanSession {
+  const draft = session.original ?? session.beforeEasy;
+  if (!draft) return personalizedSession(session, sport, baseline);
+  const result = convertAiDraft(draft, {
+    id: session.id,
+    thresholdPaceSecondsPer500m: baseline ? thresholdPaceOf(baseline) : null,
+    allowPendingDistance: true,
+  });
+  if (!result.ok) return session;
+  return personalizedSession(
+    { id: session.id, draft: result.draft, workout: result.workout },
+    sport,
+    baseline
+  );
+}
+
+async function athleteTesting(
+  userId: string,
+  context: WorkoutBuildContext
+): Promise<{ beginner: boolean; experiencedEnough: boolean }> {
+  const profileDoc = await getAccountStore().getJsonDocument(userId, PROFILE_KEY);
+  const profile = asRecord(asRecord(profileDoc?.data).profile);
+  return {
+    beginner: profile.fitnessLevel === 'beginner',
+    experiencedEnough: context.load.history.length >= 3,
+  };
+}
+
+function protocolFor(
+  athlete: { beginner: boolean; experiencedEnough: boolean },
+  baseline: Baseline | null | undefined
+): BaselineProtocol {
+  if (baseline?.protocol === 'standard') return 'standard';
+  if (athlete.beginner || baseline?.protocol === 'beginner') {
+    return athlete.experiencedEnough && baseline != null ? 'standard' : 'beginner';
+  }
+  return 'standard';
 }
 
 /** Turns model drafts into named workouts. Code sets every pace from the current threshold. */
 export async function convertPlanSessions(
   userId: string,
-  sessions: { draft: unknown }[]
-): Promise<{ sessions: StoredPlanSession[]; thresholdPaceSecondsPer500m: number | null }> {
+  sessions: { draft: unknown }[],
+  options: { allowPendingDistance?: boolean } = {}
+): Promise<{
+  sessions: StoredPlanSession[];
+  thresholdPaceSecondsPer500m: number | null;
+}> {
   if (sessions.length < 1 || sessions.length > PLAN_LIMITS.sessions) {
     throw new AccountError(400, 'invalid_request', `A plan needs 1 to ${PLAN_LIMITS.sessions} workouts`);
   }
@@ -169,7 +384,11 @@ export async function convertPlanSessions(
   const converted: StoredPlanSession[] = [];
   for (const [index, session] of sessions.entries()) {
     const id = newSessionId();
-    const result = convertAiDraft(session.draft, { id, thresholdPaceSecondsPer500m: threshold });
+    const result = convertAiDraft(session.draft, {
+      id,
+      thresholdPaceSecondsPer500m: threshold,
+      allowPendingDistance: options.allowPendingDistance,
+    });
     if (!result.ok) {
       throw new AccountError(400, 'invalid_request', result.errors.map((error) => error.message).join(' '));
     }
@@ -193,7 +412,8 @@ function reconvert(plan: StoredPlan, threshold: number | null): StoredPlan {
   return {
     ...plan,
     thresholdPaceSecondsPer500m: threshold,
-    sessions: plan.sessions.map((session) => {
+    sessions: plan.sessions.map((session, index) => {
+      if (plan.accepted && index < plan.nextIndex) return session;
       const result = convertAiDraft(session.draft, {
         id: session.id,
         thresholdPaceSecondsPer500m: threshold,
@@ -204,7 +424,68 @@ function reconvert(plan: StoredPlan, threshold: number | null): StoredPlan {
   };
 }
 
-async function readStored(userId: string): Promise<{ plan: StoredPlan; version: number; updatedAt: number } | null> {
+/** Updates remaining sessions from the plan's own sport. Completed sessions keep their targets. */
+function planBaseline(plan: StoredPlan, baseline: Baseline | null | undefined): Baseline | null {
+  if (!baseline) return null;
+  return plan.staleBaseline === baseline.workoutId ? null : baseline;
+}
+
+function refreshBaselinePlan(
+  plan: StoredPlan,
+  saved: Baseline | null,
+  protocol: BaselineProtocol,
+  now: number
+): StoredPlan {
+  if (!plan.sport) return plan;
+  const baseline = planBaseline(plan, saved);
+  const sport = plan.sport;
+  const revision = revisionOf(baseline);
+  let sessions = plan.sessions;
+  const threshold = baseline ? thresholdPaceOf(baseline) : null;
+  const start = plan.accepted ? plan.nextIndex : 0;
+
+  if (revision !== plan.baselineRevision) {
+    sessions = sessions.map((session, index) =>
+      index < start ? session : personalizedSession(session, sport, baseline)
+    );
+  }
+
+  // A retest becomes due after four calendar weeks, even if the athlete trained less often.
+  if (
+    plan.accepted &&
+    baseline &&
+    now >= nextRetestAt(baseline) &&
+    now >= (plan.deferredRetestUntil ?? 0) &&
+    start < sessions.length
+  ) {
+    const next = sessions[start];
+    if (!next.workout.coaching?.test) {
+      sessions = [...sessions];
+      const previous = start > 0 ? sessions[start - 1] : null;
+      const previousHard =
+        previous != null &&
+        (previous.workout.coaching?.test === 'standard' ||
+          ['threshold', 'hard'].includes(draftIntensity(previous.draft)));
+      if (previousHard && start + 1 < sessions.length) {
+        sessions[start] = easySession(next, sport, baseline, 'An easy workout before your retest.');
+        sessions[start + 1] = testSession(sessions[start + 1], protocol, sport, true);
+      } else {
+        sessions[start] = testSession(next, protocol, sport, true);
+      }
+    }
+  }
+
+  return {
+    ...plan,
+    sessions,
+    thresholdPaceSecondsPer500m: threshold,
+    baselineRevision: revision,
+  };
+}
+
+async function readStored(
+  userId: string
+): Promise<{ plan: StoredPlan; version: number; updatedAt: number } | null> {
   const doc = await getAccountStore().getJsonDocument(userId, GOAL_PLAN_KEY);
   if (!doc) return null;
   const plan = storedPlan(doc.data);
@@ -229,37 +510,169 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
   const rawSessions = Array.isArray(raw.sessions) ? raw.sessions : [];
   const converted = await convertPlanSessions(
     userId,
-    rawSessions.map((item) => ({ draft: asRecord(item).draft ?? item }))
+    rawSessions.map((item) => ({ draft: asRecord(item).draft ?? item })),
+    { allowPendingDistance: true }
   );
+
+  const now = Date.now();
+  const [context, baselineState] = await Promise.all([
+    loadWorkoutBuildContext(userId),
+    refreshBaselines(userId, now),
+  ]);
+  const sport: BaselineSport = isBaselineSport(context.sport) ? context.sport : 'StandUpPaddling';
+  const savedBaseline = baselineState.baselines[sport] ?? null;
+  const reuse = recentBaseline(savedBaseline, now);
+  const baseline = reuse ? savedBaseline : null;
+  const athlete = await athleteTesting(userId, context);
+  const protocol = protocolFor(athlete, savedBaseline);
+
+  let sessions = converted.sessions.map((session) => personalizedSession(session, sport, baseline));
+  if (!reuse) {
+    sessions[0] = testSession(sessions[0], protocol, sport, savedBaseline != null);
+    if (sessions.length > 1) {
+      sessions[1] = easySession(
+        sessions[1],
+        sport,
+        baseline,
+        'An easy workout to recover after your baseline test.'
+      );
+    }
+  }
+
+  const perWeek = daysPerWeek ?? 3;
+  const daysSince = reuse && baseline ? (now - baseline.testedAt) / 86_400_000 : 0;
+  // The final session of each four-week block is the retest.
+  let retestIndex = reuse
+    ? Math.max(1, Math.round(((28 - daysSince) / 7) * perWeek) - 1)
+    : 4 * perWeek - 1;
+  // Beginners can take the 4-minute test after three workouts, which a four-week block usually provides.
+  const retestProtocol: BaselineProtocol =
+    protocol === 'beginner' && perWeek * 4 - 1 + context.load.history.length < 3
+      ? 'beginner'
+      : 'standard';
+  for (; retestIndex < sessions.length; retestIndex += 4 * perWeek) {
+    if (retestIndex === 0) continue;
+    sessions[retestIndex] = testSession(sessions[retestIndex], retestProtocol, sport, true);
+    const before = retestIndex - 1;
+    if (before >= 0 && !sessions[before].workout.coaching?.test) {
+      sessions[before] = easySession(
+        sessions[before],
+        sport,
+        baseline,
+        'An easy workout before your retest.'
+      );
+    }
+  }
+
+  const first = sessions[0];
+  const threshold = baseline ? thresholdPaceOf(baseline) : null;
+  const load = checkLoadLimits(first.workout, {
+    ...context.load,
+    thresholdPaceSecondsPer500m: threshold,
+    intensity: first.workout.coaching?.test ? undefined : intensityForDraft(first.draft, threshold),
+  });
+  if (!load.ok) {
+    const total = workoutTotals(first.workout).seconds;
+    const duration =
+      total == null
+        ? ''
+        : ` The first workout lasts ${Math.round((total / 60) * 100) / 100} minutes.`;
+    throw new AccountError(
+      400,
+      'invalid_request',
+      load.violations.map((item) => item.message).join(' ') + duration
+    );
+  }
+
   const current = await readStored(userId);
   const plan: StoredPlan = {
     accepted: false,
     goal,
     weeks,
     daysPerWeek,
-    sessions: converted.sessions,
+    sessions,
     nextIndex: 0,
-    thresholdPaceSecondsPer500m: converted.thresholdPaceSecondsPer500m,
+    thresholdPaceSecondsPer500m: threshold,
+    sport,
+    baselineRevision: revisionOf(baseline),
+    ...(savedBaseline && !baseline ? { staleBaseline: (savedBaseline as Baseline).workoutId } : {}),
   };
   const stored = current?.plan.accepted ? { ...current.plan, pending: plan } : plan;
   const saved = await writeStored(userId, stored, current?.version ?? null);
-  return viewOf(plan, saved.version, saved.updatedAt, false, null);
+  return viewOf(plan, saved.version, saved.updatedAt, false, null, baseline);
 }
 
 export async function acceptPlan(userId: string): Promise<PlanView> {
   const current = await readStored(userId);
   if (!current) throw new AccountError(404, 'not_found', 'There is no plan to accept');
   const selected = current.plan.pending ?? current.plan;
-  const plan = { ...selected, accepted: true, nextIndex: selected.accepted ? selected.nextIndex : 0 };
+  let plan = {
+    ...selected,
+    accepted: true,
+    nextIndex: selected.accepted ? selected.nextIndex : 0,
+  };
+  let baseline: Baseline | null | undefined;
+  if (plan.sport) {
+    const state = await refreshBaselines(userId);
+    baseline = planBaseline(plan, state.baselines[plan.sport]);
+    if (!selected.accepted) {
+      // A baseline confirmed while this plan was waiting can replace its initial test.
+      if (baseline && recentBaseline(baseline) && plan.sessions[0]?.workout.coaching?.test) {
+        const sessions = [...plan.sessions];
+        sessions[0] = restoreTraining(sessions[0], plan.sport, baseline);
+        if (sessions[1]?.beforeEasy)
+          sessions[1] = restoreTraining(sessions[1], plan.sport, baseline);
+        plan = { ...plan, sessions };
+      }
+      plan = refreshBaselinePlan(plan, baseline, baseline?.protocol ?? 'standard', Date.now());
+    }
+  }
   const saved = await writeStored(userId, plan, current.version);
   const goal = await readGoalText(userId);
   await writeGoalText(userId, plan.goal, goal.version);
-  return viewOf(plan, saved.version, saved.updatedAt, false, null);
+  return viewOf(plan, saved.version, saved.updatedAt, false, null, baseline);
 }
 
 export async function readAcceptedPlan(userId: string): Promise<PlanView | null> {
   const current = await readStored(userId);
   if (!current?.plan.accepted) return null;
+
+  if (current.plan.sport) {
+    const now = Date.now();
+    const state = await refreshBaselines(userId, now);
+    const baseline = planBaseline(current.plan, state.baselines[current.plan.sport]);
+    let protocol: BaselineProtocol = baseline?.protocol ?? 'standard';
+    if (baseline && now >= nextRetestAt(baseline) && baseline.protocol === 'beginner') {
+      const context = await loadWorkoutBuildContext(userId);
+      protocol = context.load.history.length >= 3 ? 'standard' : 'beginner';
+    }
+    const awaitingReview = state.pending.some((p) => p.sport === current.plan.sport);
+    const previousSession = current.plan.sessions[current.plan.nextIndex - 1];
+    // Give the athlete time to review or recover from the test they just finished.
+    const justTested = previousSession?.workout.coaching?.test != null;
+    const updated = refreshBaselinePlan(
+      current.plan,
+      baseline,
+      protocol,
+      awaitingReview || justTested
+        ? Math.min(now, baseline ? nextRetestAt(baseline) - 1 : now)
+        : now
+    );
+    if (JSON.stringify(updated) === JSON.stringify(current.plan)) {
+      return viewOf(current.plan, current.version, current.updatedAt, false, null, baseline);
+    }
+    const previous = current.plan.thresholdPaceSecondsPer500m;
+    const saved = await writeStored(userId, updated, current.version);
+    return viewOf(
+      updated,
+      saved.version,
+      saved.updatedAt,
+      previous !== updated.thresholdPaceSecondsPer500m,
+      previous,
+      baseline
+    );
+  }
+
   const context = await loadWorkoutBuildContext(userId);
   const threshold = context.load.thresholdPaceSecondsPer500m ?? null;
   if (threshold === current.plan.thresholdPaceSecondsPer500m) {
@@ -274,7 +687,24 @@ export async function readAcceptedPlan(userId: string): Promise<PlanView | null>
 export async function readPlanForCoach(userId: string): Promise<PlanView | null> {
   const current = await readStored(userId);
   if (!current) return null;
-  return viewOf(current.plan.pending ?? current.plan, current.version, current.updatedAt, false, null);
+  const plan = current.plan.pending ?? current.plan;
+  const view = viewOf(plan, current.version, current.updatedAt, false, null);
+  if (!plan.sport) return view;
+  // The coach writes training sessions; the app inserts tests and recovery sessions itself.
+  return {
+    ...view,
+    sessions: view.sessions.map((session, index) => {
+      const stored = plan.sessions[index];
+      const original = stored.original ?? stored.beforeEasy;
+      if (!original || (plan.accepted && index < plan.nextIndex)) return session;
+      const converted = convertAiDraft(original, {
+        id: stored.id,
+        thresholdPaceSecondsPer500m: plan.thresholdPaceSecondsPer500m,
+        allowPendingDistance: true,
+      });
+      return converted.ok ? { ...session, draft: original, workout: converted.workout } : session;
+    }),
+  };
 }
 
 export async function advancePlan(userId: string, sessionId: string): Promise<PlanView> {
@@ -286,5 +716,90 @@ export async function advancePlan(userId: string, sessionId: string): Promise<Pl
   }
   const plan = { ...current.plan, nextIndex: current.plan.nextIndex + 1 };
   const saved = await writeStored(userId, plan, current.version);
-  return viewOf(plan, saved.version, saved.updatedAt, false, null);
+  const baseline = plan.sport
+    ? planBaseline(plan, (await readBaselineState(userId)).state.baselines[plan.sport])
+    : undefined;
+  return viewOf(plan, saved.version, saved.updatedAt, false, null, baseline);
+}
+
+export type PlanBaselineAction = 'skip' | 'gentle' | 'standard' | 'retest';
+
+/** Changes the next test, or schedules a retest, in the accepted or proposed plan. */
+export async function changePlanBaseline(
+  userId: string,
+  action: PlanBaselineAction,
+  proposed = false
+): Promise<PlanView> {
+  const current = await readStored(userId);
+  if (!current) throw new AccountError(404, 'not_found', 'There is no plan to change');
+  const selected = proposed
+    ? (current.plan.pending ?? (current.plan.accepted ? null : current.plan))
+    : current.plan;
+  if (!selected?.sport)
+    throw new AccountError(404, 'not_found', 'There is no plan with baseline testing');
+  if (!proposed && !selected.accepted)
+    throw new AccountError(404, 'not_found', 'There is no accepted plan');
+
+  const sport = selected.sport;
+  const [context, { state }] = await Promise.all([
+    loadWorkoutBuildContext(userId),
+    readBaselineState(userId),
+  ]);
+  const baseline = planBaseline(selected, state.baselines[sport]);
+  const athlete = await athleteTesting(userId, context);
+  const sessions = [...selected.sessions];
+  const index = selected.accepted ? selected.nextIndex : 0;
+  if (index >= sessions.length) {
+    throw new AccountError(400, 'invalid_request', 'You finished every workout in this plan');
+  }
+  let skippedBaseline = selected.skippedBaseline === true;
+  let deferredRetestUntil = selected.deferredRetestUntil;
+  const session = sessions[index];
+
+  if (action === 'skip') {
+    if (!session.workout.coaching?.test) {
+      throw new AccountError(400, 'invalid_request', 'The next workout is not a baseline test');
+    }
+    sessions[index] = restoreTraining(session, sport, baseline);
+    if (!baseline) skippedBaseline = true;
+    else if (Date.now() >= nextRetestAt(baseline)) {
+      deferredRetestUntil = Date.now() + 28 * 86_400_000;
+    }
+    if (index === 0 && sessions[1]?.beforeEasy) {
+      sessions[1] = restoreTraining(sessions[1], sport, baseline);
+    }
+  } else if (action === 'gentle' || action === 'standard') {
+    if (!session.workout.coaching?.test) {
+      throw new AccountError(400, 'invalid_request', 'The next workout is not a baseline test');
+    }
+    if (action === 'standard' && athlete.beginner && !athlete.experiencedEnough) {
+      throw new AccountError(
+        400,
+        'invalid_request',
+        'Start with the gentle test. The 4-minute test is available after three workouts.'
+      );
+    }
+    sessions[index] = testSession(
+      session,
+      action === 'gentle' ? 'beginner' : 'standard',
+      sport,
+      session.workout.coaching.retest === true
+    );
+  } else {
+    const protocol = protocolFor(athlete, baseline);
+    sessions[index] = testSession(session, protocol, sport, baseline != null);
+    skippedBaseline = false;
+  }
+
+  const updated: StoredPlan = {
+    ...selected,
+    sessions,
+    skippedBaseline,
+    ...(deferredRetestUntil != null ? { deferredRetestUntil } : {}),
+  };
+  if (!skippedBaseline) delete updated.skippedBaseline;
+
+  const stored = proposed && current.plan.pending ? { ...current.plan, pending: updated } : updated;
+  const saved = await writeStored(userId, stored, current.version);
+  return viewOf(updated, saved.version, saved.updatedAt, false, null, baseline);
 }

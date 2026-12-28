@@ -1,5 +1,7 @@
 import { randomUUID } from 'crypto';
-import { workoutTotals } from '@paddleerg/shared';
+import { convertAiDraft, workoutTotals } from '@paddleerg/shared';
+import { getAccountStore, GOAL_PLAN_KEY } from '../../account/store';
+import type { StoredPlan } from '../../ai/plan';
 import type { Express } from 'express';
 import request from 'supertest';
 import {
@@ -153,8 +155,46 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
         messages: [{ role: 'user', text: 'Paddle 500 m in 2:00 in about 8 weeks, three times a week' }],
       })
       .expect(200);
-    const accepted = await request(app).post('/api/plan/accept').set('Authorization', auth(user)).expect(200);
-    const easy = accepted.body.plan.sessions[0].workout.blocks[0].steps[0].target.secondsPer500m;
+    const accepted = await request(app)
+      .post('/api/plan/accept')
+      .set('Authorization', auth(user))
+      .expect(200);
+    // Plans saved before baseline testing keep their original pace calculation.
+    const store = getAccountStore();
+    const doc = (await store.getJsonDocument(user, GOAL_PLAN_KEY))!;
+    const legacy = doc.data as StoredPlan;
+    const sessions = legacy.sessions.map((session) => {
+      const original = session.original ?? session.beforeEasy ?? session.draft;
+      const converted = convertAiDraft(original, {
+        id: session.id,
+        thresholdPaceSecondsPer500m: 140,
+      });
+      if (!converted.ok) throw new Error('Could not convert legacy session');
+      return {
+        id: session.id,
+        draft: converted.draft,
+        workout: converted.workout,
+      };
+    });
+    await store.putJsonDocument(
+      user,
+      GOAL_PLAN_KEY,
+      {
+        accepted: true,
+        goal: accepted.body.plan.goal,
+        weeks: legacy.weeks,
+        daysPerWeek: legacy.daysPerWeek,
+        sessions,
+        nextIndex: 0,
+        thresholdPaceSecondsPer500m: 140,
+      },
+      doc.version
+    );
+    const initial = await request(app)
+      .get('/api/plan')
+      .set('Authorization', auth(user))
+      .expect(200);
+    const easy = initial.body.plan.sessions[0].workout.blocks[0].steps[0].target.secondsPer500m;
     expect(easy).toBe(165);
 
     const training = await request(app).get('/api/training').set('Authorization', auth(user)).expect(200);
@@ -284,8 +324,12 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(requests[0].messages.at(-1)).toEqual({ role: 'user', text: 'Make the workouts 20 minutes.' });
     expect(changed.text).toBe('I changed every workout to 20 minutes.');
     expect(changed.proposedPlan.sessions).toHaveLength(6);
-    for (const session of changed.proposedPlan.sessions) {
-      expect(session.workout.blocks[0].steps[0].end).toEqual({ type: 'time', seconds: 1200 });
+    expect(changed.proposedPlan.sessions[0].workout.coaching.test).toBe('standard');
+    for (const session of changed.proposedPlan.sessions.slice(1)) {
+      expect(session.workout.blocks[0].steps[0].end).toEqual({
+        type: 'time',
+        seconds: 1200,
+      });
     }
     const before = await request(app).get('/api/plan').set('Authorization', auth(user)).expect(200);
     expect(before.body.plan).toBeNull();
@@ -326,7 +370,8 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(errorAt(3)).toContain('30 minutes');
     expect(requests).toHaveLength(10);
     expect(reply.body.proposedPlan.sessionCount).toBe(6);
-    expect(reply.body.proposedPlan.sessions[0].draft).toEqual(draft(20));
+    expect(reply.body.proposedPlan.sessions[0].workout.coaching.test).toBe('standard');
+    expect(reply.body.proposedPlan.sessions[2].draft).toEqual({ ...draft(20), why: 'Third session.' });
   });
 
   test.each(['error', 'loop', 'invalid'] as const)('plan chat does not invent a plan after failure (%s)', async (mode) => {
@@ -393,10 +438,24 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
         .expect(200);
 
     const reply = await send('Make all the workouts 20 minutes.');
-    expect(reply.body.proposedPlan).toMatchObject({ accepted: false, weeks: 8, daysPerWeek: 2, sessionCount: 16 });
-    for (const session of reply.body.proposedPlan.sessions) {
-      expect(workoutTotals(session.workout).seconds).toBe(1200);
-      expect(session.draft.why).toBe('');
+    expect(reply.body.proposedPlan).toMatchObject({
+      accepted: false,
+      weeks: 8,
+      daysPerWeek: 2,
+      sessionCount: 16,
+    });
+    expect(reply.body.proposedPlan.sessions[0].workout.coaching.test).toBe('standard');
+    expect(reply.body.proposedPlan.sessions[7].workout.coaching.retest).toBe(true);
+    for (const [index, session] of reply.body.proposedPlan.sessions.entries()) {
+      if (session.workout.coaching.test) {
+        expect(workoutTotals(session.workout).seconds).toBe(960);
+      } else if (index === 1) {
+        expect(workoutTotals(session.workout).seconds).toBe(900);
+        expect(session.draft.blocks[0].steps[0].effort).toBe('easy');
+      } else {
+        expect(workoutTotals(session.workout).seconds).toBe(1200);
+        expect(session.draft.why).toBe('');
+      }
     }
     expect(requests[0].coachingIntent).toBe('plan');
     expect(requests[0].system).toContain('"profile":');
@@ -404,7 +463,14 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(requests[1].messages.at(-1)).toMatchObject({
       result: {
         status: 'proposed',
-        durations: [{ fromSession: 1, toSession: 16, totalMinutes: 20 }],
+        durations: [
+          { fromSession: 1, toSession: 1, totalMinutes: 16 },
+          { fromSession: 2, toSession: 2, totalMinutes: 15 },
+          { fromSession: 3, toSession: 7, totalMinutes: 20 },
+          { fromSession: 8, toSession: 8, totalMinutes: 16 },
+          { fromSession: 9, toSession: 15, totalMinutes: 20 },
+          { fromSession: 16, toSession: 16, totalMinutes: 16 },
+        ],
       },
     });
 
@@ -431,13 +497,22 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       }
       if (step === 3) {
         return {
-          calls: [{
-            name: 'write_plan',
-            input: { goal: 'Paddle', daysPerWeek: 2, workouts: [{ steps: [{ effort: 'easy', meters: 500 }] }] },
-          }],
+          calls: [
+            {
+              name: 'write_plan',
+              input: {
+                goal: 'Paddle',
+                daysPerWeek: 2,
+                workouts: [
+                  { steps: [{ effort: 'easy', minutes: 15 }] },
+                  { steps: [{ effort: 'easy', minutes: 15 }] },
+                  { steps: [{ effort: 'easy', meters: 500 }] },
+                ],
+              },
+            },
+          ],
         };
       }
-      if (step === 4) return { calls: [{ name: 'write_plan', input: plan(20) }] };
       return { text: 'Here is your plan.' };
     });
     const reply = await request(app)
@@ -449,9 +524,13 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(errorAt(1)).toContain('Send workouts directly as a JSON array');
     expect(errorAt(2)).toContain('positive number of minutes');
     expect(errorAt(2)).not.toContain('threshold pace');
-    expect(errorAt(3)).toContain('no known threshold pace');
-    expect(reply.body.proposedPlan.sessionCount).toBe(6);
-    expect(JSON.stringify(requests[4].messages)).not.toContain('broken');
+    expect(errorAt(3)).toContain('"status":"proposed"');
+    expect(reply.body.proposedPlan.sessionCount).toBe(3);
+    expect(reply.body.proposedPlan.sessions[2].workout.blocks[0].steps[0]).toMatchObject({
+      end: { type: 'distance', meters: 500 },
+      target: null,
+    });
+    expect(JSON.stringify(requests[3].messages)).not.toContain('broken');
   });
 
   test.each([true, false])('a garbled final reply is retried (retry succeeds: %s)', async (recovers) => {

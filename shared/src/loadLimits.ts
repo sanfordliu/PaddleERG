@@ -3,6 +3,7 @@
  * safe for everyone. PaddleERG cannot see training done elsewhere.
  */
 
+import { isBaselineTest } from './baseline';
 import { expandWorkout, workoutTotals, type StructuredWorkout } from './format';
 
 export const LOAD_LIMIT_NOTICE =
@@ -130,10 +131,11 @@ function harder(
 
 /** Hardest paddle step. Unknown when any paddle step's effort cannot be read. */
 export function workoutIntensity(
-  workout: Pick<StructuredWorkout, 'blocks' | 'skipLastRest'>,
+  workout: Pick<StructuredWorkout, 'blocks' | 'skipLastRest' | 'coaching'>,
   thresholdPaceSecondsPer500m?: number | null,
   declared?: WorkoutIntensity
 ): WorkoutIntensity {
+  if (isBaselineTest(workout)) return workout.coaching?.test === 'beginner' ? 'steady' : 'hard';
   if (declared && declared !== 'unknown') return declared;
   let intensity: WorkoutIntensity = 'easy';
   let sawPaddle = false;
@@ -236,7 +238,7 @@ function isEasyOrSteady(intensity: WorkoutIntensity): boolean {
  * History is only workouts recorded in the last 30 days that the caller includes.
  */
 export function checkLoadLimits(
-  workout: Pick<StructuredWorkout, 'blocks' | 'skipLastRest'>,
+  workout: Pick<StructuredWorkout, 'blocks' | 'skipLastRest' | 'coaching'>,
   context: LoadContext
 ): LoadCheck {
   const intensity = workoutIntensity(
@@ -325,7 +327,9 @@ export function checkLoadLimits(
         message: 'Until 3 workouts are recorded in the last 30 days, keep sessions to 30 minutes.',
       });
     }
-    if (!isEasyOrSteady(intensity)) {
+    // The dedicated baseline test is the one hard workout an experienced athlete can take first.
+    const baselineException = isBaselineTest(workout) && workout.coaching?.test === 'standard';
+    if (!isEasyOrSteady(intensity) && !baselineException) {
       violations.push({
         id: 'new-user',
         message: 'Until 3 workouts are recorded in the last 30 days, keep sessions easy or steady.',

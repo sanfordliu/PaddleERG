@@ -1,3 +1,4 @@
+import { coachedEffort } from '@paddleerg/shared';
 import type { LiveMetrics } from '@/src/ble/types';
 import { formatDuration, formatPace } from '@/src/metrics/catalog';
 import { runSteps, stepProgress, type IntervalRun, type StepProgress } from './core/engine';
@@ -79,20 +80,35 @@ function pacePosition(seconds: number, slow: number, fast: number): number {
   return clamp(((slow - seconds) / (slow - fast)) * 100, 2, 98);
 }
 
-export function paceBar(target: StepTarget, metrics: LiveMetrics): PaceBar | null {
+export function paceBar(
+  target: StepTarget,
+  metrics: LiveMetrics,
+  personalized?: { lo: number; hi: number; easy: boolean }
+): PaceBar | null {
   if (target.type !== 'pace') return null;
   const goal = target.secondsPer500m;
-  const slowEdge = goal + PACE_BAND_SECONDS;
-  const fastEdge = goal - PACE_BAND_SECONDS;
-  const slow = goal + PACE_BAND_SECONDS + PACE_BAR_PAD_SECONDS;
-  const fast = goal - PACE_BAND_SECONDS - PACE_BAR_PAD_SECONDS;
+  const slowEdge = personalized ? personalized.hi : goal + PACE_BAND_SECONDS;
+  const fastEdge = personalized ? personalized.lo : goal - PACE_BAND_SECONDS;
+  const slow = slowEdge + PACE_BAR_PAD_SECONDS;
+  const fast = fastEdge - PACE_BAR_PAD_SECONDS;
   const rangeLeft = pacePosition(slowEdge, slow, fast);
   const rangeRight = pacePosition(fastEdge, slow, fast);
   const value = metrics.instantaneousPaceSecondsPer500m;
   const live = value != null && value > 0 ? value : null;
   let side: PaceSide | null = null;
   let status = `Target ${formatPace(fastEdge)}–${formatPace(slowEdge)}`;
-  if (live != null) {
+  if (live != null && personalized) {
+    if (live < fastEdge) {
+      side = 'ahead';
+      status = personalized.easy ? 'Ease off to stay easy' : 'Ahead of target';
+    } else if (live > slowEdge && !personalized.easy) {
+      side = 'behind';
+      status = 'Behind target';
+    } else {
+      side = 'in';
+      status = 'On target';
+    }
+  } else if (live != null) {
     const judged = targetStatus(target, live);
     if (judged.side === 'in') {
       side = 'in';
@@ -136,6 +152,16 @@ export function livePace(run: IntervalRun | null, metrics: LiveMetrics): PaceBar
   if (!run || run.done) return null;
   const step = runSteps(run)[run.index];
   if (!step || step.kind !== 'paddle' || step.target?.type !== 'pace') return null;
+  const coaching = run.workout.coaching;
+  if (coaching) {
+    const effort = coachedEffort(run.workout, step.blockIndex, step.stepIndex);
+    const target = effort && effort !== 'rest' ? coaching.targets?.[effort] : undefined;
+    if (target)
+      return paceBar(step.target, metrics, {
+        ...target.pace,
+        easy: effort === 'easy',
+      });
+  }
   return paceBar(step.target, metrics);
 }
 
