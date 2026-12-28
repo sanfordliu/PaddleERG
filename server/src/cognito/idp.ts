@@ -299,6 +299,64 @@ export async function completeWebAuthnRegistration(
   });
 }
 
+export interface PasskeyCredential {
+  credentialId: string;
+  friendlyName: string | null;
+  createdAt: number | null;
+  authenticatorAttachment: string | null;
+}
+
+interface CognitoWebAuthnCredential {
+  CredentialId?: string;
+  FriendlyCredentialName?: string;
+  CreatedAt?: number;
+  AuthenticatorAttachment?: string;
+}
+
+function passkeyFromCognito(item: CognitoWebAuthnCredential): PasskeyCredential | null {
+  const credentialId = item.CredentialId?.trim();
+  if (!credentialId) return null;
+  return {
+    credentialId,
+    friendlyName: item.FriendlyCredentialName?.trim() || null,
+    createdAt: typeof item.CreatedAt === 'number' ? item.CreatedAt : null,
+    authenticatorAttachment: item.AuthenticatorAttachment?.trim() || null,
+  };
+}
+
+/** Lists the signed-in user's passkeys. Cognito authorizes this with the user's access token. */
+export async function listWebAuthnCredentials(accessToken: string): Promise<PasskeyCredential[]> {
+  const credentials: PasskeyCredential[] = [];
+  let nextToken: string | undefined;
+  do {
+    const data = await cognitoCall<{
+      Credentials?: CognitoWebAuthnCredential[];
+      NextToken?: string;
+    }>('ListWebAuthnCredentials', {
+      AccessToken: accessToken,
+      MaxResults: 20,
+      ...(nextToken ? { NextToken: nextToken } : {}),
+    });
+    for (const item of data.Credentials ?? []) {
+      const passkey = passkeyFromCognito(item);
+      if (passkey) credentials.push(passkey);
+    }
+    nextToken = data.NextToken;
+  } while (nextToken);
+  return credentials;
+}
+
+/** Deletes one of the signed-in user's passkeys. Cognito authorizes this with the user's access token. */
+export async function deleteWebAuthnCredential(
+  accessToken: string,
+  credentialId: string
+): Promise<void> {
+  await cognitoCall('DeleteWebAuthnCredential', {
+    AccessToken: accessToken,
+    CredentialId: credentialId,
+  });
+}
+
 export async function globalSignOut(accessToken: string): Promise<void> {
   await cognitoCall('GlobalSignOut', { AccessToken: accessToken });
 }

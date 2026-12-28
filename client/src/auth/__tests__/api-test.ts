@@ -3,6 +3,8 @@ import {
   claimAuthSession,
   completePasskeyRegistration,
   completePasskeySignIn,
+  listPasskeys,
+  revokePasskey,
   confirmEmailOtp,
   confirmForgotPassword,
   confirmSignUp,
@@ -67,6 +69,35 @@ describe('auth api', () => {
     await completePasskeyRegistration('a', { id: 'c' });
     await signOutRemote('a');
 
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        credentials: [
+          {
+            credentialId: 'cred-1',
+            friendlyName: 'Phone',
+            createdAt: 1,
+            authenticatorAttachment: 'platform',
+          },
+        ],
+      })
+    );
+    await expect(listPasskeys('a')).resolves.toEqual([
+      {
+        credentialId: 'cred-1',
+        friendlyName: 'Phone',
+        createdAt: 1,
+        authenticatorAttachment: 'platform',
+      },
+    ]);
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ accessToken: 'a' });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'revoked' }));
+    await revokePasskey('a', 'cred-1');
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
+      accessToken: 'a',
+      credentialId: 'cred-1',
+    });
+
     expect(fetchMock.mock.calls[0]?.[1]?.headers?.['x-paddleerg-native']).toBe('1');
 
     fetchMock.mockResolvedValueOnce(jsonResponse({ tokens: { accessToken: 'a2' } }));
@@ -107,6 +138,16 @@ describe('auth api', () => {
     await completePasskeyRegistration(undefined, { id: 'c' });
     expect(JSON.parse(String((fetchMock.mock.calls[3]?.[1] as RequestInit).body))).toEqual({
       credential: { id: 'c' },
+    });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ credentials: [] }));
+    await expect(listPasskeys()).resolves.toEqual([]);
+    expect(JSON.parse(String((fetchMock.mock.calls[4]?.[1] as RequestInit).body))).toEqual({});
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ status: 'revoked' }));
+    await revokePasskey(undefined, 'cred-1');
+    expect(JSON.parse(String((fetchMock.mock.calls[5]?.[1] as RequestInit).body))).toEqual({
+      credentialId: 'cred-1',
     });
   });
 });

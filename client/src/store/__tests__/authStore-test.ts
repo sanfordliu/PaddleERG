@@ -8,6 +8,8 @@ const mockImport = jest.fn();
 const mockSignInPassword = jest.fn();
 const mockStartPasskeyRegistration = jest.fn();
 const mockCompletePasskeyRegistration = jest.fn();
+const mockListPasskeys = jest.fn();
+const mockRevokePasskey = jest.fn();
 const mockCreatePasskey = jest.fn();
 const mockStartPasskeySignIn = jest.fn();
 const mockCompletePasskeySignIn = jest.fn();
@@ -20,6 +22,8 @@ jest.mock('@/src/auth/api', () => ({
   signInWithPassword: (...args: unknown[]) => mockSignInPassword(...args),
   startPasskeyRegistration: (...args: unknown[]) => mockStartPasskeyRegistration(...args),
   completePasskeyRegistration: (...args: unknown[]) => mockCompletePasskeyRegistration(...args),
+  listPasskeys: (...args: unknown[]) => mockListPasskeys(...args),
+  revokePasskey: (...args: unknown[]) => mockRevokePasskey(...args),
   startPasskeySignIn: (...args: unknown[]) => mockStartPasskeySignIn(...args),
   completePasskeySignIn: (...args: unknown[]) => mockCompletePasskeySignIn(...args),
   signOutRemote: async () => {},
@@ -53,6 +57,8 @@ beforeEach(() => {
   mockSignInPassword.mockReset();
   mockStartPasskeyRegistration.mockReset();
   mockCompletePasskeyRegistration.mockReset();
+  mockListPasskeys.mockReset();
+  mockRevokePasskey.mockReset();
   mockCreatePasskey.mockReset();
   mockStartPasskeySignIn.mockReset();
   mockCompletePasskeySignIn.mockReset();
@@ -145,6 +151,21 @@ test('registers a passkey with the native access token', async () => {
   expect(auth().status).toBe('Passkey added. You can use it the next time you sign in.');
 });
 
+test('lists and revokes passkeys with the native access token', async () => {
+  useAuthStore.setState({ tokens: tokens('a', 3600) });
+  mockListPasskeys.mockResolvedValue([
+    { credentialId: 'cred-1', friendlyName: 'Phone', createdAt: 1, authenticatorAttachment: 'platform' },
+  ]);
+  mockRevokePasskey.mockResolvedValue(undefined);
+  await expect(auth().listPasskeys()).resolves.toEqual([
+    { credentialId: 'cred-1', friendlyName: 'Phone', createdAt: 1, authenticatorAttachment: 'platform' },
+  ]);
+  expect(mockListPasskeys).toHaveBeenCalledWith('a');
+  await auth().revokePasskey('cred-1');
+  expect(mockRevokePasskey).toHaveBeenCalledWith('a', 'cred-1');
+  expect(auth().status).toBe('Passkey removed. You can still sign in with email.');
+});
+
 test('a refresh that ends after sign-out does not sign the user in again', async () => {
   useAuthStore.setState({ tokens: tokens('old', 10) });
   let finish: (value: unknown) => void = () => {};
@@ -225,6 +246,22 @@ describe('on the web', () => {
     expect(mockCompletePasskeyRegistration).toHaveBeenCalledWith(undefined, { id: 'cred' });
     expect(auth().error).toBeNull();
     expect(auth().status).toBe('Passkey added. You can use it the next time you sign in.');
+  });
+
+  test('lists and revokes passkeys with the browser session instead of a bearer token', async () => {
+    const [local, session] = [fakeStorage(), fakeStorage()];
+    use(local, session);
+    useAuthStore.setState({
+      sessionUser: { userId: 'ann', email: 'a@b.c' },
+      tokens: null,
+    });
+    mockListPasskeys.mockResolvedValue([]);
+    mockRevokePasskey.mockResolvedValue(undefined);
+
+    await expect(auth().listPasskeys()).resolves.toEqual([]);
+    expect(mockListPasskeys).toHaveBeenCalledWith(undefined);
+    await auth().revokePasskey('cred-1');
+    expect(mockRevokePasskey).toHaveBeenCalledWith(undefined, 'cred-1');
   });
 
   test('shows an error when a signed-out browser tries to add a passkey', async () => {

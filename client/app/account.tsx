@@ -7,6 +7,7 @@ import { usePendingStore, type PendingWorkout } from '@/src/account/pendingStore
 import { ImportNotice } from '@/src/components/ImportNotice';
 import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
+import { PasskeyAccountSection } from '@/src/components/settings/PasskeyAccountSection';
 import { ConfirmModal } from '@/src/components/workouts/ConfirmModal';
 import { signInAvailable, visibleAuthMethods } from '@/src/auth/config';
 import { selectAuthEmail, selectAuthUserId, selectSignedIn, useAuthStore } from '@/src/store/authStore';
@@ -23,7 +24,6 @@ export default function AccountScreen() {
   const config = useAuthStore((s) => s.config);
   const status = useAuthStore((s) => s.status);
   const error = useAuthStore((s) => s.error);
-  const registerPasskey = useAuthStore((s) => s.registerPasskey);
   const logout = useAuthStore((s) => s.logout);
   const clearMessages = useAuthStore((s) => s.clearMessages);
   const methods = visibleAuthMethods(config);
@@ -91,16 +91,14 @@ export default function AccountScreen() {
             message="Your workout isn’t saved yet. Save or discard it before you sign out."
           />
         ) : null}
-        {error ? <Notice tone="error" message={error} onDismiss={clearMessages} /> : null}
-        {status ? <Notice tone="info" message={status} onDismiss={clearMessages} /> : null}
-        {methods.passkey ? (
-          <Button
-            mode="outlined"
-            icon="key-variant"
-            onPress={() => void registerPasskey().catch(() => undefined)}>
-            Add a passkey
-          </Button>
-        ) : null}
+        {methods.passkey && userId ? (
+          <PasskeyAccountSection key={userId} userId={userId} />
+        ) : (
+          <>
+            {error ? <Notice tone="error" message={error} onDismiss={clearMessages} /> : null}
+            {status ? <Notice tone="info" message={status} onDismiss={clearMessages} /> : null}
+          </>
+        )}
         <Button
           mode="contained"
           disabled={unsaved}
