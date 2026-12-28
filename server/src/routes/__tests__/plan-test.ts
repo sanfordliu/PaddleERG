@@ -253,16 +253,70 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     stopReason?: string;
   }) {
     const requests: ModelChatRequest[] = [];
+    let pending: { name: string; input: unknown } | null = null;
+    let sequence = 0;
     setModelClient({
       async complete() {
         return { text: '', inputTokens: 1, outputTokens: 1 };
       },
       async completeChat(input) {
-        requests.push(JSON.parse(JSON.stringify({ ...input, signal: undefined })));
-        const result = handler(input, requests.length);
+        const snapshot = JSON.parse(JSON.stringify({ ...input, signal: undefined }));
+        let result: ReturnType<typeof handler>;
+        const last = input.messages.at(-1);
+        let continuing = false;
+        if (pending) {
+          const next = pending;
+          pending = null;
+          if (last?.role === 'tool' && (last.result as { error?: string })?.error) {
+            // The first step failed; let the scripted model respond to that error.
+            requests.push(snapshot);
+            result = handler(input, requests.length);
+          } else {
+            result = { calls: [next] };
+            continuing = true;
+          }
+        } else {
+          requests.push(snapshot);
+          result = handler(input, requests.length);
+        }
+        // Split combined test fixtures into the two planning steps.
+        const call = !continuing && result.calls?.length === 1 ? result.calls[0] : null;
+        if (call?.name === 'write_plan' && result.stopReason !== 'max_tokens') {
+          const full = (
+            typeof call.input === 'string' ? JSON.parse(call.input) : call.input
+          ) as Record<string, unknown>;
+          const metadata = {
+            goal: full.goal,
+            trainingPlan: full.trainingPlan,
+            availableMinutes: full.availableMinutes,
+            daysPerWeek: full.daysPerWeek,
+          };
+          const context = JSON.parse(input.system.split('Athlete context:\n')[1]);
+          const current = context.draftGoal;
+          const same =
+            current &&
+            current.goal === metadata.goal &&
+            current.trainingPlan === metadata.trainingPlan &&
+            current.availableMinutes === metadata.availableMinutes &&
+            current.daysPerWeek === metadata.daysPerWeek;
+          if (!same) {
+            const workouts: Record<string, unknown> = { ...full };
+            for (const key of Object.keys(metadata)) delete workouts[key];
+            pending = { name: 'write_plan', input: workouts };
+            result = { ...result, calls: [{ name: 'write_training_goal', input: metadata }] };
+          }
+        } else if (call?.name === 'write_plan' && result.stopReason === 'max_tokens') {
+          if (!input.tools.some((tool) => tool.name === 'write_plan')) {
+            result = { ...result, calls: [{ ...call, name: 'write_training_goal' }] };
+          }
+        }
+        sequence += 1;
         return {
           text: result.text ?? '',
-          toolCalls: (result.calls ?? []).map((call, index) => ({ id: `call-${requests.length}-${index}`, ...call })),
+          toolCalls: (result.calls ?? []).map((item, index) => ({
+            id: `call-${sequence}-${index}`,
+            ...item,
+          })),
           stopReason: result.stopReason,
           inputTokens: 8,
           outputTokens: 4,
@@ -373,8 +427,8 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       if (step === 1) return { calls: [{ name: 'write_plan', input: plan(18) }], stopReason: 'max_tokens' };
       if (step === 2) return { calls: [{ name: 'write_plan', input: bad }] };
       if (step === 3) return { calls: [{ name: 'write_plan', input: { ...plan(45), availableMinutes: 60 } }] };
-      if (step < 9) return { calls: [{ name: 'read_activity', input: {} }] };
-      if (step === 9) return { calls: [{ name: 'write_plan', input: plan(20) }] };
+      if (step < 6) return { calls: [{ name: 'read_activity', input: {} }] };
+      if (step === 6) return { calls: [{ name: 'write_plan', input: plan(20) }] };
       return { text: 'Here is your plan.' };
     });
     const reply = await request(app)
@@ -386,7 +440,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(errorAt(1)).toContain('output limit');
     expect(errorAt(2)).toContain('workouts[1]');
     expect(errorAt(3)).toContain('the athlete has 60 minutes');
-    expect(requests).toHaveLength(10);
+    expect(requests).toHaveLength(7);
     expect(reply.body.proposedPlan.sessionCount).toBe(6);
     expect(reply.body.proposedPlan.sessions[0].workout.coaching.test).toBe('standard');
     expect(reply.body.proposedPlan.sessions[2].draft).toEqual({ ...draft(20), why: 'Third session.' });
@@ -699,4 +753,123 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(JSON.stringify(requests[1].messages.at(-1))).toContain('at least 16 minutes');
   });
 
+  test.each([
+    ['plan', 'max_tokens'],
+    ['goal', 'max_tokens'],
+    ['plan', 'timeout'],
+  ] as const)(
+    '%s chat writes the goal first and retries workouts without reasoning after %s',
+    async (intent, failure) => {
+      const user = await consentedUser();
+      const requests: ModelChatRequest[] = [];
+      let aborted = false;
+      const originalTimeout = global.setTimeout;
+      const timer =
+        failure === 'timeout'
+          ? jest.spyOn(global, 'setTimeout').mockImplementation(((
+              callback: () => void,
+              ms?: number,
+              ...args: unknown[]
+            ) => originalTimeout(callback, ms === 24_000 ? 10 : ms, ...args)) as typeof setTimeout)
+          : null;
+      setModelClient({
+        async complete() {
+          return { text: '', inputTokens: 1, outputTokens: 1 };
+        },
+        async completeChat(input) {
+          requests.push(JSON.parse(JSON.stringify({ ...input, signal: undefined })));
+          const step = requests.length;
+          if (step === 2 && failure === 'timeout') {
+            input.signal?.addEventListener('abort', () => {
+              aborted = true;
+            });
+            return new Promise(() => {});
+          }
+          const calls =
+            step === 1
+              ? [
+                  {
+                    id: 'goal',
+                    name: 'write_training_goal',
+                    input: {
+                      goal: 'Finish 500 m in two minutes by building endurance and consistent technique.',
+                      trainingPlan:
+                        'Build an aerobic base, then practise short intervals for the 500 m goal.',
+                      availableMinutes: 20,
+                      daysPerWeek: 2,
+                    },
+                  },
+                ]
+              : step === 3
+                ? [
+                    {
+                      id: 'workouts',
+                      name: 'write_plan',
+                      input: {
+                        workouts: [
+                          {
+                            sessions: 8,
+                            steps: [
+                              { effort: 'easy', minutes: 4 },
+                              { effort: 'steady', minutes: 12 },
+                              { effort: 'easy', minutes: 4 },
+                            ],
+                          },
+                        ],
+                      },
+                    },
+                  ]
+                : [];
+          return {
+            text: step === 4 ? 'Here is your goal and plan.' : '',
+            toolCalls: calls,
+            stopReason: step === 2 ? 'max_tokens' : calls.length ? 'tool_use' : 'end_turn',
+            inputTokens: 8,
+            outputTokens: 4,
+          };
+        },
+      });
+      try {
+        const reply = await request(app)
+          .post('/api/ai/chat')
+          .set('Authorization', auth(user))
+          .send({
+            intent,
+            messages: [
+              { role: 'user', text: '500 m in 2 minutes. Two times a week, 20 minutes each.' },
+            ],
+          })
+          .expect(200);
+        expect(requests).toHaveLength(4);
+        expect(requests.map((item) => item.disableReasoning ?? false)).toEqual([
+          true,
+          false,
+          true,
+          true,
+        ]);
+        if (failure === 'timeout') expect(aborted).toBe(true);
+        expect(requests[0].tools.map((tool) => tool.name)).toContain('write_training_goal');
+        expect(requests[0].tools.map((tool) => tool.name)).not.toContain('write_plan');
+        const workoutTool = requests[1].tools.find((tool) => tool.name === 'write_plan');
+        expect(Object.keys(workoutTool!.inputSchema.properties as object)).toEqual([
+          'workouts',
+          'repeat',
+        ]);
+        expect(requests[2].system).toContain('"draftGoal"');
+        expect(requests[2].system).toContain('Finish 500 m in two minutes');
+        expect(requests[2].system).not.toContain('maxSessionMinutes');
+        expect(reply.body.proposedPlan).toMatchObject({
+          goal: 'Finish 500 m in two minutes by building endurance and consistent technique.',
+          trainingPlan: 'Build an aerobic base, then practise short intervals for the 500 m goal.',
+          sessionCount: 8,
+        });
+        expect(reply.body.proposedPlan.sessions[0].workout.coaching.test).toBe('standard');
+        for (const session of reply.body.proposedPlan.sessions) {
+          expect(workoutTotals(session.workout).seconds).toBe(1200);
+        }
+      } finally {
+        timer?.mockRestore();
+      }
+    }
+  );
 });

@@ -13,13 +13,16 @@ import {
   draftForModel,
   isDegenerateText,
   minutes,
+  parseTrainingGoal,
   planForModel,
   planSummary,
   proposePlan,
   record,
   safeContext,
+  trainingWorkoutTools,
   visibleText,
   workoutInput,
+  type TrainingGoalDraft,
 } from './coaching';
 import { getAiConfig, isAiConfigured } from './config';
 import { AI_LIMITS, CHAT_LIMITS, estimateTokens } from './limits';
@@ -168,7 +171,13 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       profile,
       training: {
         recentTraining: training.model.recentTraining,
-        allowedLoad: training.model.allowedLoad,
+        // The athlete chooses the duration of AI workouts, so history-based duration limits
+        // would conflict with the request to use all of their available time.
+        allowedLoad: {
+          newUser: training.model.allowedLoad.newUser,
+          hardSessionsLast7Days: training.model.allowedLoad.hardSessionsLast7Days,
+          hardAllowedToday: training.model.allowedLoad.hardAllowedToday,
+        },
         thresholdPaceSecondsPer500m: training.load.thresholdPaceSecondsPer500m ?? null,
         baseline: training.model.baseline ?? null,
       },
@@ -188,8 +197,12 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         : null;
     }
     const threshold = training.load.thresholdPaceSecondsPer500m ?? null;
-    const tools = coachingTools(body.intent, threshold != null);
-    const system = coachingSystem(body.intent, safeContext(context) as Record<string, unknown>);
+    const initialTools = coachingTools(body.intent, threshold != null);
+    let tools = initialTools;
+    let trainingGoal: TrainingGoalDraft | null = null;
+    let retryWithoutReasoning = false;
+    const modelContext = safeContext(context) as Record<string, unknown>;
+    const system = coachingSystem(body.intent, modelContext);
 
     // Bedrock conversations start with a user message. The screen's opening greeting is not needed.
     const messages: ModelChatMessage[] = body.messages
@@ -213,20 +226,56 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         throw error;
       }
       steps += 1;
-      const reply: ModelChatReply = await withDeadline(
-        async (signal) =>
-          model.completeChat
-            ? model.completeChat({
-                system,
-                messages,
-                tools,
-                maxTokens: CHAT_LIMITS.maxOutputTokens,
-                coachingIntent: body.intent,
-                signal,
-              })
-            : { ...(await model.complete({ system, user: JSON.stringify(messages) })), toolCalls: [] },
-        remaining
-      );
+      const lastMessage = messages[messages.length - 1];
+      const confirmingProposal =
+        lastMessage?.role === 'tool' &&
+        (lastMessage.name === 'write_plan' || lastMessage.name === 'write_workouts') &&
+        record(lastMessage.result).status === 'proposed';
+      // Writing the goal and training overview does not require calculating workout durations.
+      const draftingGoal = (body.intent === 'plan' || body.intent === 'goal') && !trainingGoal;
+      const nemotron = modelId.includes('nemotron');
+      const disableReasoning =
+        retryWithoutReasoning ||
+        confirmingProposal ||
+        draftingGoal ||
+        (nemotron && remaining < CHAT_LIMITS.minimumTimeForReasoningMs);
+      const limitReasoning =
+        nemotron && !disableReasoning && step < CHAT_LIMITS.maxSteps - 1;
+      const callTimeout = limitReasoning
+        ? Math.min(CHAT_LIMITS.reasoningTimeoutMs, remaining - CHAT_LIMITS.fallbackReserveMs)
+        : remaining;
+      let reply: ModelChatReply;
+      try {
+        reply = await withDeadline(
+          async (signal) =>
+            model.completeChat
+              ? model.completeChat({
+                  system: trainingGoal
+                    ? coachingSystem(body.intent, modelContext, trainingGoal)
+                    : system,
+                  messages,
+                  tools,
+                  maxTokens: CHAT_LIMITS.maxOutputTokens,
+                  coachingIntent: body.intent,
+                  ...(disableReasoning ? { disableReasoning: true } : {}),
+                  signal,
+                })
+              : { ...(await model.complete({ system, user: JSON.stringify(messages) })), toolCalls: [] },
+          callTimeout
+        );
+      } catch (error) {
+        if (limitReasoning && error instanceof Error && error.name === 'TimeoutError') {
+          // Leave time for a direct response instead of letting reasoning consume the whole turn.
+          retryWithoutReasoning = true;
+          modelCalls.push({ stopReason: 'reasoning_timeout', toolCalls: 0 });
+          messages.push({
+            role: 'user',
+            text: 'Your previous response took too long and was not applied. Continue with the current step and send a concise response.',
+          });
+          continue;
+        }
+        throw error;
+      }
       usedIn += reply.inputTokens;
       usedOut += reply.outputTokens;
       let replyText = visibleText(reply.text);
@@ -259,6 +308,8 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
 
       if (reply.stopReason === 'max_tokens') {
         // A truncated response may contain an incomplete workout or plan. Do not store it.
+        // Retrying with the same reasoning settings would repeat the long generation.
+        retryWithoutReasoning = true;
         if (reply.toolCalls.length) {
           messages.push({ role: 'assistant', text: '', toolCalls: reply.toolCalls });
           for (const call of reply.toolCalls) {
@@ -312,8 +363,24 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
             if (!asked) throw new AccountError(400, 'invalid_request', 'ask_question needs a non-empty prompt.');
             question = asked;
             result = { shown: true };
+          } else if (call.name === 'write_training_goal') {
+            trainingGoal = parseTrainingGoal(input);
+            result = {
+              status: 'drafted',
+              next: 'Now call write_plan with the workouts that follow this goal and training overview.',
+            };
           } else if (call.name === 'write_plan') {
-            const planInput = record(input);
+            const submitted = record(input);
+            const combined = trainingGoal
+              ? {
+                  ...submitted,
+                  goal: trainingGoal.goal,
+                  trainingPlan: trainingGoal.trainingPlan,
+                  daysPerWeek: trainingGoal.daysPerWeek,
+                  availableMinutes: trainingGoal.availableMinutes,
+                }
+              : input;
+            const planInput = record(combined);
             if (typeof planInput.trainingPlan !== 'string' || !planInput.trainingPlan.trim()) {
               throw new AccountError(
                 400,
@@ -336,7 +403,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
                 'availableMinutes is required. If the athlete has not said how much time they have for each workout, ask them with ask_question.'
               );
             }
-            proposedPlan = await proposePlan(actingUser, input, training.load.thresholdPaceSecondsPer500m ?? null);
+            proposedPlan = await proposePlan(actingUser, combined, training.load.thresholdPaceSecondsPer500m ?? null);
             result = planSummary(proposedPlan);
           } else if (call.name === 'write_workouts') {
             const normalized = workoutInput(input);
@@ -422,6 +489,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
           removeFailedProposals(messages, call.name);
         }
       }
+      tools = trainingGoal ? trainingWorkoutTools(threshold != null) : initialTools;
       if (question) {
         text = replyText || question.prompt;
         outcome = 'ok';

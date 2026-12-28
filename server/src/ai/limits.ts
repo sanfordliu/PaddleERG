@@ -36,6 +36,9 @@ export const CHAT_LIMITS = {
   maxOutputTokens: 6_000,
   // Lightsail closes requests after about 60 seconds.
   timeoutMs: 55_000,
+  reasoningTimeoutMs: 24_000,
+  fallbackReserveMs: 18_000,
+  minimumTimeForReasoningMs: 30_000,
   lockMs: 90_000,
 } as const;
 

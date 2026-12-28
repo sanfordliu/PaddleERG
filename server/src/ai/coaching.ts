@@ -326,8 +326,107 @@ const READ_TOOLS = MCP_TOOLS.filter((tool) =>
   }
 );
 
+export interface TrainingGoalDraft {
+  goal: string;
+  trainingPlan: string;
+  availableMinutes?: number;
+  daysPerWeek: number;
+}
+
+const WRITE_TRAINING_GOAL_TOOL: ModelTool = {
+  name: 'write_training_goal',
+  description:
+    'First step of creating or revising a plan. Record the detailed coaching goal, the overview of training phases, and the athlete’s schedule. This is a temporary draft; the next step writes the workouts. Call this once the athlete has given the necessary information.',
+  inputSchema: {
+    type: 'object',
+    properties: {
+      goal: {
+        type: 'string',
+        description:
+          'A detailed goal written by you as the coach, in one paragraph of about 80 to 120 words. Preserve the athlete’s objective and describe the timeframe, abilities and technique to develop, and how progress will be measured.',
+      },
+      trainingPlan: {
+        type: 'string',
+        description:
+          'An overview written as an Olympic coach, in about 100 to 160 words. Describe two or three successive phases, the purpose and types of sessions in each, recovery, and baseline testing.',
+      },
+      availableMinutes: {
+        type: 'number',
+        minimum: 1,
+        maximum: AI_WORKOUT_LIMITS.seconds / 60,
+        description:
+          'The total minutes the athlete said they have for each workout, including warm-up and cool-down. Use the most common duration if availability differs between workouts.',
+      },
+      daysPerWeek: { type: 'integer', minimum: 1, maximum: 7, description: 'Training days per week.' },
+    },
+    required: ['goal', 'trainingPlan', 'availableMinutes', 'daysPerWeek'],
+    additionalProperties: false,
+  },
+};
+
+export function parseTrainingGoal(input: unknown): TrainingGoalDraft {
+  const raw = record(input);
+  if (typeof raw.goal !== 'string' || !raw.goal.trim()) {
+    throw invalid('goal must be a detailed coaching goal.');
+  }
+  if (typeof raw.trainingPlan !== 'string' || !raw.trainingPlan.trim()) {
+    throw invalid('trainingPlan must describe the training phases.');
+  }
+  const daysPerWeek = number(raw.daysPerWeek);
+  if (
+    typeof daysPerWeek !== 'number' ||
+    !Number.isInteger(daysPerWeek) ||
+    daysPerWeek < 1 ||
+    daysPerWeek > 7
+  ) {
+    throw invalid('daysPerWeek is required: a whole number from 1 to 7.');
+  }
+  const available = number(raw.availableMinutes);
+  if (
+    typeof available !== 'number' ||
+    !Number.isFinite(available) ||
+    available <= 0 ||
+    available > AI_WORKOUT_LIMITS.seconds / 60
+  ) {
+    throw invalid(
+      `availableMinutes is required, up to ${AI_WORKOUT_LIMITS.seconds / 60}. If the athlete has not said how much time they have for each workout, ask them with ask_question.`
+    );
+  }
+  return {
+    goal: raw.goal.trim(),
+    trainingPlan: raw.trainingPlan.trim(),
+    availableMinutes: available,
+    daysPerWeek: daysPerWeek,
+  };
+}
+
+/** The second step only writes workouts for the goal and overview already drafted. */
+export function trainingWorkoutTools(allowDistance = false): ModelTool[] {
+  const full = planTool(allowDistance);
+  const properties = full.inputSchema.properties as Record<string, unknown>;
+  return [
+    {
+      name: 'write_plan',
+      description:
+        'Show the athlete a complete proposed plan for review. The app adds the detailed goal, training overview, and schedule from the previous step. Only the athlete can activate the plan, using the Accept plan button.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          workouts: properties.workouts,
+          repeat: properties.repeat,
+        },
+        required: ['workouts'],
+        additionalProperties: false,
+      },
+    },
+    ...READ_TOOLS,
+    WRITE_TRAINING_GOAL_TOOL,
+    ASK_QUESTION_TOOL,
+  ];
+}
+
 export function coachingTools(intent: ChatIntent, allowDistance = false): ModelTool[] {
-  if (intent === 'plan') return [...READ_TOOLS, allowDistance ? planTool(true) : WRITE_PLAN_TOOL, ASK_QUESTION_TOOL];
+  if (intent === 'plan') return [...READ_TOOLS, WRITE_TRAINING_GOAL_TOOL, ASK_QUESTION_TOOL];
   if (intent === 'workout') {
     return [
       ...READ_TOOLS,
@@ -355,7 +454,7 @@ export function coachingTools(intent: ChatIntent, allowDistance = false): ModelT
   }
   return [
     ...READ_TOOLS,
-    allowDistance ? planTool(true) : WRITE_PLAN_TOOL,
+    WRITE_TRAINING_GOAL_TOOL,
     ...MCP_TOOLS.filter((tool) => tool.name === 'write_goals').map((tool) => ({
       ...tool,
       description:
@@ -378,43 +477,57 @@ export function coachingTools(intent: ChatIntent, allowDistance = false): ModelT
   ];
 }
 
-const PLAN_INSTRUCTIONS = `Before creating a new plan, find out the athlete's goal, timeframe, weekly training frequency, and how much time they have available for each workout. The available time is essential: if the athlete has not told you how long they can spend on each workout, ask them with ask_question before proposing the plan. Mention that this is the total time including warm-up and cool-down. The athlete may give one duration for every workout or different durations for different days. When revising a plan, use the available time already recorded unless the athlete changes it. If the athlete has no set date, choose a suitable starting length. A plan holds up to ${PLAN_LIMITS.sessions} sessions. Use the current plan when the athlete refers to it, and create a new plan when the athlete starts a different goal. Accepting a plan also saves its goal to the goal field in Settings.
+const PLAN_INSTRUCTIONS = `Before creating a new plan, find out the athlete's goal, timeframe, weekly training frequency, and how much time they have available for each workout. If the athlete has not told you how long they can spend on each workout, ask them with ask_question. Mention that this is the total time including warm-up and cool-down. The athlete may give one duration for every workout or different durations for different days. If the athlete has less than 16 minutes for a baseline test, ask whether they can spare 16 minutes for that test. If the athlete has no set date, choose a suitable starting length, such as 8 weeks. A plan holds up to ${PLAN_LIMITS.sessions} sessions.
 
-When you have the information you need, first turn the athlete's goal into a detailed goal as an experienced coach would write it. Preserve what the athlete wants to achieve. Describe the objective and timeframe, their starting point based on known information, the physical abilities and technique to develop, and how they will recognize progress. Then design a plan as an Olympic paddle coach would, and write every workout to follow that detailed goal and plan. Submit both in one write_plan call: the detailed goal in goal, the overview of training phases in trainingPlan, and the workouts in workouts. Use plain text in short paragraphs or lines. Base the content on the athlete's actual profile and results; describe unknown starting values as something the baseline test will establish.
+Creating or revising a plan takes two steps in the same turn. This first step is only to write the detailed goal and an overview of the training phases. When you have the information you need, call write_training_goal. Turn the athlete's goal into a detailed goal as an experienced coach would write it, preserving what the athlete wants to achieve. Mention the objective and timeframe, the starting point, the abilities and technique to develop, and how progress will be measured. Then outline the training phases as an Olympic paddle coach would. Use plain text. Base the content on known information; unknown starting values will be established by the baseline test. The next step will write the workouts, so leave workout details for that step.
 
-Write the complete sequence of training sessions for the plan. When the athlete has no baseline from the last four weeks for their sport, the app replaces the first session with a baseline test (a 4-minute best effort, or a gentler progressive test for beginners) and makes the second session an easy recovery workout. A recent baseline is reused. The app also replaces the last session of every four weeks with a retest and makes the session before it easy. These replacements preserve the number of sessions. The app extends baseline tests, retests, and recovery workouts to the available time for that session. The baseline test needs at least 16 minutes. If the athlete has less time for a test session, ask whether they can spare 16 minutes for that test. Write every session you submit, including the ones the app will replace, for the full available time. Use the baseline and recent results in the athlete context to choose suitable workouts. Before a baseline exists, describe workouts by effort. Progress by developing technique, endurance, and intensity over the plan while keeping each workout at the athlete's available duration. Beginners train with easy and steady efforts until they complete the 4-minute test. Leave 48 hours between hard sessions.`;
+When revising a plan, keep the existing detailed goal and overview unless the athlete's change affects them, and use the available time already recorded unless the athlete changes it. Create a new goal and plan when the athlete starts a different goal. Accepting a plan saves its goal to the goal field in Settings.`;
 
 const PURPOSES: Record<ChatIntent, string> = {
-  plan: `This chat is Plan with AI. Help the athlete create or revise a training plan using write_plan.\n${PLAN_INSTRUCTIONS}`,
+  plan: `This chat is Plan with AI. Help the athlete create or revise a training plan.\n${PLAN_INSTRUCTIONS}`,
   workout: `This chat is Create workout with AI. Help the athlete create or revise one workout using write_workouts. Saving adds it to the athlete's account library, where saved workouts are stored with their activity history. If the athlete has a saved goal, make the workout support that goal unless they request something different.`,
-  goal: `This chat is Set goal with AI. When the athlete states a goal, expand it into a detailed coaching goal and propose a training plan that follows it using write_plan. The detailed goal is saved to Settings when the athlete accepts the plan. If the athlete only wants to save a goal and does not want a plan, save the detailed goal with write_goals.\n${PLAN_INSTRUCTIONS}`,
+  goal: `This chat is Set goal with AI. When the athlete states a goal, expand it into a detailed coaching goal and propose a training plan that follows it. The detailed goal is saved to Settings when the athlete accepts the plan. If the athlete only wants to save a goal and does not want a plan, save the detailed goal with write_goals.\n${PLAN_INSTRUCTIONS}`,
 };
 
 const COACHING_KNOWLEDGE = `
 Paddle coaching knowledge:
-- Organize training into phases suited to the athlete's timeframe: build an aerobic base and consistent technique, develop endurance and threshold, make training specific to the goal, and reduce intensity before an event when there is one. Adapt the phases to recreational athletes and beginners.
+- Organize training into phases suited to the athlete's timeframe: build an aerobic base and consistent technique, develop endurance and threshold, and make training specific to the goal. Adapt the phases to recreational athletes and beginners.
 - Most training time is low intensity, with a smaller share of harder work separated by recovery. Use the athlete's personal baseline to set intensity.
 - Sprint paddling over 200 m relies heavily on starts, speed, and anaerobic power. Over 500 m and 1000 m, aerobic capacity contributes progressively more. Longer paddles depend mainly on aerobic endurance and efficient technique.
 - Endurance intervals of about 2 to 12 minutes, speed-endurance efforts of about 30 seconds to 2 minutes, and short speed efforts of about 7 to 20 seconds with long recovery develop different qualities. Choose efforts that suit the athlete's experience.
-- Include technique work within easy paddling: a stable posture, connection through the trunk, a clean catch, and a smooth finish. Canoe paddlers work mainly on one side; kayakers alternate sides. Rowing and stand-up paddling need their own technique cues.
-- The baseline test and retests every four weeks show progress. The app calculates numeric pace, power, stroke-rate, and heart-rate targets, so describe intensity through efforts and leave numeric targets to the app.
+- Include technique work within easy paddling: a stable posture, connection through the trunk, a clean catch, and a smooth finish. Canoe paddlers work mainly on one side; kayakers alternate sides.
+- The app calculates numeric pace, power, stroke-rate, and heart-rate targets, so describe intensity through efforts and leave numeric targets to the app.
 `;
 
 const WORKOUT_INSTRUCTIONS = `
-When the athlete gives a clear request to create or change a workout or plan, submit the proposal in the same turn. A proposal is only a preview: the athlete reviews it and uses the app's Accept plan or Save button. Ask a question only when information essential to creating the proposal is missing.
+Every workout uses the full time the athlete has available, including warm-up, main work, recovery, and cool-down. This applies to recovery, easy, and interval workouts. Start with a warm-up and finish with a cool-down. Use time-based steps so the total is exact. Add up each step's minutes multiplied by its repetitions, including recovery. The app removes any rest at the very end of a workout.
 
-Before creating a new workout or plan, ask how much time the athlete has available for each workout if they have not already said. Make every workout use the full available time. This includes recovery workouts, easy workouts, interval workouts, and the first workout of a plan. Start with a warm-up and finish with a cool-down. Use time-based steps so the total is exact.
+The athlete's available time determines the length of the workout, up to ${AI_WORKOUT_LIMITS.seconds / 60} minutes. When the athlete's available time is longer than their recent sessions, still use their full available time and make most of the workout easy, especially for new athletes, beginners, and recovery sessions. Keep the limits on intensity, illness, and recovery between hard sessions. If the athlete has more than ${AI_WORKOUT_LIMITS.seconds / 60} minutes, explain that a workout can last up to ${AI_WORKOUT_LIMITS.seconds / 60} minutes and ask how they would like to proceed.`;
 
-The duration the athlete gives is the total time of the entire workout, including warm-up, main work, recovery, and cool-down. When the athlete changes how much time they have, apply that duration to every affected workout. Add up each step's minutes multiplied by its repetitions, including recovery, before submitting. The app removes any rest at the very end of a workout.
-After submitting, compare the returned durations with the athlete's request. If a workout differs from the request, submit a corrected proposal before replying.
+const PLAN_WORKOUT_INSTRUCTIONS = `This chat is the second step of creating or revising a training plan. The detailed goal, training overview, and schedule have already been written and are shown below as draftGoal. Call write_plan with workouts that follow that goal and overview. Use a few representative workouts for each phase and combine repeated sessions with sessions or repeat. A plan holds up to ${PLAN_LIMITS.sessions} sessions. If the athlete has different amounts of time for different workouts, set availableMinutes on those workouts.
 
-The athlete's available time determines the length of the workout, up to ${AI_WORKOUT_LIMITS.seconds / 60} minutes. The maxSessionMinutes and remainingWeeklyMinutes values describe gradual progression based on recent training. When the athlete's available time is longer than their recent sessions, still use their full available time and make most of the workout easy, especially for new athletes, beginners, and recovery sessions. Progress by increasing the amount of purposeful work over time within the same duration. Keep the limits on intensity, illness, and recovery between hard sessions. If the athlete has more than ${AI_WORKOUT_LIMITS.seconds / 60} minutes, explain that a workout can last up to ${AI_WORKOUT_LIMITS.seconds / 60} minutes and ask how they would like to proceed.`;
+When the athlete has no baseline from the last four weeks for their sport, the app replaces the first session with a baseline test and makes the second session an easy recovery workout. A recent baseline is reused. The app also replaces the last session of every four weeks with a retest and makes the session before it easy. These replacements preserve the number of sessions and each session's available time. Write every session you submit, including the ones the app will replace, for the full available time.
 
-export function coachingSystem(intent: ChatIntent, context: Record<string, unknown>): string {
+Use the baseline and recent results to choose suitable workouts. Before a baseline exists, describe workouts by effort. Progress by developing technique, endurance, and intensity while keeping each workout at the athlete's available duration. New athletes and beginners start with easy and steady efforts. Leave 48 hours between hard sessions. If the athlete is revising a plan, preserve the parts they did not ask to change.`;
+
+export function coachingSystem(
+  intent: ChatIntent,
+  context: Record<string, unknown>,
+  draft?: TrainingGoalDraft | null
+): string {
+  const purpose = draft ? PLAN_WORKOUT_INSTRUCTIONS : PURPOSES[intent];
+  const details =
+    intent === 'workout'
+      ? `${WORKOUT_INSTRUCTIONS}
+Before creating a new workout, ask how much time the athlete has available if they have not already said. When the athlete changes how much time they have, apply the new duration.`
+      : draft
+        ? WORKOUT_INSTRUCTIONS
+        : COACHING_KNOWLEDGE;
   return `You are the PaddleERG coach. Help the athlete with paddle-erg training through a natural conversation.
-${PURPOSES[intent]}
+${purpose}
 
 Follow the athlete's requests and preferences throughout the conversation. When the athlete changes a request, apply the latest change and preserve their other preferences. Use reasonable coaching judgment for details the athlete leaves to you.
+When the athlete gives a clear request to create or change a workout or plan, start creating the proposal in the same turn. A proposal is only a preview: the athlete reviews it and uses the app's Accept plan or Save button. Ask a question only when information essential to creating the proposal is missing.
 
 Whenever you need to ask the athlete a clarifying question, call ask_question. This displays a question card with suggested answers and a field for a typed answer. Ask the most important question, one at a time.
 
@@ -422,11 +535,10 @@ The athlete context below already contains the saved goal, profile, recent train
 If a tool returns an error, correct that specific problem and resubmit, or explain the problem to the athlete. Describe a goal, workout, or plan as saved or proposed only when the tool result confirms it.
 
 Reply in the athlete's language with a few concise sentences of plain text. Keep personal identifiers and raw device data out of your replies.
-${COACHING_KNOWLEDGE}
-${WORKOUT_INSTRUCTIONS}
+${details}
 
 Athlete context:
-${JSON.stringify(context)}`;
+${JSON.stringify(draft ? { ...context, draftGoal: draft } : context)}`;
 }
 
 /** Removes private values from reference data while keeping the rest available to the coach. */

@@ -39,6 +39,8 @@ export interface ModelChatRequest {
   maxTokens?: number;
   signal?: AbortSignal;
   coachingIntent?: 'goal' | 'workout' | 'plan';
+  /** Use a direct response for a short final reply or a retry after excessive reasoning. */
+  disableReasoning?: boolean;
 }
 
 export interface ConverseMessage {
@@ -95,6 +97,44 @@ export async function checkBedrockIdentity(): Promise<{ ok: boolean; arn: string
 /** Local and test simulation only. Production always uses Bedrock. */
 class FakeModel implements ModelClient {
   async completeChat(request: ModelChatRequest): Promise<ModelChatReply> {
+    const has = (name: string) => request.tools.some((tool) => tool.name === name);
+    const last = request.messages[request.messages.length - 1];
+    const drafting = has('write_training_goal') && !has('write_plan');
+    const writingWorkouts =
+      has('write_plan') && last?.role === 'tool' && last.name === 'write_training_goal';
+    if (!drafting && !writingWorkouts) {
+      return this.completeFakeChat(request);
+    }
+    // Simulate the two planning steps using the same generated plan.
+    const conversation = request.messages.filter(
+      (message) => message.role === 'user' || (message.role === 'assistant' && !message.toolCalls)
+    );
+    const generated = await this.completeFakeChat({
+      ...request,
+      messages: conversation,
+      tools: [{ name: 'write_plan', description: '', inputSchema: {} }],
+    });
+    const call = generated.toolCalls[0];
+    if (call?.name !== 'write_plan') return generated;
+    const { goal, trainingPlan, availableMinutes, daysPerWeek, workouts } = call.input as Record<
+      string,
+      unknown
+    >;
+    return {
+      ...generated,
+      toolCalls: drafting
+        ? [
+            {
+              id: 'call-write_training_goal',
+              name: 'write_training_goal',
+              input: { goal, trainingPlan, availableMinutes, daysPerWeek },
+            },
+          ]
+        : [{ ...call, input: { workouts } }],
+    };
+  }
+
+  private async completeFakeChat(request: ModelChatRequest): Promise<ModelChatReply> {
     const reply = (text: string, name?: string, input?: unknown): ModelChatReply => ({
       text,
       toolCalls: name ? [{ id: `call-${name}`, name, input }] : [],
@@ -273,10 +313,7 @@ class BedrockModel implements ModelClient {
     const nemotronChat = Boolean(request.coachingIntent) && modelId.includes('nemotron');
     // Bedrock enables Nemotron reasoning through reasoning_effort; high is the level that produces reasoning.
     const extra = nemotronChat
-      ? {
-          reasoning_effort:
-            request.coachingIntent === 'plan' || request.coachingIntent === 'workout' ? 'high' : 'none',
-        }
+      ? { reasoning_effort: request.disableReasoning ? 'none' : 'high' }
       : extraFields(modelId);
     const messages = toConverseMessages(request.messages);
     const response = await client.send(
