@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import {
   AssistantRuntimeProvider,
@@ -16,6 +16,7 @@ import { AccountRequestError, accountApi } from '@/src/account/api';
 import { refreshLibraryFromAccount } from '@/src/account/libraryAccount';
 import type { PlanState } from '@/src/account/plan';
 import type { ProposedWorkout } from '@/src/account/proposedWorkout';
+import { assistantReplyText } from '@/src/components/coach/replyText';
 import { WaitingDots } from '@/src/components/coach/WaitingDots';
 import { assistantReplyWaiting } from '@/src/components/coach/waiting';
 import { formatPace } from '@/src/metrics/catalog';
@@ -102,10 +103,7 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
           setQuestion(reply.question ?? null);
           setProposedPlan(reply.proposedPlan ?? null);
           setProposedWorkout(reply.proposedWorkout ?? null);
-          const spoken =
-            reply.question && (!reply.text.trim() || reply.text.trim() === reply.question.prompt)
-              ? 'Choose the answer that fits?'
-              : reply.text || 'Done.';
+          const spoken = assistantReplyText(reply);
           yield { content: [{ type: 'text', text: spoken }] };
         } catch (e) {
           const text = e instanceof AccountRequestError ? e.message : 'Could not reach the coach.';
@@ -303,36 +301,60 @@ function CoachThread({
             <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
               Proposed plan
             </Text>
-            <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
-              {proposedPlan.goal}
-            </Text>
-            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-              {[
-                proposedPlan.weeks ? `${proposedPlan.weeks} weeks` : null,
-                proposedPlan.daysPerWeek ? `${proposedPlan.daysPerWeek} times a week` : null,
-                `${proposedPlan.sessionCount} sessions`,
-                proposedPlan.thresholdPaceSecondsPer500m
-                  ? `Threshold ${formatPace(proposedPlan.thresholdPaceSecondsPer500m)} /500m`
-                  : null,
-              ]
-                .filter(Boolean)
-                .join(' · ')}
-            </Text>
-            {proposedPlan.sessions.slice(0, 3).map((session, index) => (
-              <View key={session.id} style={styles.planItem}>
-                <Text variant="titleSmall">
-                  {index + 1}. {session.name}
-                </Text>
-                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                  {workoutDescription(session.workout)} · {totalsLabel(session.workout)}
-                </Text>
-              </View>
-            ))}
-            {proposedPlan.sessionCount > 3 ? (
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                Then {proposedPlan.sessionCount - 3} more sessions
+            <ScrollView style={styles.planScroll} contentContainerStyle={styles.planContent} nestedScrollEnabled>
+              <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                {proposedPlan.goal}
               </Text>
-            ) : null}
+              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                {[
+                  proposedPlan.weeks ? `${proposedPlan.weeks} weeks` : 'No set date',
+                  proposedPlan.daysPerWeek ? `${proposedPlan.daysPerWeek} times a week` : null,
+                  `${proposedPlan.sessionCount} sessions`,
+                  proposedPlan.thresholdPaceSecondsPer500m
+                    ? `Threshold ${formatPace(proposedPlan.thresholdPaceSecondsPer500m)} /500m`
+                    : null,
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+              </Text>
+              {proposedPlan.sessions.slice(0, 3).map((session, index) => (
+                <View key={session.id} style={styles.planItem}>
+                  <Text variant="titleSmall">
+                    {index + 1}. {session.name}
+                  </Text>
+                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                    {workoutDescription(session.workout)} · {totalsLabel(session.workout)}
+                  </Text>
+                  {session.draft?.why ? (
+                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                      {session.draft.why}
+                    </Text>
+                  ) : null}
+                </View>
+              ))}
+              {proposedPlan.sessionCount > 3 ? (
+                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                  Then {proposedPlan.sessionCount - 3} more sessions
+                </Text>
+              ) : null}
+              {proposedPlan.milestones?.length ? (
+                <View style={styles.planItem}>
+                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                    Milestones
+                  </Text>
+                  {proposedPlan.milestones.map((milestone) => (
+                    <View key={milestone.session} style={styles.planItem}>
+                      <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>
+                        {milestone.title}
+                      </Text>
+                      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                        {milestone.detail}
+                      </Text>
+                    </View>
+                  ))}
+                </View>
+              ) : null}
+            </ScrollView>
             {acceptError ? (
               <Text variant="bodySmall" style={{ color: theme.colors.error }}>
                 {acceptError}
@@ -435,6 +457,8 @@ const styles = StyleSheet.create({
   },
   choice: { alignSelf: 'stretch' },
   planItem: { gap: 2 },
+  planScroll: { maxHeight: 360, flexGrow: 0, flexShrink: 1 },
+  planContent: { gap: space.sm },
   composer: {
     flexDirection: 'row',
     alignItems: 'flex-end',

@@ -259,7 +259,15 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
                     },
                     {
                       draft: {
-                        blocks: [{ repeat: 1, steps: [{ effort: 'threshold', endsBy: 'time', amount: 600 }] }],
+                        blocks: [
+                          {
+                            repeat: 4,
+                            steps: [
+                              { effort: 'threshold', endsBy: 'time', amount: 60 },
+                              { effort: 'rest', endsBy: 'time', amount: 60 },
+                            ],
+                          },
+                        ],
                         why: 'Toward the goal.',
                       },
                     },
@@ -291,7 +299,9 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
       expect(reply.body.text).not.toMatch(/I saved what I could/);
       expect(reply.body.question).toBeNull();
       expect(reply.body.proposedPlan.accepted).toBe(false);
-      expect(reply.body.proposedPlan.sessions.length).toBe(3);
+      expect(reply.body.proposedPlan.sessions.length).toBe(24);
+      expect(reply.body.proposedPlan.sessions[0].draft.why).toBe('Easy start.');
+      expect(reply.body.proposedPlan.sessions[2].draft.why).toBe('Toward the goal.');
       expect(steps).toBe(1);
       const stored = await request(app).get('/api/plan').set('Authorization', auth(user)).expect(200);
       expect(stored.body.plan).toBeNull();
@@ -326,10 +336,206 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
         })
         .expect(200);
       expect(reply.body.text).not.toMatch(/I saved what I could/);
-      expect(reply.body.proposedPlan).toBeNull();
+      expect(reply.body.proposedPlan.accepted).toBe(false);
+      expect(reply.body.proposedPlan.sessions.length).toBe(24);
       expect(reply.body.savedWorkoutIds).toEqual([]);
       const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
       expect(library.body.workouts).toEqual([]);
+    } finally {
+      setModelClient(null);
+    }
+  });
+
+  test.each(['model', 'json', 'loop', 'error', 'invalid', 'legacy'] as const)(
+    '500 m in 2 mins, no set date, two times a week proposes a relevant plan (%s)',
+    async (mode) => {
+      const user = randomUUID();
+      await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
+      const messages: { role: 'user' | 'assistant'; text: string }[] = [
+        { role: 'assistant', text: 'Tell me the goal in your own words. I can ask a few questions, then propose a plan of workouts.' },
+      ];
+      const send = async (text: string) => {
+        messages.push({ role: 'user', text });
+        const reply = await request(app)
+          .post('/api/ai/chat')
+          .set('Authorization', auth(user))
+          .send({ intent: 'plan', messages })
+          .expect(200);
+        messages.push({
+          role: 'assistant',
+          text: mode === 'legacy' && reply.body.question ? 'Choose the answer that fits?' : reply.body.text,
+        });
+        return reply.body;
+      };
+      const sessions = [
+        {
+          blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 600 }] }],
+          why: 'An easy start for the 500 m goal.',
+        },
+        {
+          blocks: [
+            {
+              repeat: 4,
+              steps: [
+                { effort: 'steady', endsBy: 'distance', amount: 250 },
+                { effort: 'rest', endsBy: 'time', amount: 60 },
+              ],
+            },
+          ],
+          why: 'Repeated 250 m efforts practice speed for 500 m.',
+        },
+      ];
+      let calls = 0;
+      setModelClient({
+        async complete() {
+          return { text: '', inputTokens: 1, outputTokens: 1 };
+        },
+        async completeChat(input) {
+          calls += 1;
+          expect(input.tools.map((tool) => tool.name)).toEqual(['write_plan']);
+          if (mode === 'error') throw new Error('Model unavailable');
+          if (mode === 'loop' || mode === 'legacy') {
+            return {
+              text: '',
+              toolCalls: [{ id: `read-${calls}`, name: 'read_load', input: {} }],
+              inputTokens: 8,
+              outputTokens: 4,
+            };
+          }
+          if (mode === 'json') {
+            return {
+              text: '```json\n' + JSON.stringify({ sessions }) + '\n```',
+              toolCalls: [],
+              inputTokens: 8,
+              outputTokens: 4,
+            };
+          }
+          return {
+            text: '',
+            toolCalls: [
+              {
+                id: `plan-${calls}`,
+                name: 'write_plan',
+                input: {
+                  sessions:
+                    mode === 'invalid'
+                      ? [{ draft: { blocks: [], why: '' } }]
+                      : sessions.map((draft) => ({ draft })),
+                },
+              },
+            ],
+            inputTokens: 8,
+            outputTokens: 4,
+          };
+        },
+      });
+      try {
+        const first = await send('500 m in 2 mins');
+        expect(first.text).toBe('How long do you have to reach this goal?');
+        expect(first.question.choices).toContain('No set date');
+        const second = await send('No set date');
+        expect(second.text).toBe('How many days a week can you train?');
+        expect(second.question.choices).toContain('Two times a week');
+        expect(calls).toBe(0);
+
+        const result = await send('Two times a week');
+        expect(result.question).toBeNull();
+        expect(result.text).not.toMatch(/could not propose|I saved what I could|unavailable/i);
+        const plan = result.proposedPlan;
+        expect(plan).toMatchObject({
+          accepted: false,
+          goal: '500 m in 2 mins',
+          weeks: null,
+          daysPerWeek: 2,
+          sessionCount: 16,
+        });
+        expect(plan.milestones).toHaveLength(3);
+        expect(plan.milestones[2].session).toBe(16);
+        const blocks = plan.sessions.flatMap(
+          (session: { draft: { blocks: { repeat: number; steps: { effort: string; endsBy: string; amount: number }[] }[] } }) =>
+            session.draft.blocks
+        ) as { repeat: number; steps: { effort: string; endsBy: string; amount: number }[] }[];
+        expect(
+          blocks.some(
+            (block) =>
+              block.repeat >= 2 &&
+              block.steps.some((step) => step.effort !== 'easy' && step.effort !== 'rest' && step.amount <= 180)
+          )
+        ).toBe(true);
+        expect(blocks.every((block) => block.steps.every((step) => step.endsBy === 'time'))).toBe(true);
+        if (mode === 'model' || mode === 'json') {
+          expect(calls).toBe(1);
+          expect(plan.sessions[1].draft.why).toBe(sessions[1].why);
+        } else {
+          expect(plan.sessions[1].draft.why).toContain('500 m in 2 mins');
+          expect(calls).toBe(mode === 'error' ? 1 : 2);
+        }
+        expect(result.savedWorkoutIds).toEqual([]);
+        const before = await request(app).get('/api/plan').set('Authorization', auth(user)).expect(200);
+        expect(before.body.plan).toBeNull();
+        const library = await request(app).get('/api/library').set('Authorization', auth(user)).expect(200);
+        expect(library.body.workouts).toEqual([]);
+
+        const changed = await send('Please make the workouts shorter.');
+        expect(changed.proposedPlan.accepted).toBe(false);
+        expect(changed.proposedPlan.goal).toBe('500 m in 2 mins');
+        expect(changed.proposedPlan.daysPerWeek).toBe(2);
+
+        const accepted = await request(app).post('/api/plan/accept').set('Authorization', auth(user)).expect(200);
+        expect(accepted.body.plan.accepted).toBe(true);
+        expect(accepted.body.plan.sessions[0].id).toBe(changed.proposedPlan.sessions[0].id);
+
+        // A new proposal keeps the accepted plan active until the athlete accepts the replacement.
+        messages.length = 0;
+        await send('500 m in 2 mins');
+        await send('No set date');
+        const replacement = await send('Two times a week');
+        const stillActive = await request(app).get('/api/plan').set('Authorization', auth(user)).expect(200);
+        expect(stillActive.body.plan.sessions[0].id).toBe(accepted.body.plan.sessions[0].id);
+        const replaced = await request(app).post('/api/plan/accept').set('Authorization', auth(user)).expect(200);
+        expect(replaced.body.plan.sessions[0].id).toBe(replacement.proposedPlan.sessions[0].id);
+        expect(replaced.body.plan.accepted).toBe(true);
+      } finally {
+        setModelClient(null);
+      }
+    }
+  );
+
+  test('fallback plans differ for endurance and regular training goals', async () => {
+    const user = randomUUID();
+    await request(app).put('/api/ai/consent').set('Authorization', auth(user)).send({ enabled: true });
+    setModelClient({
+      async complete() {
+        throw new Error('Model unavailable');
+      },
+      async completeChat() {
+        throw new Error('Model unavailable');
+      },
+    });
+    try {
+      const propose = async (goal: string) =>
+        (
+          await request(app)
+            .post('/api/ai/chat')
+            .set('Authorization', auth(user))
+            .send({
+              intent: 'plan',
+              messages: [
+                { role: 'user', text: goal },
+                { role: 'assistant', text: 'How long do you have to reach this goal?' },
+                { role: 'user', text: 'About 4 weeks' },
+                { role: 'assistant', text: 'How many days a week can you train?' },
+                { role: 'user', text: '3' },
+              ],
+            })
+            .expect(200)
+        ).body.proposedPlan;
+      const endurance = await propose('Finish a 5 km paddle');
+      expect(endurance.sessionCount).toBe(12);
+      expect(endurance.sessions[0].draft.why).toMatch(/Continuous paddling/);
+      const habit = await propose('Build a steady paddling habit');
+      expect(habit.sessionCount).toBe(12);
+      expect(habit.sessions[0].draft.why).toMatch(/manageable session/);
     } finally {
       setModelClient(null);
     }

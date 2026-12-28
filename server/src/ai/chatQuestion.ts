@@ -111,10 +111,36 @@ export function hasPlanFrequency(text: string): boolean {
   );
 }
 
-export function planFallbackQuestion(messages: readonly ChatLine[]): ChatQuestion {
+/** An answer typed in response to a plan question counts, even when it uses different wording. */
+export function answeredPlanQuestion(messages: readonly ChatLine[], index: number): 'time' | 'frequency' | null {
+  const message = messages[index];
+  const previous = messages[index - 1];
+  if (message?.role !== 'user' || previous?.role !== 'assistant' || !message.text.trim()) return null;
+  if (previous.text.includes(PLAN_TIME_QUESTION.prompt)) return 'time';
+  if (previous.text.includes(PLAN_FREQ_QUESTION.prompt)) return 'frequency';
+  if (previous.text.trim() === 'Choose the answer that fits?') {
+    const earlier = messages.slice(0, index - 1);
+    return planDetails(earlier).time ? 'frequency' : 'time';
+  }
+  return null;
+}
+
+function planDetails(messages: readonly ChatLine[]): { time: boolean; frequency: boolean } {
   const text = userText(messages);
-  if (!hasPlanTimeframe(text)) return PLAN_TIME_QUESTION;
-  if (!hasPlanFrequency(text)) return PLAN_FREQ_QUESTION;
+  let time = hasPlanTimeframe(text);
+  let frequency = hasPlanFrequency(text);
+  messages.forEach((_, index) => {
+    const answered = answeredPlanQuestion(messages, index);
+    if (answered === 'time') time = true;
+    if (answered === 'frequency') frequency = true;
+  });
+  return { time, frequency };
+}
+
+export function planFallbackQuestion(messages: readonly ChatLine[]): ChatQuestion {
+  const details = planDetails(messages);
+  if (!details.time) return PLAN_TIME_QUESTION;
+  if (!details.frequency) return PLAN_FREQ_QUESTION;
   return PLAN_TIME_QUESTION;
 }
 
@@ -122,8 +148,8 @@ export function planFallbackQuestion(messages: readonly ChatLine[]): ChatQuestio
 export function planNeedsClarification(messages: readonly ChatLine[]): boolean {
   const lastUserIndex = [...messages].map((message) => message.role).lastIndexOf('user');
   if (lastUserIndex < 0) return false;
-  const text = userText(messages);
-  return !hasPlanTimeframe(text) || !hasPlanFrequency(text);
+  const details = planDetails(messages);
+  return !details.time || !details.frequency;
 }
 
 export function asksForIntervals(text: string): boolean {
