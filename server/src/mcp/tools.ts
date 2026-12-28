@@ -256,7 +256,12 @@ async function readBands(userId: string) {
   };
 }
 
-export async function callMcpTool(userId: string, name: string, rawArgs: unknown): Promise<unknown> {
+export async function callMcpTool(
+  userId: string,
+  name: string,
+  rawArgs: unknown,
+  filterPrivate: boolean = true
+): Promise<unknown> {
   const args = asRecord(rawArgs);
   let result: unknown;
   switch (name) {
@@ -297,6 +302,7 @@ export async function callMcpTool(userId: string, name: string, rawArgs: unknown
     default:
       throw new AccountError(404, 'not_found', 'Unknown tool');
   }
+  if (!filterPrivate) return result;
   try {
     assertNoPrivateData(result);
   } catch {

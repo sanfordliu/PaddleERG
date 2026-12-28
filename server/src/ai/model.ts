@@ -1,14 +1,6 @@
 import { BedrockRuntimeClient, ConverseCommand } from '@aws-sdk/client-bedrock-runtime';
 import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
-import {
-  fallbackQuestion,
-  hasPlanFrequency,
-  hasPlanTimeframe,
-  isVagueChatText,
-  planNeedsClarification,
-  workoutNeedsClarification,
-} from './chatQuestion';
 import { BACKUP_MODEL_ID, getAiConfig } from './config';
 import { AI_LIMITS } from './limits';
 
@@ -44,6 +36,8 @@ export interface ModelChatRequest {
   system: string;
   messages: ModelChatMessage[];
   tools: ModelTool[];
+  maxTokens?: number;
+  signal?: AbortSignal;
 }
 
 export interface ConverseMessage {
@@ -53,6 +47,7 @@ export interface ConverseMessage {
 
 export interface ModelChatReply extends ModelReply {
   toolCalls: ModelToolCall[];
+  stopReason?: string;
 }
 
 export interface ModelClient {
@@ -95,180 +90,95 @@ export async function checkBedrockIdentity(): Promise<{ ok: boolean; arn: string
   return { ok: Boolean(result.Arn), arn: result.Arn ?? null };
 }
 
+/** Local and test simulation only. Production always uses Bedrock. */
 class FakeModel implements ModelClient {
   async completeChat(request: ModelChatRequest): Promise<ModelChatReply> {
-    const last = request.messages[request.messages.length - 1];
-    const lastUser = [...request.messages].reverse().find((message) => message.role === 'user');
-    const text = lastUser && lastUser.role === 'user' ? lastUser.text : '';
-    const opening = request.messages.find((message) => message.role === 'user');
-    const planChat = opening && opening.role === 'user' && /create a plan/i.test(opening.text);
-    const workoutChat = opening && opening.role === 'user' && /create a workout/i.test(opening.text);
-    if (last?.role === 'tool') {
-      return {
-        text:
-          last.name === 'write_plan'
-            ? 'Here is a plan of workouts. Accept the plan to put it on Home.'
-            : last.name === 'write_workouts' && workoutChat
-              ? 'Here is a workout. Save it to add it to your library, or ask for a change.'
-              : 'Saved. You can keep talking, or open a saved workout in the editor.',
-        toolCalls: [],
-        inputTokens: 40,
-        outputTokens: 20,
-      };
-    }
-    const previous = request.messages.length >= 2 ? request.messages[request.messages.length - 2] : undefined;
-    const answering = previous?.role === 'assistant' && previous.text.includes('?');
-    const history = request.messages
-      .filter((message) => message.role === 'user' || message.role === 'assistant')
-      .slice(1)
-      .map((message) => ({
-        role: message.role === 'assistant' ? ('assistant' as const) : ('user' as const),
-        text: message.text,
-      }));
-    if (
-      planChat &&
-      planNeedsClarification(history) &&
-      request.tools.some((tool) => tool.name === 'ask_question')
-    ) {
-      return {
-        text: '',
-        toolCalls: [{ id: 'call-question', name: 'ask_question', input: fallbackQuestion('plan', history) }],
-        inputTokens: 40,
-        outputTokens: 20,
-      };
-    }
-    if (planChat && request.tools.some((tool) => tool.name === 'write_plan')) {
-      const userLines = history.filter((message) => message.role === 'user').map((message) => message.text);
-      const joined = userLines.join('\n');
-      const goal = userLines[0]?.trim() || 'Paddle 500 m in 2:00.';
-      const weeksMatch = joined.match(/(\d+)\s*weeks?/i);
-      const daysMatch = joined.match(/(\d+|two|three|four|five)\s*(times|days)/i);
-      const wordDays: Record<string, number> = { two: 2, three: 3, four: 4, five: 5 };
-      const weeks = weeksMatch ? Number(weeksMatch[1]) : hasPlanTimeframe(joined) ? 8 : 8;
-      const daysRaw = daysMatch?.[1]?.toLowerCase() ?? '3';
-      const daysPerWeek = wordDays[daysRaw] ?? (Number(daysRaw) || 3);
-      const count = Math.min(24, Math.max(3, weeks * (hasPlanFrequency(joined) ? daysPerWeek : 3)));
-      const drafts = [
-        {
-          blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 1200 }] }],
-          why: 'An easy session to start the plan.',
-        },
-        {
-          blocks: [{ repeat: 1, steps: [{ effort: 'steady', endsBy: 'time', amount: 1200 }] }],
-          why: 'A steady session in the plan.',
-        },
-        {
-          blocks: [
-            {
-              repeat: 4,
-              steps: [
-                { effort: 'threshold', endsBy: 'time', amount: 120 },
-                { effort: 'rest', endsBy: 'time', amount: 90 },
-              ],
-            },
-          ],
-          why: 'Threshold pieces toward the goal.',
-        },
-      ];
-      return {
-        text: '',
-        toolCalls: [
-          {
-            id: 'call-plan',
-            name: 'write_plan',
-            input: {
-              goal: goal.slice(0, 400),
-              weeks,
-              daysPerWeek,
-              sessions: Array.from({ length: count }, (_, index) => ({ draft: drafts[index % drafts.length] })),
-            },
-          },
-        ],
-        inputTokens: 40,
-        outputTokens: 20,
-      };
-    }
-    if (
-      workoutChat &&
-      workoutNeedsClarification(history) &&
-      request.tools.some((tool) => tool.name === 'ask_question')
-    ) {
-      return {
-        text: '',
-        toolCalls: [{ id: 'call-question', name: 'ask_question', input: fallbackQuestion('workout', history) }],
-        inputTokens: 40,
-        outputTokens: 20,
-      };
-    }
-    if (!answering && isVagueChatText(text) && request.tools.some((tool) => tool.name === 'ask_question')) {
-      const intent = workoutChat ? 'workout' : 'goal';
-      return {
-        text: '',
-        toolCalls: [{ id: 'call-question', name: 'ask_question', input: fallbackQuestion(intent) }],
-        inputTokens: 40,
-        outputTokens: 20,
-      };
-    }
-    if (/save|write|goal/i.test(text) && request.tools.some((tool) => tool.name === 'write_goals')) {
-      return {
-        text: '',
-        toolCalls: [{ id: 'call-goal', name: 'write_goals', input: { text } }],
-        inputTokens: 40,
-        outputTokens: 20,
-      };
-    }
-    if (
-      (/workout|session|train|interval/i.test(text) ||
-        (workoutChat && history.some((message) => message.role === 'user'))) &&
-      request.tools.some((tool) => tool.name === 'write_workouts')
-    ) {
-      const joined = history
-        .filter((message) => message.role === 'user')
-        .map((message) => message.text)
-        .join('\n');
-      const restSeconds = /30 seconds/i.test(joined)
-        ? 30
-        : /2 minutes/i.test(joined) && /\brest\b/i.test(joined)
-          ? 120
-          : 60;
-      const intervals = /interval|rounds of/i.test(joined);
-      return {
-        text: '',
-        toolCalls: [
-          {
-            id: 'call-workout',
-            name: 'write_workouts',
-            input: {
-              draft: intervals
-                ? {
-                    blocks: [
-                      {
-                        repeat: 5,
-                        steps: [
-                          { effort: 'steady', endsBy: 'time', amount: 120 },
-                          { effort: 'rest', endsBy: 'time', amount: restSeconds },
-                        ],
-                      },
-                    ],
-                    why: 'Five rounds of two minutes with the rest you asked for.',
-                  }
-                : {
-                    blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: 1200 }] }],
-                    why: 'An easy session that fits today.',
-                  },
-            },
-          },
-        ],
-        inputTokens: 40,
-        outputTokens: 20,
-      };
-    }
-    return {
-      text: 'I can help write your goal or build a workout. Code still sets paces and names.',
-      toolCalls: [],
+    const reply = (text: string, name?: string, input?: unknown): ModelChatReply => ({
+      text,
+      toolCalls: name ? [{ id: `call-${name}`, name, input }] : [],
       inputTokens: 40,
-      outputTokens: 24,
-    };
+      outputTokens: 20,
+    });
+    const last = request.messages[request.messages.length - 1];
+    if (last?.role === 'tool') {
+      const result = last.result as Record<string, unknown> | null;
+      if (result && typeof result.error === 'string') return reply(result.error);
+      if (last.name === 'write_plan') return reply('Here is a plan of workouts. Accept the plan to put it on Home.');
+      if (last.name === 'write_workouts') return reply('Here is a workout. Save it to add it to your library, or ask for a change.');
+      return reply('Saved. You can keep talking about your goal.');
+    }
+    const history = request.messages.filter(
+      (message): message is Extract<ModelChatMessage, { role: 'user' | 'assistant' }> =>
+        message.role === 'user' || message.role === 'assistant'
+    );
+    const users = history.filter((message) => message.role === 'user').map((message) => message.text);
+    const text = users[users.length - 1] ?? '';
+    const joined = users.join('\n');
+    const previous = history[history.length - 2];
+    const answering = previous?.role === 'assistant' && previous.text.includes('?');
+    const has = (name: string) => request.tools.some((tool) => tool.name === name);
+    const ask = (prompt: string, choices: string[]) => reply('', 'ask_question', { prompt, choices });
+
+    if (has('write_plan')) {
+      const timeframe = /\d+\s*(weeks?|months?)|no set date|this summer|this winter/i.test(joined);
+      const frequency = /(\d+|one|two|three|four|five|six|seven)\s*(times|days)|once a week|daily/i.test(joined);
+      if (!timeframe) return ask('How long do you have to reach this goal?', ['About 4 weeks', 'About 8 weeks', 'About 12 weeks', 'No set date']);
+      if (!frequency) return ask('How many days a week can you train?', ['Two times a week', 'Three times a week', 'Four times a week', 'Five times a week']);
+      const weeksMatch = joined.match(/(\d+)\s*weeks?/i);
+      const weeks = weeksMatch ? Number(weeksMatch[1]) : /no set date/i.test(joined) ? null : 8;
+      const daysMatch = joined.match(/(\d+|two|three|four|five)\s*(times|days)/i);
+      const words: Record<string, number> = { two: 2, three: 3, four: 4, five: 5 };
+      const daysPerWeek = daysMatch ? words[daysMatch[1].toLowerCase()] ?? Number(daysMatch[1]) : 3;
+      const duration = [...joined.matchAll(/(\d+)\s*(?:min|mins|minutes)\b/gi)].pop();
+      const seconds = duration ? Number(duration[1]) * 60 : 720;
+      const count = Math.min(36, (weeks ?? 8) * daysPerWeek);
+      const groups = [
+        { effort: 'easy', why: 'An easy session to start the plan.' },
+        { effort: 'steady', why: 'A steady session in the plan.' },
+      ];
+      const first = Math.ceil(count / 2);
+      const schedule = groups
+        .map((group, index) => ({
+          repeat: index === 0 ? first : count - first,
+          workouts: [{ blocks: [{ repeat: 1, steps: [{ effort: group.effort, endsBy: 'time', amount: seconds }] }], why: group.why }],
+        }))
+        .filter((group) => group.repeat > 0);
+      return reply('', 'write_plan', { goal: (users[0] ?? '').slice(0, 400), weeks, daysPerWeek, schedule });
+    }
+
+    if (has('write_workouts')) {
+      const intervals = /interval|rounds of/i.test(joined);
+      if (intervals && !/rest|recover|\d+\s*(seconds?|minutes?|mins?)\s+easy/i.test(joined)) {
+        return ask('How long should the rest be between rounds?', ['30 seconds', '1 minute', '1 minute easy', '2 minutes']);
+      }
+      if (!answering && text.trim().length < 12) {
+        return ask('What kind of session do you want?', ['An easy steady paddle', 'Intervals with rests', 'A longer endurance session']);
+      }
+      const duration = [...joined.matchAll(/(\d+)\s*(?:min|mins|minutes)\b/gi)].pop();
+      return reply('', 'write_workouts', {
+        draft: intervals
+          ? {
+              blocks: [{
+                repeat: 5,
+                steps: [
+                  { effort: 'steady', endsBy: 'time', amount: 120 },
+                  { effort: 'rest', endsBy: 'time', amount: 60 },
+                ],
+              }],
+              why: 'Five rounds of two minutes with rest between them.',
+            }
+          : {
+              blocks: [{ repeat: 1, steps: [{ effort: 'easy', endsBy: 'time', amount: duration ? Number(duration[1]) * 60 : 1200 }] }],
+              why: 'An easy session that fits today.',
+            },
+      });
+    }
+
+    if (!answering && text.trim().length < 12) {
+      return ask('What kind of goal do you want to set?', ['Finish a set distance', 'Build a steady training habit']);
+    }
+    if (/save|write|goal/i.test(text)) return reply('', 'write_goals', { text });
+    return reply('Tell me more about the goal you want to set.');
   }
 
   async complete(request: ModelRequest): Promise<ModelReply> {
@@ -343,9 +253,10 @@ class BedrockModel implements ModelClient {
             },
           })),
         } as never,
-        inferenceConfig: { maxTokens: AI_LIMITS.maxOutputTokens, temperature: 0.2 },
+        inferenceConfig: { maxTokens: request.maxTokens ?? AI_LIMITS.maxOutputTokens, temperature: 0.2 },
         ...(Object.keys(extra).length ? { additionalModelRequestFields: extra as never } : {}),
-      })
+      }),
+      { abortSignal: request.signal }
     );
     const parts = response.output?.message?.content ?? [];
     const text = parts.map((part) => part.text ?? '').join('');
@@ -357,6 +268,7 @@ class BedrockModel implements ModelClient {
     return {
       text,
       toolCalls,
+      stopReason: response.stopReason,
       inputTokens: response.usage?.inputTokens ?? 0,
       outputTokens: response.usage?.outputTokens ?? 0,
     };
@@ -373,7 +285,15 @@ function assistantContent(message: Extract<ModelChatMessage, { role: 'assistant'
   const content: Record<string, unknown>[] = [];
   if (message.text) content.push({ text: message.text });
   for (const call of message.toolCalls ?? []) {
-    const input = call.input && typeof call.input === 'object' && !Array.isArray(call.input) ? call.input : {};
+    let value = call.input;
+    if (typeof value === 'string') {
+      try {
+        value = JSON.parse(value) as unknown;
+      } catch {
+        value = {};
+      }
+    }
+    const input = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
     content.push({ toolUse: { toolUseId: call.id, name: call.name, input } });
   }
   if (!content.length) content.push({ text: ' ' });

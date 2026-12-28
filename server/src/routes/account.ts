@@ -453,7 +453,7 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
     const input = parse(goalTextBody, req.body);
     res.json(await saveGoalText(userOf(res), input));
   });
-  router.post('/ai/chat', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+  router.post('/ai/chat', costly, body('1mb'), async (req, res) => {
     const input = parse(chatBody, req.body);
     res.json(await takeChatTurn(userOf(res), input));
   });
