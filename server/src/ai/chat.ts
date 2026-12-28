@@ -13,15 +13,18 @@ import {
   draftForModel,
   isDegenerateText,
   minutes,
+  missingOverviewPhases,
   parseTrainingGoal,
   parseTrainingRevision,
   planForModel,
   planSummary,
   proposePlan,
   record,
+  resolvePhaseStarts,
   safeContext,
   trainingWorkoutTools,
   visibleText,
+  workoutCoachingIssues,
   workoutInput,
   type TrainingGoalDraft,
 } from './coaching';
@@ -169,6 +172,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       callMcpTool(actingUser, 'read_athlete_profile', {}, false),
     ]);
     const context: Record<string, unknown> = {
+      today: new Date(started).toISOString().slice(0, 10),
       savedGoal: training.model.goals?.text ?? null,
       profile,
       training: {
@@ -206,6 +210,8 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
     let trainingGoal: TrainingGoalDraft | null = null;
     let retryWithoutReasoning = false;
     let continuedPlanning = false;
+    let reviewedPhases = false;
+    let questionRetryText = '';
     let retriedDirectPlan = false;
     const modelContext = safeContext(context) as Record<string, unknown>;
     const system = coachingSystem(body.intent, modelContext);
@@ -277,6 +283,18 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
                   maxTokens: CHAT_LIMITS.maxOutputTokens,
                   coachingIntent: body.intent,
                   ...(disableReasoning ? { disableReasoning: true } : {}),
+                  ...(questionRetryText && lastMessage?.role === 'user'
+                    ? { requiredTool: 'ask_question' }
+                    : trainingGoal &&
+                        (!proposedPlan ||
+                          (lastMessage?.role === 'tool' &&
+                            lastMessage.name === 'write_plan' &&
+                            record(lastMessage.result).status === 'needs_revision')) &&
+                        lastMessage?.role === 'tool' &&
+                        ['write_training_goal', 'revise_training_goal', 'write_plan'].includes(lastMessage.name) &&
+                        tools.some((tool) => tool.name === 'write_plan')
+                      ? { requiredTool: 'write_plan' }
+                      : {}),
                   signal,
                 })
               : { ...(await model.complete({ system, user: JSON.stringify(messages) })), toolCalls: [] },
@@ -401,6 +419,26 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
             });
             continue;
           }
+          const firstTurn = body.messages.filter((message) => message.role === 'user').length === 1;
+          if (
+            firstTurn &&
+            !questionRetryText &&
+            !proposedPlan &&
+            !proposedWorkout &&
+            !trainingGoal &&
+            step < CHAT_LIMITS.maxSteps - 1 &&
+            tools.some((tool) => tool.name === 'ask_question') &&
+            /[?？]/.test(replyText) &&
+            /\b(how (much|many|long|often)|what time|available time|time do you have)\b/i.test(replyText)
+          ) {
+            questionRetryText = replyText;
+            messages.push({ role: 'assistant', text: replyText });
+            messages.push({
+              role: 'user',
+              text: 'Show the athlete the same clarifying question using ask_question, with suggested answers.',
+            });
+            continue;
+          }
           text = replyText;
           outcome = 'ok';
           break;
@@ -440,13 +478,20 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
                 : parseTrainingGoal(input);
             result = {
               status: 'drafted',
-              next: 'Now call write_plan with the phases that follow this goal and training overview. Write one typical week for each phase and the number of weeks it lasts.',
+              next: `Now call write_plan with the phases that follow this goal and training overview. Write one typical week of ${trainingGoal.daysPerWeek} workouts for each phase, and give each phase its starting week.${
+                trainingGoal.availableMinutes != null
+                  ? ` Each workout lasts ${trainingGoal.availableMinutes} minutes. Choose the warm-up, cool-down, and main set; the app gives the main set the time remaining between warm-up and cool-down.`
+                  : ''
+              }`,
             };
           } else if (call.name === 'write_plan') {
             const submitted = record(input);
             const combined = trainingGoal
               ? {
                   ...submitted,
+                  ...(submitted.phases != null
+                    ? { phases: resolvePhaseStarts(submitted.phases, trainingGoal.weeks) }
+                    : {}),
                   goal: trainingGoal.goal,
                   trainingPlan: trainingGoal.trainingPlan,
                   daysPerWeek: trainingGoal.daysPerWeek,
@@ -469,6 +514,24 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
                     return Array.isArray(weekly) ? weekly : [];
                   })
                 : decode(planInput.workouts);
+            if (trainingGoal && Array.isArray(phases)) {
+              const days = trainingGoal.daysPerWeek;
+              for (const [index, phase] of phases.entries()) {
+                const weekly = decode(record(phase).workouts);
+                if (!Array.isArray(weekly)) continue;
+                const weeklyCount = weekly.reduce<number>((sum, item) => {
+                  const sessions = record(item).sessions;
+                  return sum + (sessions == null ? 1 : Number(sessions));
+                }, 0);
+                if (weeklyCount !== days) {
+                  throw new AccountError(
+                    400,
+                    'invalid_request',
+                    `phases[${index}] has ${weeklyCount} workouts in its typical week; the athlete trains ${days} days per week. Write one typical week for each phase.`
+                  );
+                }
+              }
+            }
             if (trainingGoal?.weeks != null && Array.isArray(entries)) {
               const sessionCount = (items: unknown[]) =>
                 items.reduce<number>((sum, item) => {
@@ -486,7 +549,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
                 throw new AccountError(
                   400,
                   'invalid_request',
-                  `The training overview covers ${trainingGoal.weeks} weeks with ${trainingGoal.daysPerWeek} workouts per week, a total of ${expected} sessions. You submitted ${actual}. Resend the complete plan, including all phases of the overview, with one typical week per phase.`
+                  `The training overview covers ${trainingGoal.weeks} weeks with ${trainingGoal.daysPerWeek} workouts per week, a total of ${expected} sessions. You submitted ${actual}. Send the complete plan with phases identified by startWeek, beginning at week 1, and one typical week of ${trainingGoal.daysPerWeek} workouts per phase.`
                 );
               }
             }
@@ -506,6 +569,31 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
             }
             proposedPlan = await proposePlan(actingUser, combined, training.load.thresholdPaceSecondsPer500m ?? null);
             result = planSummary(proposedPlan);
+            const missing = trainingGoal
+              ? missingOverviewPhases(
+                  trainingGoal.trainingPlan,
+                  record(submitted).phases,
+                  trainingGoal.weeks
+                )
+              : [];
+            const issues = trainingGoal ? workoutCoachingIssues(record(submitted).phases) : [];
+            if (missing.length) {
+              issues.unshift(
+                `It continues one set of workouts through the later phases of your overview, which start in weeks ${missing.join(', ')}.`
+              );
+            }
+            if (
+              issues.length &&
+              !reviewedPhases &&
+              step < CHAT_LIMITS.maxSteps - 2 &&
+              CHAT_LIMITS.timeoutMs - (Date.now() - started) >= 25_000
+            ) {
+              reviewedPhases = true;
+              result = {
+                status: 'needs_revision',
+                message: `This preview is saved, but it needs revision. ${issues.join(' ')} Call write_plan again with the complete plan, writing workouts for every phase described in the overview through week ${trainingGoal!.weeks}.`,
+              };
+            }
           } else if (call.name === 'write_workouts') {
             const normalized = workoutInput(input);
             const converted = convertAiDraft(normalized.draft, {
@@ -543,7 +631,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
               throw new AccountError(
                 400,
                 'invalid_request',
-                `The submitted workout lasts ${total == null ? 'an unknown number of' : total} minutes; the athlete has ${available} minutes. Adjust it so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step.`
+                `The submitted workout lasts ${total == null ? 'an unknown number of' : total} minutes; the athlete has ${available} minutes. Redesign the main set for the workout's purpose so that warm-up, main work, recovery and cool-down together equal the available time. Use minutes for every step.`
               );
             }
             try {
@@ -594,6 +682,9 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
         );
         if (result?.role === 'tool' && record(result.result).status === 'proposed') {
           removeFailedProposals(messages, call.name);
+        } else if (result?.role === 'tool' && typeof record(result.result).error === 'string') {
+          // Keep only the latest rejected draft so earlier mistakes do not accumulate.
+          removeFailedProposals(messages, call.name, call.id);
         }
       }
       tools = trainingGoal ? trainingWorkoutTools(threshold != null) : initialTools;
@@ -636,10 +727,13 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
   return { text, savedWorkoutIds, question, proposedPlan, proposedWorkout };
 }
 
-function removeFailedProposals(messages: ModelChatMessage[], name: string) {
+function removeFailedProposals(messages: ModelChatMessage[], name: string, keep?: string) {
   const failed = new Set(
     messages.flatMap((message) =>
-      message.role === 'tool' && message.name === name && typeof record(message.result).error === 'string'
+      message.role === 'tool' &&
+      message.name === name &&
+      message.toolCallId !== keep &&
+      typeof record(message.result).error === 'string'
         ? [message.toolCallId]
         : []
     )

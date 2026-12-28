@@ -3,6 +3,7 @@ import { GetCallerIdentityCommand, STSClient } from '@aws-sdk/client-sts';
 import { fromTemporaryCredentials } from '@aws-sdk/credential-providers';
 import { BACKUP_MODEL_ID, getAiConfig } from './config';
 import { AI_LIMITS } from './limits';
+import { PLAN_LIMITS } from './plan';
 
 export interface ModelRequest {
   system: string;
@@ -41,6 +42,8 @@ export interface ModelChatRequest {
   coachingIntent?: 'goal' | 'workout' | 'plan';
   /** Use a direct response for a short final reply or a retry after excessive reasoning. */
   disableReasoning?: boolean;
+  /** The tool Nemotron should call when the current step requires a structured proposal. */
+  requiredTool?: string;
 }
 
 export interface ConverseMessage {
@@ -162,12 +165,20 @@ class FakeModel implements ModelClient {
     const ask = (prompt: string, choices: string[]) => reply('', 'ask_question', { prompt, choices });
 
     if (has('write_plan')) {
-      const timeframe = /\d+\s*(weeks?|months?)|no set date|this summer|this winter/i.test(joined);
+      const timeframe = /\d+\s*(weeks?|months?|years?)|no set date|this summer|this winter/i.test(joined);
       const frequency = /(\d+|one|two|three|four|five|six|seven)\s*(times|days)|once a week|daily/i.test(joined);
       if (!timeframe) return ask('How long do you have to reach this goal?', ['About 4 weeks', 'About 8 weeks', 'About 12 weeks', 'No set date']);
       if (!frequency) return ask('How many days a week can you train?', ['Two times a week', 'Three times a week', 'Four times a week', 'Five times a week']);
-      const weeksMatch = joined.match(/(\d+)\s*weeks?/i);
-      const weeks = weeksMatch ? Number(weeksMatch[1]) : /no set date/i.test(joined) ? null : 8;
+      const durationMatch = joined.match(/(\d+)\s*(weeks?|months?|years?)/i);
+      const unit = durationMatch?.[2].toLowerCase() ?? '';
+      const weeks = durationMatch
+        ? Math.round(
+            Number(durationMatch[1]) *
+              (unit.startsWith('year') ? 52 : unit.startsWith('month') ? 52 / 12 : 1)
+          )
+        : /no set date/i.test(joined)
+          ? null
+          : 8;
       const daysMatch = joined.match(/(\d+|two|three|four|five)\s*(times|days)/i);
       const words: Record<string, number> = { two: 2, three: 3, four: 4, five: 5 };
       const daysPerWeek = daysMatch ? words[daysMatch[1].toLowerCase()] ?? Number(daysMatch[1]) : 3;
@@ -179,7 +190,7 @@ class FakeModel implements ModelClient {
         );
       }
       const availableMinutes = Number(duration[1]);
-      const count = Math.min(36, (weeks ?? 8) * daysPerWeek);
+      const count = Math.min(PLAN_LIMITS.sessions, (weeks ?? 8) * daysPerWeek);
       const groups = [
         { effort: 'easy', why: 'Build an aerobic base and practise consistent technique.' },
         { effort: 'steady', why: 'Develop endurance for your goal.' },
@@ -329,6 +340,9 @@ class BedrockModel implements ModelClient {
               inputSchema: { json: tool.inputSchema },
             },
           })),
+          ...(nemotronChat && request.requiredTool
+            ? { toolChoice: { tool: { name: request.requiredTool } } }
+            : {}),
         } as never,
         // NVIDIA recommends these sampling settings for Nemotron 3 Super, including tool use.
         inferenceConfig: {

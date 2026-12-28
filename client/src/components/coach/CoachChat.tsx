@@ -23,7 +23,7 @@ import { assistantReplyWaiting } from '@/src/components/coach/waiting';
 import { formatPace } from '@/src/metrics/catalog';
 import { currentUserId } from '@/src/store/authStore';
 import { space } from '@/src/theme';
-import { totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
+import { coachedWorkoutDescription, totalsLabel, workoutDescription } from '@/src/workouts/core/labels';
 
 export interface ChatQuestion {
   prompt: string;
@@ -373,7 +373,7 @@ function CoachThread({
                     {index + 1}. {session.name}
                   </Text>
                   <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                    {workoutDescription(session.workout)} · {totalsLabel(session.workout)}
+                    {coachedWorkoutDescription(session.workout, session.draft)} · {totalsLabel(session.workout)}
                   </Text>
                   {session.draft?.why ? (
                     <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
