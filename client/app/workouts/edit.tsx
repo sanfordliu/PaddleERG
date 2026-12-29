@@ -6,7 +6,7 @@ import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { ConfirmModal } from '@/src/components/workouts/ConfirmModal';
 import { DragHandle } from '@/src/components/workouts/DragHandle';
-import { ItemMenu } from '@/src/components/workouts/ItemMenu';
+import { ItemActions, ItemMenu } from '@/src/components/workouts/ItemMenu';
 import { NumberStepper } from '@/src/components/workouts/NumberStepper';
 import { StepCard } from '@/src/components/workouts/StepCard';
 import { useReorderDrag } from '@/src/components/workouts/useReorderDrag';
@@ -178,6 +178,28 @@ function WorkoutEditor({
     const drag = plain ? blockDrag : stepDrag;
     const dragKey = plain ? block.key : step.key;
     const dragLabel = plain ? `step ${blockIndex + 1}` : `step ${stepIndex + 1} in the repeat`;
+    const itemProps = plain
+      ? {
+          label: `step ${blockIndex + 1}`,
+          isFirst: blockIndex === 0,
+          isLast: blockIndex === blocks.length - 1,
+          onAction: (action: Parameters<typeof applyAction>[2]) =>
+            setBlocks((current) => applyAction(current, block.key, action)),
+          onRepeat: () =>
+            setBlocks((current) => updateBlock(current, block.key, (b) => ({ ...b, repeat: 2 }))),
+        }
+      : {
+          label: `step ${stepIndex + 1} in the repeat`,
+          isFirst: stepIndex === 0,
+          isLast: stepIndex === block.steps.length - 1,
+          onAction: (action: Parameters<typeof applyAction>[2]) =>
+            setBlocks((current) =>
+              updateBlock(current, block.key, (b) => ({
+                ...b,
+                steps: applyAction(b.steps, step.key, action),
+              }))
+            ),
+        };
     return (
       <View
         key={step.key}
@@ -206,35 +228,8 @@ function WorkoutEditor({
               />
             ) : null
           }
-          menu={
-            plain ? (
-              <ItemMenu
-                label={`step ${blockIndex + 1}`}
-                isFirst={blockIndex === 0}
-                isLast={blockIndex === blocks.length - 1}
-                onAction={(action) => setBlocks((current) => applyAction(current, block.key, action))}
-                onRepeat={() =>
-                  setBlocks((current) =>
-                    updateBlock(current, block.key, (b) => ({ ...b, repeat: 2 }))
-                  )
-                }
-              />
-            ) : (
-              <ItemMenu
-                label={`step ${stepIndex + 1} in the repeat`}
-                isFirst={stepIndex === 0}
-                isLast={stepIndex === block.steps.length - 1}
-                onAction={(action) =>
-                  setBlocks((current) =>
-                    updateBlock(current, block.key, (b) => ({
-                      ...b,
-                      steps: applyAction(b.steps, step.key, action),
-                    }))
-                  )
-                }
-              />
-            )
-          }
+          menu={<ItemMenu {...itemProps} />}
+          actions={<ItemActions {...itemProps} />}
         />
       </View>
     );

@@ -144,7 +144,10 @@ interface Props {
   open: boolean;
   onToggle: () => void;
   onChange: (step: DraftStep) => void;
+  /** Overflow menu on a collapsed step. Hidden while the step is open. */
   menu: ReactNode;
+  /** Action buttons shown at the bottom of an open step. */
+  actions?: ReactNode;
   dragHandle?: ReactNode;
   dragging?: boolean;
   dragOver?: boolean;
@@ -157,6 +160,7 @@ export function StepCard({
   onToggle,
   onChange,
   menu,
+  actions,
   dragHandle,
   dragging = false,
   dragOver = false,
@@ -203,7 +207,7 @@ export function StepCard({
             />
           </View>
         </TouchableRipple>
-        {menu}
+        {open ? null : menu}
       </View>
 
       {open ? (
@@ -249,6 +253,7 @@ export function StepCard({
               ) : null}
             </>
           )}
+          {actions}
         </View>
       ) : null}
     </View>
