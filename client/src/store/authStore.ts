@@ -35,7 +35,18 @@ import {
   type SessionUser,
 } from '@/src/auth/api';
 import { authAuthorizeUrl, HIDDEN_AUTH_METHODS, type SocialProvider } from '@/src/auth/config';
-import { createPasskey, getPasskey, passkeyOptionsFromSignInResult } from '@/src/auth/webauthn';
+import { resolvePasskeyUsername } from '@/src/auth/passkeyUsername';
+import {
+  clearRememberedEmail,
+  loadRememberedEmail,
+  rememberSignInEmail,
+} from '@/src/auth/rememberedEmail';
+import {
+  createPasskey,
+  getPasskey,
+  passkeyOptionsFromSignInResult,
+  probeDiscoverablePasskeyUsername,
+} from '@/src/auth/webauthn';
 
 const TOKEN_KEY = 'paddleerg-auth-tokens';
 /** Set when this tab starts social sign-in so a foreign sid link cannot claim a session. */
@@ -200,11 +211,13 @@ async function applySignIn(result: Awaited<ReturnType<typeof signInWithPassword>
     const user = userFromSignIn(result);
     if (!user) throw new Error('Sign-in did not complete');
     await saveSessionUser(user);
+    await rememberSignInEmail(user.email);
     return { sessionUser: user, tokens: null as AuthTokens | null };
   }
   const tokens = tokensFromSignIn(result);
   if (!tokens) throw new Error('Sign-in did not complete');
   await saveTokens(tokens);
+  await rememberSignInEmail(tokens.email);
   return { tokens, sessionUser: null as SessionUser | null };
 }
 
@@ -226,7 +239,7 @@ interface AuthState {
   signInPassword: (email: string, password: string) => Promise<void>;
   requestEmailCode: (email: string) => Promise<string>;
   confirmEmailCode: (email: string, session: string, code: string) => Promise<void>;
-  signInPasskey: (email: string) => Promise<void>;
+  signInPasskey: (typedEmail?: string) => Promise<void>;
   beginSocial: (provider: SocialProvider) => string;
   completeSocialSession: (sid: string) => Promise<void>;
   registerPasskey: () => Promise<void>;
@@ -399,10 +412,16 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     }
   },
 
-  async signInPasskey(email) {
+  async signInPasskey(typedEmail) {
     set({ error: null, status: 'Waiting for passkey…' });
     try {
-      const result = await startPasskeySignIn(email);
+      const resolved = await resolvePasskeyUsername({
+        typedEmail,
+        rememberedEmail: await loadRememberedEmail(),
+        probe: probeDiscoverablePasskeyUsername,
+      });
+      const username = resolved.username;
+      const result = await startPasskeySignIn(username);
       if (isSignedInResult(result)) {
         const signedIn = await applySignIn(result);
         set({ ...signedIn, status: null });
@@ -413,7 +432,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       }
       const credential = await getPasskey(passkeyOptionsFromSignInResult(result));
       const signedIn = await applySignIn(
-        await completePasskeySignIn(email, result.session, credential)
+        await completePasskeySignIn(username, result.session, credential)
       );
       set({ ...signedIn, status: null });
     } catch (e) {
@@ -439,6 +458,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         sessionStorage.removeItem(OAUTH_PENDING);
         const user = await claimAuthSession(sid);
         await saveSessionUser(user);
+        await rememberSignInEmail(user.email);
         set({ sessionUser: user, tokens: null, status: null });
         return;
       }
@@ -448,6 +468,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       nativeSocialPending = false;
       const tokens = await redeemAuthSession(sid);
       await saveTokens(tokens);
+      await rememberSignInEmail(tokens.email);
       set({ tokens, sessionUser: null, status: null });
     } catch (e) {
       const message = e instanceof Error ? e.message : String(e);
@@ -517,6 +538,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
     const accessToken = get().tokens?.accessToken;
     await saveTokens(null);
     await saveSessionUser(null);
+    await clearRememberedEmail();
     set({ tokens: null, sessionUser: null, status: 'Signed out', error: null });
     try {
       await signOutRemote(isWebClient() ? undefined : accessToken);

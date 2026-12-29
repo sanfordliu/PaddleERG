@@ -129,6 +129,11 @@ describe('cognito idp client', () => {
     );
     const start = await startPasskeySignIn('a@b.c');
     expect(start.kind).toBe('challenge');
+    const startBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(startBody.AuthParameters.USERNAME).toBe('a@b.c');
+    expect(startBody.AuthParameters.SECRET_HASH).toBe(
+      (await import('../secretHash')).secretHash('a@b.c', 'cid', 'csecret')
+    );
 
     const idToken = `h.${Buffer.from(JSON.stringify({ email: 'a@b.c' })).toString('base64url')}.s`;
     fetchMock.mockResolvedValueOnce(
@@ -138,6 +143,37 @@ describe('cognito idp client', () => {
     );
     const done = await completePasskeySignIn('a@b.c', 'sess', { id: 'cred' });
     expect(done.kind).toBe('tokens');
+  });
+
+  test('passkey SECRET_HASH uses the submitted username, including a Cognito UUID', async () => {
+    const { secretHash } = await import('../secretHash');
+    const uuid = '54a844a8-40b1-70c7-ead4-618fd22124c2';
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        ChallengeName: 'WEB_AUTHN',
+        Session: 'sess',
+        ChallengeParameters: { CREDENTIAL_REQUEST_OPTIONS: '{"challenge":"abc"}' },
+      })
+    );
+    await startPasskeySignIn(uuid);
+    const startBody = JSON.parse(fetchMock.mock.calls[0][1].body as string);
+    expect(startBody.AuthParameters.USERNAME).toBe(uuid);
+    expect(startBody.AuthParameters.SECRET_HASH).toBe(secretHash(uuid, 'cid', 'csecret'));
+    expect(startBody.AuthParameters.SECRET_HASH).not.toBe(secretHash('a@b.c', 'cid', 'csecret'));
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        AuthenticationResult: {
+          AccessToken: 'a',
+          IdToken: `h.${Buffer.from(JSON.stringify({ email: 'a@b.c' })).toString('base64url')}.s`,
+          ExpiresIn: 10,
+        },
+      })
+    );
+    await completePasskeySignIn(uuid, 'sess', { id: 'cred' });
+    const completeBody = JSON.parse(fetchMock.mock.calls[1][1].body as string);
+    expect(completeBody.ChallengeResponses.USERNAME).toBe(uuid);
+    expect(completeBody.ChallengeResponses.SECRET_HASH).toBe(secretHash(uuid, 'cid', 'csecret'));
   });
 
   test('maps Cognito API errors', async () => {

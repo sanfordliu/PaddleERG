@@ -194,22 +194,22 @@ export async function confirmEmailOtp(
   return outcomeFromAuth(data);
 }
 
-export async function startPasskeySignIn(email: string): Promise<AuthOutcome> {
+export async function startPasskeySignIn(username: string): Promise<AuthOutcome> {
   const { clientId } = getCognitoConfig();
   const data = await cognitoCall<Parameters<typeof outcomeFromAuth>[0]>('InitiateAuth', {
     AuthFlow: 'USER_AUTH',
     ClientId: clientId,
     AuthParameters: {
-      USERNAME: email,
+      USERNAME: username,
       PREFERRED_CHALLENGE: 'WEB_AUTHN',
-      SECRET_HASH: hashFor(email),
+      SECRET_HASH: hashFor(username),
     },
   });
   return outcomeFromAuth(data);
 }
 
 export async function completePasskeySignIn(
-  email: string,
+  username: string,
   session: string,
   credential: unknown
 ): Promise<AuthOutcome> {
@@ -219,9 +219,9 @@ export async function completePasskeySignIn(
     ChallengeName: 'WEB_AUTHN',
     Session: session,
     ChallengeResponses: {
-      USERNAME: email,
+      USERNAME: username,
       CREDENTIAL: JSON.stringify(credential),
-      SECRET_HASH: hashFor(email),
+      SECRET_HASH: hashFor(username),
     },
   });
   return outcomeFromAuth(data);

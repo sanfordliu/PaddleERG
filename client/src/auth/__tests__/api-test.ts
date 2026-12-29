@@ -63,7 +63,13 @@ describe('auth api', () => {
     await startEmailOtp('a@b.c');
     await confirmEmailOtp('a@b.c', 's', '1');
     await startPasskeySignIn('a@b.c');
-    await completePasskeySignIn('a@b.c', 's', { id: 'c' });
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({ username: 'a@b.c' });
+    await completePasskeySignIn('54a844a8-40b1-70c7-ead4-618fd22124c2', 's', { id: 'c' });
+    expect(JSON.parse(String(fetchMock.mock.calls.at(-1)?.[1]?.body))).toEqual({
+      username: '54a844a8-40b1-70c7-ead4-618fd22124c2',
+      session: 's',
+      credential: { id: 'c' },
+    });
     await forgotPassword('a@b.c');
     await confirmForgotPassword('a@b.c', '1', 'Abcdefg1');
     await completePasskeyRegistration('a', { id: 'c' });

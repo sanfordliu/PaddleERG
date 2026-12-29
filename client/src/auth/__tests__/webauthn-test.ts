@@ -5,8 +5,11 @@ import {
   isWebAuthnAvailable,
   MISSING_PASSKEY_REQUEST_OPTIONS,
   NO_PASSKEY_ON_ACCOUNT,
+  NO_DISCOVERABLE_PASSKEY,
+  PASSKEY_PROBE_CANCELLED,
   passkeyOptionsFromSignInResult,
   passkeyRequestFromChallenge,
+  probeDiscoverablePasskeyUsername,
   toCreationOptions,
   toRequestOptions,
 } from '@/src/auth/webauthn';
@@ -139,5 +142,71 @@ describe('webauthn helpers', () => {
       id: 'cred',
     });
     await expect(getPasskey({ challenge: 'YQ' })).resolves.toMatchObject({ id: 'cred' });
+  });
+
+  test('probe recovers a username and does not return the assertion', async () => {
+    const get = jest.fn(async (options: CredentialRequestOptions) => {
+      expect(options.publicKey?.allowCredentials).toEqual([]);
+      expect(options.publicKey?.userVerification).toBe('required');
+      expect(options.publicKey?.rpId).toBe('localhost');
+      expect(options.publicKey?.challenge).toBeInstanceOf(Uint8Array);
+      return {
+        id: 'cred',
+        rawId: bytes('cred'),
+        type: 'public-key',
+        getClientExtensionResults: () => ({}),
+        response: {
+          clientDataJSON: bytes('client'),
+          authenticatorData: bytes('auth'),
+          signature: bytes('sig'),
+          userHandle: new TextEncoder().encode('54a844a8-40b1-70c7-ead4-618fd22124c2').buffer,
+        },
+      };
+    });
+    Object.assign(globalThis, {
+      PublicKeyCredential: function PublicKeyCredential() {},
+      location: { hostname: 'localhost' },
+      navigator: { credentials: { get } },
+    });
+    await expect(probeDiscoverablePasskeyUsername()).resolves.toBe(
+      '54a844a8-40b1-70c7-ead4-618fd22124c2'
+    );
+  });
+
+  test('probe reports cancel and a missing userHandle', async () => {
+    Object.assign(globalThis, {
+      PublicKeyCredential: function PublicKeyCredential() {},
+      location: { hostname: 'localhost' },
+      navigator: {
+        credentials: {
+          get: async () => {
+            const err = new Error('denied');
+            err.name = 'NotAllowedError';
+            throw err;
+          },
+        },
+      },
+    });
+    await expect(probeDiscoverablePasskeyUsername()).rejects.toThrow(PASSKEY_PROBE_CANCELLED);
+
+    Object.assign(globalThis, {
+      navigator: {
+        credentials: {
+          get: async () => ({
+            id: 'cred',
+            rawId: bytes('cred'),
+            type: 'public-key',
+            getClientExtensionResults: () => ({}),
+            response: {
+              clientDataJSON: bytes('client'),
+              authenticatorData: bytes('auth'),
+              signature: bytes('sig'),
+              userHandle: null,
+            },
+          }),
+        },
+      },
+    });
+    await expect(probeDiscoverablePasskeyUsername()).rejects.toThrow(NO_DISCOVERABLE_PASSKEY);
   });
 });
