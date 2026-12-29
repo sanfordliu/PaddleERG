@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Icon, Text, TouchableRipple, useTheme } from 'react-native-paper';
+import { Text, useTheme } from 'react-native-paper';
+import { ActionTile, type ActionTileReorder } from '@/src/components/ActionTile';
 import { parseNum, parsePace } from '@/src/components/settings/numberInput';
 import { SelectMenu } from '@/src/components/SelectMenu';
 import { ChoiceRow } from '@/src/components/workouts/ChoiceRow';
@@ -148,7 +149,7 @@ interface Props {
   menu: ReactNode;
   /** Action buttons shown at the bottom of an open step. */
   actions?: ReactNode;
-  dragHandle?: ReactNode;
+  reorder?: ActionTileReorder;
   dragging?: boolean;
   dragOver?: boolean;
 }
@@ -161,7 +162,7 @@ export function StepCard({
   onChange,
   menu,
   actions,
-  dragHandle,
+  reorder,
   dragging = false,
   dragOver = false,
 }: Props) {
@@ -173,107 +174,81 @@ export function StepCard({
     : 'No target';
 
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: dragOver ? theme.colors.secondaryContainer : theme.colors.surfaceVariant,
-          borderLeftColor: isRest ? theme.colors.onSurfaceVariant : theme.colors.secondary,
-          opacity: dragging ? 0.4 : 1,
-        },
-      ]}>
-      <View style={styles.header}>
-        {dragHandle}
-        <TouchableRipple
-          onPress={onToggle}
-          accessibilityRole="button"
-          accessibilityState={{ expanded: open }}
-          accessibilityLabel={`${kindLabel}, ${endLabel(step.end)}. ${open ? 'Close' : 'Edit'}`}
-          style={styles.toggle}>
-          <View style={styles.toggleRow}>
-            <View style={styles.summary}>
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                {kindLabel}
-              </Text>
-              <Text variant="titleMedium" style={styles.length}>
-                {endLabel(step.end)}
-              </Text>
-              {isRest ? null : <Text variant="bodySmall">{targetText}</Text>}
-            </View>
-            <Icon
-              source={open ? 'chevron-up' : 'chevron-down'}
-              size={24}
-              color={theme.colors.onSurface}
+    <ActionTile
+      kicker={kindLabel}
+      title={endLabel(step.end)}
+      lines={isRest ? [] : [targetText]}
+      leading={
+        <View
+          style={[
+            styles.accent,
+            { backgroundColor: isRest ? theme.colors.onSurfaceVariant : theme.colors.secondary },
+          ]}
+        />
+      }
+      expand
+      expanded={open}
+      onToggle={onToggle}
+      pressLabel={`${kindLabel}, ${endLabel(step.end)}. ${open ? 'Close' : 'Edit'}`}
+      reorder={reorder}
+      menu={open ? undefined : menu}
+      dragging={dragging}
+      dragOver={dragOver}
+      footer={
+        open ? (
+          <View style={styles.editor}>
+            <ChoiceRow
+              label="Step type"
+              value={step.kind}
+              options={KINDS}
+              onChange={(kind) => onChange(setKind(step, kind))}
             />
+            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+              Ends after
+            </Text>
+            <ChoiceRow
+              label="Ends after"
+              value={step.end.type}
+              options={ENDS}
+              onChange={(type) => {
+                if (type !== step.end.type) onChange({ ...step, end: defaultEnd(type) });
+              }}
+            />
+            <EndStepper end={step.end} onChange={(end) => onChange({ ...step, end })} />
+            {isRest ? null : (
+              <>
+                <View style={styles.targetRow}>
+                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                    Target
+                  </Text>
+                  <SelectMenu
+                    value={step.target?.type ?? 'none'}
+                    options={TARGETS}
+                    accessibilityLabel="Target type"
+                    onChange={(type) =>
+                      onChange({ ...step, target: type === 'none' ? null : defaultTarget(type) })
+                    }
+                  />
+                </View>
+                {step.target ? (
+                  <TargetStepper
+                    target={step.target}
+                    onChange={(target) => onChange({ ...step, target })}
+                  />
+                ) : null}
+              </>
+            )}
+            {actions}
           </View>
-        </TouchableRipple>
-        {open ? null : menu}
-      </View>
-
-      {open ? (
-        <View style={styles.editor}>
-          <ChoiceRow
-            label="Step type"
-            value={step.kind}
-            options={KINDS}
-            onChange={(kind) => onChange(setKind(step, kind))}
-          />
-          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-            Ends after
-          </Text>
-          <ChoiceRow
-            label="Ends after"
-            value={step.end.type}
-            options={ENDS}
-            onChange={(type) => {
-              if (type !== step.end.type) onChange({ ...step, end: defaultEnd(type) });
-            }}
-          />
-          <EndStepper end={step.end} onChange={(end) => onChange({ ...step, end })} />
-          {isRest ? null : (
-            <>
-              <View style={styles.targetRow}>
-                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                  Target
-                </Text>
-                <SelectMenu
-                  value={step.target?.type ?? 'none'}
-                  options={TARGETS}
-                  accessibilityLabel="Target type"
-                  onChange={(type) =>
-                    onChange({ ...step, target: type === 'none' ? null : defaultTarget(type) })
-                  }
-                />
-              </View>
-              {step.target ? (
-                <TargetStepper
-                  target={step.target}
-                  onChange={(target) => onChange({ ...step, target })}
-                />
-              ) : null}
-            </>
-          )}
-          {actions}
-        </View>
-      ) : null}
-    </View>
+        ) : undefined
+      }
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  card: { borderRadius: 12, borderLeftWidth: 6, overflow: 'hidden' },
-  header: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.xs, paddingRight: space.xs },
-  toggle: { flex: 1 },
-  toggleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-    paddingVertical: space.sm,
-    paddingHorizontal: space.md,
-  },
-  summary: { flex: 1 },
-  length: { fontWeight: '700' },
-  editor: { gap: space.md, paddingHorizontal: space.md, paddingBottom: space.lg },
+  accent: { width: 4, alignSelf: 'stretch', minHeight: 40, borderRadius: 2, marginVertical: space.xs },
+  editor: { gap: space.md },
   targetRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   manual: { textAlign: 'center', paddingVertical: space.md },
 });

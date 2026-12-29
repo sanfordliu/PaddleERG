@@ -1,7 +1,7 @@
 import { forwardRef, useState } from 'react';
 import { StyleSheet, View, type HostInstance } from 'react-native';
 import { Button, HelperText, Text, TextInput, useTheme } from 'react-native-paper';
-import { ExpandableRow } from '@/src/components/settings/ExpandableRow';
+import { ActionTile } from '@/src/components/ActionTile';
 import { numStr, paceStr, parseNum, parsePace } from '@/src/components/settings/numberInput';
 import { getMetricDef } from '@/src/metrics/catalog';
 import {
@@ -181,18 +181,25 @@ export const TargetRow = forwardRef<HostInstance, Props>(function TargetRow(
   const labels = stripLabels(id, cfg);
 
   return (
-    <ExpandableRow
-      ref={ref}
+    <View ref={ref} collapsable={false} style={styles.tile}>
+    <ActionTile
       title={def.label}
-      description={summary(id, cfg)}
+      lines={[summary(id, cfg)]}
       leading={<MiniBar />}
-      custom={cfg.userModified}
-      enabled={cfg.enabled}
-      onEnabledChange={(enabled) =>
-        derived ? setDerivedEnabled(id, enabled) : setTarget(id, { ...cfg, enabled })
-      }
+      badge={cfg.userModified ? 'Custom' : undefined}
+      expand
       expanded={expanded}
-      onToggleExpanded={onToggleExpanded}>
+      onToggle={onToggleExpanded}
+      pressLabel={`${def.label}, ${summary(id, cfg)}`}
+      enable={{
+        value: cfg.enabled,
+        onValueChange: (enabled) =>
+          derived ? setDerivedEnabled(id, enabled) : setTarget(id, { ...cfg, enabled }),
+        accessibilityLabel: `${def.label} ${cfg.enabled ? 'on' : 'off'}`,
+      }}
+      footer={
+        expanded ? (
+          <>
       {cfg.enabled ? (
         <>
           {derived?.personalized && cfg.userModified ? (
@@ -276,11 +283,19 @@ export const TargetRow = forwardRef<HostInstance, Props>(function TargetRow(
           </Button>
         </View>
       )}
-    </ExpandableRow>
+          </>
+        ) : undefined
+      }
+    />
+    </View>
   );
 });
 
 const styles = StyleSheet.create({
+  tile: {
+    marginHorizontal: space.xs,
+    marginBottom: space.sm,
+  },
   miniBar: {
     flexDirection: 'row',
     width: 32,
