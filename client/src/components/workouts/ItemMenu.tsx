@@ -1,5 +1,7 @@
 import { useState } from 'react';
-import { IconButton, Menu } from 'react-native-paper';
+import { StyleSheet, View } from 'react-native';
+import { Button, IconButton, Menu, useTheme } from 'react-native-paper';
+import { space } from '@/src/theme';
 import type { ItemAction } from '@/src/workouts/draft';
 
 interface Props {
@@ -60,3 +62,66 @@ export function ItemMenu({ label, isFirst, isLast, onAction, onRepeat }: Props) 
     </Menu>
   );
 }
+
+/** Same actions as the overflow menu, shown as buttons at the bottom of an open step. */
+export function ItemActions({ label, isFirst, isLast, onAction, onRepeat }: Props) {
+  const theme = useTheme();
+  return (
+    <View style={styles.actions}>
+      <Button
+        compact
+        mode="outlined"
+        icon="arrow-up"
+        disabled={isFirst}
+        accessibilityLabel={`Move up ${label}`}
+        onPress={() => onAction('up')}>
+        Move up
+      </Button>
+      <Button
+        compact
+        mode="outlined"
+        icon="arrow-down"
+        disabled={isLast}
+        accessibilityLabel={`Move down ${label}`}
+        onPress={() => onAction('down')}>
+        Move down
+      </Button>
+      {onRepeat ? (
+        <Button
+          compact
+          mode="outlined"
+          icon="repeat"
+          accessibilityLabel={`Repeat ${label}`}
+          onPress={onRepeat}>
+          Repeat this step
+        </Button>
+      ) : null}
+      <Button
+        compact
+        mode="outlined"
+        icon="content-copy"
+        accessibilityLabel={`Duplicate ${label}`}
+        onPress={() => onAction('duplicate')}>
+        Duplicate
+      </Button>
+      <Button
+        compact
+        mode="outlined"
+        icon="delete-outline"
+        textColor={theme.colors.error}
+        accessibilityLabel={`Delete ${label}`}
+        onPress={() => onAction('delete')}>
+        Delete
+      </Button>
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  actions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
+    paddingTop: space.xs,
+  },
+});
