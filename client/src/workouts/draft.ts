@@ -107,6 +107,17 @@ export function applyAction<T extends DraftStep | DraftBlock>(
   return next;
 }
 
+/** Moves the item with `fromKey` to the index currently held by `toKey`. */
+export function moveItem<T extends { key: string }>(items: T[], fromKey: string, toKey: string): T[] {
+  const from = items.findIndex((item) => item.key === fromKey);
+  const to = items.findIndex((item) => item.key === toKey);
+  if (from < 0 || to < 0 || from === to) return items;
+  const next = [...items];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
+}
+
 export function updateBlock(
   blocks: DraftBlock[],
   key: string,

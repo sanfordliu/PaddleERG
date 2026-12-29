@@ -6,6 +6,7 @@ import {
   defaultTarget,
   fromDraft,
   isPlainStep,
+  moveItem,
   newRepeatBlock,
   newStepBlock,
   newWorkoutId,
@@ -41,6 +42,16 @@ test('moves, duplicates and deletes', () => {
   expect(fromDraft(copied)).toEqual([blocks[0], blocks[1], blocks[1]]);
   expect(copied[2].key).not.toBe(second.key);
   expect(copied[2].steps[0].key).not.toBe(second.steps[0].key);
+});
+
+test('moveItem reorders by key and leaves unknown keys alone', () => {
+  const draft = toDraft(blocks);
+  const [first, second] = draft;
+  expect(moveItem(draft, first.key, second.key).map((b) => b.key)).toEqual([second.key, first.key]);
+  expect(moveItem(draft, second.key, first.key).map((b) => b.key)).toEqual([second.key, first.key]);
+  expect(moveItem(draft, first.key, first.key)).toBe(draft);
+  expect(moveItem(draft, 'missing', second.key)).toBe(draft);
+  expect(moveItem(draft, first.key, 'missing')).toBe(draft);
 });
 
 test('deleting the last step of a block removes the block', () => {

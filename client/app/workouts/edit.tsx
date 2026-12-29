@@ -1,14 +1,15 @@
 import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Button, Icon, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { ConfirmModal } from '@/src/components/workouts/ConfirmModal';
+import { DragHandle } from '@/src/components/workouts/DragHandle';
 import { ItemMenu } from '@/src/components/workouts/ItemMenu';
 import { NumberStepper } from '@/src/components/workouts/NumberStepper';
-import { StartBlocked } from '@/src/components/workouts/StartBlocked';
 import { StepCard } from '@/src/components/workouts/StepCard';
+import { useReorderDrag } from '@/src/components/workouts/useReorderDrag';
 import { builtInWorkout, workoutMatchesDraft } from '@paddleerg/shared';
 import { useHistoryStore } from '@/src/account/historyStore';
 import { useAccountStore } from '@/src/account/accountStore';
@@ -36,6 +37,7 @@ import {
   applyAction,
   fromDraft,
   isPlainStep,
+  moveItem,
   newRepeatBlock,
   newStepBlock,
   newWorkoutId,
@@ -44,7 +46,6 @@ import {
   updateBlock,
   type DraftBlock,
 } from '@/src/workouts/draft';
-import { useStartWorkout } from '@/src/workouts/useStartWorkout';
 
 const SIDE_PANEL_BREAKPOINT = 900;
 
@@ -88,7 +89,6 @@ function WorkoutEditor({
   const saveWorkout = useWorkoutLibraryStore((s) => s.saveWorkout);
   const deleteWorkout = useWorkoutLibraryStore((s) => s.deleteWorkout);
   const savedAi = useWorkoutLibraryStore((s) => (saved ? s.aiById[saved.id] : undefined));
-  const { blocked, start } = useStartWorkout();
   const history = useHistoryStore((s) => s.workouts);
   const loadHistory = useHistoryStore((s) => s.load);
   const sport = useStravaStore((s) => s.sportType);
@@ -106,9 +106,15 @@ function WorkoutEditor({
   const [openStep, setOpenStep] = useState<string | null>(null);
   const [confirming, setConfirming] = useState<'leave' | 'delete' | 'load' | null>(null);
   const [loadWarning, setLoadWarning] = useState<string | null>(null);
+  const [nestedDragKey, setNestedDragKey] = useState<string | null>(null);
   const [initial] = useState(() => ({ name, skipLastRest, blocks: fromDraft(blocks) }));
   const aiDraft = preview?.draft ?? savedAi?.draft ?? null;
   const aiThreshold = preview?.thresholdPaceSecondsPer500m ?? savedAi?.thresholdPaceSecondsPer500m ?? threshold;
+  const blockDrag = useReorderDrag(
+    blocks.map((block) => block.key),
+    (from, to) => setBlocks((current) => moveItem(current, from, to))
+  );
+  const dragging = blockDrag.dragging || nestedDragKey != null;
 
   useEffect(() => {
     if (live && userId) void loadHistory();
@@ -126,7 +132,7 @@ function WorkoutEditor({
   const checked = parseWorkout(workout);
   const changed = !sameWorkout({ name, skipLastRest, blocks: plainBlocks }, initial);
 
-  const persist = (thenStart: boolean, skipLoad = false) => {
+  const persist = (skipLoad = false) => {
     if (!checked.ok) return;
     const load = checkEditedWorkout(checked.workout, {
       history: loadHistoryFromAccount(history),
@@ -153,61 +159,84 @@ function WorkoutEditor({
           : undefined
     );
     useWorkoutPreviewStore.getState().setPreview(null);
-    if (thenStart) start(checked.workout);
-    else closeEditor();
+    closeEditor();
   };
   const save = () => persist(false);
-  const saveAndStart = () => persist(true);
   const addBlock = (block: DraftBlock) => {
-    setBlocks([...blocks, block]);
+    setBlocks((current) => [...current, block]);
     setOpenStep(block.steps[0].key);
   };
 
-  const renderStep = (block: DraftBlock, stepIndex: number, blockIndex: number) => {
+  const renderStep = (
+    block: DraftBlock,
+    stepIndex: number,
+    blockIndex: number,
+    stepDrag?: ReturnType<typeof useReorderDrag>
+  ) => {
     const step = block.steps[stepIndex];
     const plain = isPlainStep(block);
+    const drag = plain ? blockDrag : stepDrag;
+    const dragKey = plain ? block.key : step.key;
+    const dragLabel = plain ? `step ${blockIndex + 1}` : `step ${stepIndex + 1} in the repeat`;
     return (
-      <StepCard
+      <View
         key={step.key}
-        step={step}
-        open={openStep === step.key}
-        onToggle={() => setOpenStep(openStep === step.key ? null : step.key)}
-        onChange={(next) =>
-          setBlocks(
-            updateBlock(blocks, block.key, (b) => ({
-              ...b,
-              steps: b.steps.map((s) => (s.key === step.key ? next : s)),
-            }))
-          )
-        }
-        menu={
-          plain ? (
-            <ItemMenu
-              label={`step ${blockIndex + 1}`}
-              isFirst={blockIndex === 0}
-              isLast={blockIndex === blocks.length - 1}
-              onAction={(action) => setBlocks(applyAction(blocks, block.key, action))}
-              onRepeat={() =>
-                setBlocks(updateBlock(blocks, block.key, (b) => ({ ...b, repeat: 2 })))
-              }
-            />
-          ) : (
-            <ItemMenu
-              label={`step ${stepIndex + 1} in the repeat`}
-              isFirst={stepIndex === 0}
-              isLast={stepIndex === block.steps.length - 1}
-              onAction={(action) =>
-                setBlocks(
-                  updateBlock(blocks, block.key, (b) => ({
-                    ...b,
-                    steps: applyAction(b.steps, step.key, action),
-                  }))
-                )
-              }
-            />
-          )
-        }
-      />
+        ref={drag ? drag.setRowRef(dragKey) : undefined}
+        collapsable={false}>
+        <StepCard
+          step={step}
+          open={openStep === step.key}
+          onToggle={() => setOpenStep(openStep === step.key ? null : step.key)}
+          onChange={(next) =>
+            setBlocks((current) =>
+              updateBlock(current, block.key, (b) => ({
+                ...b,
+                steps: b.steps.map((s) => (s.key === step.key ? next : s)),
+              }))
+            )
+          }
+          dragging={drag?.dragId === dragKey}
+          dragOver={drag?.overId === dragKey && drag.dragId !== dragKey}
+          dragHandle={
+            drag ? (
+              <DragHandle
+                label={dragLabel}
+                dragging={drag.dragId === dragKey}
+                {...drag.handleProps(dragKey)}
+              />
+            ) : null
+          }
+          menu={
+            plain ? (
+              <ItemMenu
+                label={`step ${blockIndex + 1}`}
+                isFirst={blockIndex === 0}
+                isLast={blockIndex === blocks.length - 1}
+                onAction={(action) => setBlocks((current) => applyAction(current, block.key, action))}
+                onRepeat={() =>
+                  setBlocks((current) =>
+                    updateBlock(current, block.key, (b) => ({ ...b, repeat: 2 }))
+                  )
+                }
+              />
+            ) : (
+              <ItemMenu
+                label={`step ${stepIndex + 1} in the repeat`}
+                isFirst={stepIndex === 0}
+                isLast={stepIndex === block.steps.length - 1}
+                onAction={(action) =>
+                  setBlocks((current) =>
+                    updateBlock(current, block.key, (b) => ({
+                      ...b,
+                      steps: applyAction(b.steps, step.key, action),
+                    }))
+                  )
+                }
+              />
+            )
+          }
+        />
+      </View>
     );
   };
 
@@ -229,50 +258,33 @@ function WorkoutEditor({
         isPlainStep(block) ? (
           renderStep(block, 0, blockIndex)
         ) : (
-          <View
+          <RepeatBlock
             key={block.key}
-            style={[
-              styles.repeat,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
-            ]}>
-            <View style={styles.repeatHeader}>
-              <Icon source="repeat" size={20} color={theme.colors.secondary} />
-              <Text variant="titleMedium" style={styles.repeatTitle}>
-                Repeat
-              </Text>
-              <NumberStepper
-                compact
-                label="Repeat count"
-                value={block.repeat}
-                {...WORKOUT_LIMITS.repeat}
-                step={1}
-                format={(n) => `${n}×`}
-                parse={parseRepeat}
-                onChange={(repeat) =>
-                  setBlocks(updateBlock(blocks, block.key, (b) => ({ ...b, repeat })))
-                }
-              />
-              <ItemMenu
-                label="this repeat"
-                isFirst={blockIndex === 0}
-                isLast={blockIndex === blocks.length - 1}
-                onAction={(action) => setBlocks(applyAction(blocks, block.key, action))}
-              />
-            </View>
-            {block.steps.map((_, stepIndex) => renderStep(block, stepIndex, blockIndex))}
-            <Button
-              icon="plus"
-              textColor={theme.colors.secondary}
-              style={styles.addInside}
-              disabled={block.steps.length >= WORKOUT_LIMITS.stepsPerBlock}
-              onPress={() => {
-                const next = addStep(block);
-                setBlocks(updateBlock(blocks, block.key, () => next));
-                setOpenStep(next.steps[next.steps.length - 1].key);
-              }}>
-              Add step inside repeat
-            </Button>
-          </View>
+            block={block}
+            blockIndex={blockIndex}
+            blockCount={blocks.length}
+            rowRef={blockDrag.setRowRef(block.key)}
+            dragging={blockDrag.dragId === block.key}
+            dragOver={blockDrag.overId === block.key && blockDrag.dragId !== block.key}
+            handleProps={blockDrag.handleProps(block.key)}
+            onOpenStep={setOpenStep}
+            onChangeBlock={(next) =>
+              setBlocks((current) => updateBlock(current, block.key, () => next))
+            }
+            onReorderSteps={(from, to) =>
+              setBlocks((current) =>
+                updateBlock(current, block.key, (b) => ({
+                  ...b,
+                  steps: moveItem(b.steps, from, to),
+                }))
+              )
+            }
+            onAction={(action) => setBlocks((current) => applyAction(current, block.key, action))}
+            onDraggingChange={(active) =>
+              setNestedDragKey((current) => (active ? block.key : current === block.key ? null : current))
+            }
+            renderStep={(stepIndex, stepDrag) => renderStep(block, stepIndex, blockIndex, stepDrag)}
+          />
         )
       )}
       <View style={styles.pair}>
@@ -337,28 +349,13 @@ function WorkoutEditor({
 
   const actions = (
     <View style={styles.actions}>
-      {blocked ? <StartBlocked reason={blocked} /> : null}
-      <View style={styles.pair}>
-        <Button
-          mode="outlined"
-          style={styles.half}
-          contentStyle={styles.action}
-          disabled={!checked.ok}
-          onPress={save}>
-          Save
-        </Button>
-        <Button
-          mode="contained"
-          icon="play"
-          buttonColor={theme.colors.tertiary}
-          textColor={theme.colors.onTertiary}
-          style={styles.half}
-          contentStyle={styles.action}
-          disabled={!checked.ok || blocked != null}
-          onPress={saveAndStart}>
-          Save and start
-        </Button>
-      </View>
+      <Button
+        mode="contained"
+        contentStyle={styles.action}
+        disabled={!checked.ok}
+        onPress={save}>
+        Save
+      </Button>
     </View>
   );
 
@@ -373,7 +370,8 @@ function WorkoutEditor({
           <ScrollView
             style={styles.wideSteps}
             contentContainerStyle={styles.scroll}
-            keyboardShouldPersistTaps="handled">
+            keyboardShouldPersistTaps="handled"
+            scrollEnabled={!dragging}>
             {steps}
           </ScrollView>
           <ScrollView style={styles.widePanel} contentContainerStyle={styles.scroll}>
@@ -387,7 +385,8 @@ function WorkoutEditor({
           <ScrollView
             style={styles.fill}
             contentContainerStyle={[styles.scroll, styles.narrow]}
-            keyboardShouldPersistTaps="handled">
+            keyboardShouldPersistTaps="handled"
+            scrollEnabled={!dragging}>
             {nameField}
             {steps}
             {options}
@@ -417,7 +416,7 @@ function WorkoutEditor({
         onCancel={() => setConfirming(null)}
         onConfirm={() => {
           setConfirming(null);
-          persist(false, true);
+          persist(true);
         }}
       />
       <ConfirmModal
@@ -434,6 +433,102 @@ function WorkoutEditor({
         }}
       />
     </ScreenPanel>
+  );
+}
+
+function RepeatBlock({
+  block,
+  blockIndex,
+  blockCount,
+  rowRef,
+  dragging,
+  dragOver,
+  handleProps,
+  onOpenStep,
+  onChangeBlock,
+  onReorderSteps,
+  onAction,
+  onDraggingChange,
+  renderStep,
+}: {
+  block: DraftBlock;
+  blockIndex: number;
+  blockCount: number;
+  rowRef: (node: unknown) => void;
+  dragging: boolean;
+  dragOver: boolean;
+  handleProps: ReturnType<ReturnType<typeof useReorderDrag>['handleProps']>;
+  onOpenStep: (key: string | null) => void;
+  onChangeBlock: (block: DraftBlock) => void;
+  onReorderSteps: (from: string, to: string) => void;
+  onAction: (action: Parameters<typeof applyAction>[2]) => void;
+  onDraggingChange: (dragging: boolean) => void;
+  renderStep: (stepIndex: number, stepDrag: ReturnType<typeof useReorderDrag>) => ReactNode;
+}) {
+  const theme = useTheme();
+  const onDraggingChangeRef = useRef(onDraggingChange);
+  useEffect(() => {
+    onDraggingChangeRef.current = onDraggingChange;
+  }, [onDraggingChange]);
+  const stepDrag = useReorderDrag(
+    block.steps.map((step) => step.key),
+    onReorderSteps
+  );
+
+  useEffect(() => {
+    onDraggingChangeRef.current(stepDrag.dragging);
+    return () => onDraggingChangeRef.current(false);
+  }, [stepDrag.dragging]);
+
+  return (
+    <View
+      ref={rowRef}
+      collapsable={false}
+      style={[
+        styles.repeat,
+        {
+          backgroundColor: dragOver ? theme.colors.secondaryContainer : theme.colors.surface,
+          borderColor: theme.colors.outlineVariant,
+          opacity: dragging ? 0.4 : 1,
+        },
+      ]}>
+      <View style={styles.repeatHeader}>
+        <DragHandle label="this repeat" dragging={dragging} {...handleProps} />
+        <Icon source="repeat" size={20} color={theme.colors.secondary} />
+        <Text variant="titleMedium" style={styles.repeatTitle}>
+          Repeat
+        </Text>
+        <NumberStepper
+          compact
+          label="Repeat count"
+          value={block.repeat}
+          {...WORKOUT_LIMITS.repeat}
+          step={1}
+          format={(n) => `${n}×`}
+          parse={parseRepeat}
+          onChange={(repeat) => onChangeBlock({ ...block, repeat })}
+        />
+        <ItemMenu
+          label="this repeat"
+          isFirst={blockIndex === 0}
+          isLast={blockIndex === blockCount - 1}
+          onAction={onAction}
+        />
+      </View>
+      {block.steps.map((_, stepIndex) => renderStep(stepIndex, stepDrag))}
+      <Button
+        icon="plus"
+        textColor={theme.colors.secondary}
+        style={styles.addInside}
+        disabled={block.steps.length >= WORKOUT_LIMITS.stepsPerBlock}
+        onPress={() => {
+          const next = addStep(block);
+          onChangeBlock(next);
+          onOpenStep(next.steps[next.steps.length - 1].key);
+        }}>
+        Add step inside repeat
+      </Button>
+    </View>
   );
 }
 
@@ -458,7 +553,6 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: space.sm,
-    paddingLeft: space.xs,
   },
   repeatTitle: { flex: 1, fontWeight: '700' },
   addInside: { alignSelf: 'flex-start' },
