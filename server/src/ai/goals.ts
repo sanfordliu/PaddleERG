@@ -1,6 +1,7 @@
 import { getAccountStore, SAFETY_KEY } from '../account/store';
 import { readGoalText, writeGoalText } from './goalText';
 import type { GoalTextBody } from './goalsSchema';
+import { syncActivePlanGoal } from './plan';
 
 export async function readGoalsState(userId: string) {
   const goalText = await readGoalText(userId);
@@ -13,6 +14,7 @@ export async function readGoalsState(userId: string) {
 
 export async function saveGoalText(userId: string, body: GoalTextBody) {
   const written = await writeGoalText(userId, body.text, body.version ?? null);
+  await syncActivePlanGoal(userId, written.text);
   return { text: written.text, version: written.version, updatedAt: written.updatedAt };
 }
 

@@ -12,7 +12,7 @@ import { MCP_TOOLS } from '../mcp/tools';
 import { ASK_QUESTION_TOOL, type ChatIntent } from './chatQuestion';
 import { COACHING_KNOWLEDGE } from './coachingKnowledge';
 import type { ModelTool } from './model';
-import { PLAN_LIMITS, writeProposedPlan, type PlanView } from './plan';
+import { PLAN_LIMITS, writeProposedPlan, type PlanChatTarget, type PlanView } from './plan';
 import { containsPrivateData } from './privacy';
 import { buildStructuredWorkout, structuredWorkoutSchema } from './structuredWorkout';
 
@@ -1497,7 +1497,12 @@ function expandPhases(raw: Record<string, unknown>): Record<string, unknown> {
   return { ...rest, workouts };
 }
 
-export async function proposePlan(userId: string, input: unknown, threshold: number | null): Promise<PlanView> {
+export async function proposePlan(
+  userId: string,
+  input: unknown,
+  threshold: number | null,
+  target: PlanChatTarget = { mode: 'legacy' }
+): Promise<PlanView> {
   const raw = expandPhases(record(input));
   if (typeof raw.goal !== 'string' || !raw.goal.trim()) throw invalid('goal must be a non-empty string.');
   const daysPerWeek = number(raw.daysPerWeek);
@@ -1626,7 +1631,7 @@ export async function proposePlan(userId: string, input: unknown, threshold: num
       draft,
       ...(durations[index] != null ? { availableSeconds: durations[index] } : {}),
     })),
-  });
+  }, target);
 }
 
 export function workoutInput(input: unknown): Record<string, unknown> {

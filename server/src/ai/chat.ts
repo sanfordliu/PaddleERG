@@ -31,7 +31,7 @@ import {
 import { fitWorkoutToTime } from './fitDuration';
 import { getAiConfig, isAiConfigured } from './config';
 import { AI_LIMITS, CHAT_LIMITS, estimateTokens } from './limits';
-import { readPlanForCoach, type PlanView } from './plan';
+import { readPlanForCoach, type PlanChatTarget, type PlanView } from './plan';
 import { proposeWorkout, readProposedWorkoutForCoach, type ProposedWorkoutView } from './proposedWorkout';
 import { getModelClient, type ModelChatMessage, type ModelChatReply } from './model';
 import { costMicros } from './prices';
@@ -52,7 +52,16 @@ export const chatBody = z.strictObject({
     )
     .min(1)
     .max(40),
+  planMode: z.enum(['new', 'edit']).optional(),
+  planId: z.string().min(8).max(64).optional(),
 });
+
+function planChatTarget(body: ChatBody): PlanChatTarget {
+  if (body.intent !== 'plan' && body.intent !== 'goal') return { mode: 'legacy' };
+  if (body.planMode === 'new') return { mode: 'new' };
+  if (body.planMode === 'edit' && body.planId) return { mode: 'edit', planId: body.planId };
+  return { mode: 'legacy' };
+}
 
 export type ChatBody = z.infer<typeof chatBody>;
 
@@ -189,8 +198,9 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
       },
     };
     let currentPlan: PlanView | null = null;
+    const planTarget = planChatTarget(body);
     if (body.intent === 'plan' || body.intent === 'goal') {
-      currentPlan = await readPlanForCoach(actingUser);
+      currentPlan = await readPlanForCoach(actingUser, planTarget);
       context.currentPlan = planForModel(currentPlan);
     } else if (body.intent === 'workout') {
       const previous = await readProposedWorkoutForCoach(actingUser);
@@ -567,7 +577,12 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
                 'availableMinutes is required. If the athlete has not said how much time they have for each workout, ask them with ask_question.'
               );
             }
-            proposedPlan = await proposePlan(actingUser, combined, training.load.thresholdPaceSecondsPer500m ?? null);
+            proposedPlan = await proposePlan(
+              actingUser,
+              combined,
+              training.load.thresholdPaceSecondsPer500m ?? null,
+              planTarget
+            );
             result = planSummary(proposedPlan);
             const missing = trainingGoal
               ? missingOverviewPhases(

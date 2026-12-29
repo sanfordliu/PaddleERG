@@ -187,7 +187,7 @@ function rememberGoal(userId: string, seq: number, goal: string | null) {
 function rememberPlan(userId: string, seq: number, plan: import('@/src/account/plan').PlanState | null) {
   if (seq < appliedPlan) return;
   appliedPlan = seq;
-  rememberCoaching(userId, { plan });
+  rememberCoaching(userId, { plan, activePlanId: plan?.id ?? null });
 }
 
 export const accountApi = {
@@ -291,7 +291,12 @@ export const accountApi = {
     request<{ acknowledged: boolean }>(userId, '/safety', 'PUT', { acknowledged: true }),
   chat: (
     userId: string,
-    body: { intent: 'goal' | 'workout' | 'plan'; messages: { role: 'user' | 'assistant'; text: string }[] }
+    body: {
+      intent: 'goal' | 'workout' | 'plan';
+      messages: { role: 'user' | 'assistant'; text: string }[];
+      planMode?: 'new' | 'edit';
+      planId?: string;
+    }
   ) =>
     request<{
       text: string;
@@ -344,6 +349,48 @@ export const accountApi = {
     if (!proposed) rememberPlan(userId, ++coachingSequence, result.plan);
     return result;
   },
+  listPlans: (userId: string) =>
+    request<{
+      activeId: string | null;
+      plans: {
+        id: string;
+        goal: string;
+        trainingPlan?: string;
+        weeks: number | null;
+        daysPerWeek: number | null;
+        nextIndex: number;
+        sessionCount: number;
+        accepted: boolean;
+        active: boolean;
+        updatedAt: number;
+      }[];
+    }>(userId, '/plans'),
+  getSavedPlan: (userId: string, id: string) =>
+    request<{ plan: import('@/src/account/plan').PlanState }>(userId, `/plans/${encodeURIComponent(id)}`),
+  activatePlan: async (userId: string, id: string) => {
+    const result = await request<{ plan: import('@/src/account/plan').PlanState }>(
+      userId,
+      `/plans/${encodeURIComponent(id)}/activate`,
+      'POST',
+      {}
+    );
+    const seq = ++coachingSequence;
+    rememberPlan(userId, seq, result.plan ?? null);
+    if (result.plan) rememberGoal(userId, seq, result.plan.goal);
+    return result;
+  },
+  deletePlan: async (userId: string, id: string) => {
+    const result = await request<{
+      activeId: string | null;
+      plans: { id: string }[];
+    }>(userId, `/plans/${encodeURIComponent(id)}`, 'DELETE');
+    if (!result.activeId) {
+      const seq = ++coachingSequence;
+      rememberPlan(userId, seq, null);
+      rememberGoal(userId, seq, null);
+    }
+    return result;
+  },
   getPlan: async (userId: string) => {
     const seq = ++coachingSequence;
     const result = await request<{
@@ -356,9 +403,12 @@ export const accountApi = {
     const result = await request<{
       plan: import('@/src/account/plan').PlanState;
     }>(userId, '/plan/accept', 'POST', {});
+    const active = await request<{
+      plan: import('@/src/account/plan').PlanState | null;
+    }>(userId, '/plan');
     const seq = ++coachingSequence;
-    rememberPlan(userId, seq, result.plan ?? null);
-    if (result.plan) rememberGoal(userId, seq, result.plan.goal);
+    rememberPlan(userId, seq, active.plan ?? null);
+    if (active.plan) rememberGoal(userId, seq, active.plan.goal);
     return result;
   },
   advancePlan: async (userId: string, sessionId: string) => {

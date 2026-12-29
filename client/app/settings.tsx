@@ -5,19 +5,19 @@ import { PrimaryTabs, type PrimaryTab } from '@/src/components/PrimaryTabs';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
 import { AdvancedTab } from '@/src/components/settings/AdvancedTab';
 import { AthleteTab } from '@/src/components/settings/AthleteTab';
-import { CoachingTab } from '@/src/components/settings/CoachingTab';
+import { PlansTab } from '@/src/components/settings/PlansTab';
 import { ConnectionsTab } from '@/src/components/settings/ConnectionsTab';
 import { DisplayTab } from '@/src/components/settings/DisplayTab';
 import { useAuthStore } from '@/src/store/authStore';
 import { useStravaStore } from '@/src/store/stravaStore';
 import { space } from '@/src/theme';
 
-type SettingsTab = 'display' | 'athlete' | 'coaching' | 'connections' | 'advanced';
+type SettingsTab = 'display' | 'athlete' | 'plans' | 'connections' | 'advanced';
 
 const TABS: readonly PrimaryTab<SettingsTab>[] = [
   { key: 'display', label: 'Display' },
   { key: 'athlete', label: 'Account' },
-  { key: 'coaching', label: 'Coaching' },
+  { key: 'plans', label: 'Plans' },
   { key: 'connections', label: 'Connections' },
   { key: 'advanced', label: 'Advanced' },
 ];
@@ -28,6 +28,7 @@ function isSettingsTab(value: unknown): value is SettingsTab {
 
 function settingsTab(value: unknown): SettingsTab {
   if (value === 'account') return 'athlete';
+  if (value === 'coaching') return 'plans';
   return isSettingsTab(value) ? value : 'display';
 }
 
@@ -73,7 +74,7 @@ export default function SettingsScreen() {
         <View style={styles.column}>
           {tab === 'display' ? <DisplayTab /> : null}
           {tab === 'athlete' ? <AthleteTab /> : null}
-          {tab === 'coaching' ? <CoachingTab /> : null}
+          {tab === 'plans' ? <PlansTab /> : null}
           {tab === 'connections' ? <ConnectionsTab /> : null}
           {tab === 'advanced' ? <AdvancedTab /> : null}
         </View>

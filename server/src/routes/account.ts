@@ -7,7 +7,16 @@ import { isAiConfigured } from '../ai/config';
 import { putSafety, readGoalsState, readSafety, saveGoalText } from '../ai/goals';
 import { goalTextBody, safetyBody } from '../ai/goalsSchema';
 import { chatBody, takeChatTurn } from '../ai/chat';
-import { acceptPlan, advancePlan, changePlanBaseline, readAcceptedPlan } from '../ai/plan';
+import {
+  acceptPlan,
+  activatePlan,
+  advancePlan,
+  changePlanBaseline,
+  deleteSavedPlan,
+  listSavedPlans,
+  readAcceptedPlan,
+  readSavedPlan,
+} from '../ai/plan';
 import {
   changeBaseline,
   forgetBaselineWorkout,
@@ -519,6 +528,21 @@ export function createAccountRouter(rates: AccountRateLimits = DEFAULT_RATE_LIMI
   router.post('/ai/chat', costly, body('1mb'), async (req, res) => {
     const input = parse(chatBody, req.body);
     res.json(await takeChatTurn(userOf(res), input));
+  });
+  router.get('/plans', async (_req, res) => {
+    res.json(await listSavedPlans(userOf(res)));
+  });
+  router.get('/plans/:id', async (req, res) => {
+    const id = parse(z.string().min(8).max(64), req.params.id);
+    res.json({ plan: await readSavedPlan(userOf(res), id) });
+  });
+  router.post('/plans/:id/activate', costly, body(ACCOUNT_LIMITS.smallBody), async (req, res) => {
+    const id = parse(z.string().min(8).max(64), req.params.id);
+    res.json({ plan: await activatePlan(userOf(res), id) });
+  });
+  router.delete('/plans/:id', costly, async (req, res) => {
+    const id = parse(z.string().min(8).max(64), req.params.id);
+    res.json(await deleteSavedPlan(userOf(res), id));
   });
   router.get('/plan', async (_req, res) => {
     res.json({ plan: await readAcceptedPlan(userOf(res)) });

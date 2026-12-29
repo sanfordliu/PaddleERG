@@ -8,22 +8,33 @@ import { currentUserId, useAuthStore } from '@/src/store/authStore';
 import { space } from '@/src/theme';
 
 export default function CoachScreen() {
-  const params = useLocalSearchParams<{ intent?: string }>();
+  const params = useLocalSearchParams<{ intent?: string; planMode?: string; planId?: string }>();
   const intent = params.intent === 'workout' ? 'workout' : params.intent === 'plan' ? 'plan' : 'goal';
+  const planMode = params.planMode === 'new' || params.planMode === 'edit' ? params.planMode : undefined;
+  const planId = typeof params.planId === 'string' ? params.planId : undefined;
   useAuthStore((s) => s.sessionUser);
   useAuthStore((s) => s.tokens);
   const userId = currentUserId();
   const live = useAccountStore((s) => s.live);
   const close = () => {
     if (router.canGoBack()) router.back();
-    else router.replace(intent === 'goal' ? '/settings?tab=coaching' : '/');
+    else router.replace(intent === 'goal' || planMode ? '/settings?tab=plans' : '/');
   };
+
+  const title =
+    intent === 'workout'
+      ? 'Create workout with AI'
+      : planMode === 'new'
+        ? 'New plan'
+        : planMode === 'edit'
+          ? 'Edit plan'
+          : intent === 'plan'
+            ? 'Plan with AI'
+            : 'Set goal with AI';
 
   return (
     <ScreenPanel
-      title={
-        intent === 'workout' ? 'Create workout with AI' : intent === 'plan' ? 'Plan with AI' : 'Set goal with AI'
-      }
+      title={title}
       onClose={close}
       closeAccessibilityLabel="Close coaching chat"
       scroll={false}>
@@ -33,7 +44,7 @@ export default function CoachScreen() {
         ) : !userId ? (
           <Notice message="Sign in to use coaching chat." />
         ) : (
-          <CoachChat intent={intent} />
+          <CoachChat intent={intent} planMode={planMode} planId={planId} />
         )}
       </View>
     </ScreenPanel>
