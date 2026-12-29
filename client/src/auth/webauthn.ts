@@ -1,5 +1,7 @@
 /** Browser/WebAuthn helpers for Cognito passkeys. Native apps need a development build. */
 
+import { usernameFromUserHandle } from '@/src/auth/passkeyUsername';
+
 export function isWebAuthnAvailable(): boolean {
   return (
     typeof globalThis !== 'undefined' &&
@@ -112,6 +114,54 @@ export async function getPasskey(options: unknown): Promise<Record<string, unkno
   })) as PublicKeyCredential | null;
   if (!credential) throw new Error('Passkey sign-in was cancelled');
   return credentialToJson(credential);
+}
+
+export const NO_DISCOVERABLE_PASSKEY =
+  'No passkey was found on this device. Sign in with email instead.';
+
+export const PASSKEY_PROBE_CANCELLED = 'Passkey sign-in was cancelled';
+
+function passkeyRpId(): string {
+  if (typeof location !== 'undefined' && location.hostname) return location.hostname;
+  throw new Error('Passkeys need a browser with WebAuthn support.');
+}
+
+function randomChallenge(): BufferSource {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return bytes;
+}
+
+/**
+ * Discoverable passkey probe. Recovers a username from userHandle only.
+ * The assertion is discarded and must never be sent to the server.
+ */
+export async function probeDiscoverablePasskeyUsername(): Promise<string> {
+  if (!isWebAuthnAvailable()) {
+    throw new Error('Passkeys need a browser with WebAuthn support.');
+  }
+  let credential: PublicKeyCredential | null;
+  try {
+    credential = (await navigator.credentials.get({
+      publicKey: {
+        challenge: randomChallenge(),
+        rpId: passkeyRpId(),
+        allowCredentials: [],
+        userVerification: 'required',
+      },
+    })) as PublicKeyCredential | null;
+  } catch (e) {
+    const name = e instanceof Error ? e.name : '';
+    if (name === 'NotAllowedError' || name === 'AbortError') {
+      throw new Error(PASSKEY_PROBE_CANCELLED);
+    }
+    throw e instanceof Error ? e : new Error(NO_DISCOVERABLE_PASSKEY);
+  }
+  if (!credential) throw new Error(PASSKEY_PROBE_CANCELLED);
+  const asserted = credential.response as AuthenticatorAssertionResponse;
+  const username = usernameFromUserHandle(asserted.userHandle);
+  if (!username) throw new Error(NO_DISCOVERABLE_PASSKEY);
+  return username;
 }
 
 export const NO_PASSKEY_ON_ACCOUNT =

@@ -28,10 +28,12 @@ jest.mock('@/src/auth/api', () => ({
   completePasskeySignIn: (...args: unknown[]) => mockCompletePasskeySignIn(...args),
   signOutRemote: async () => {},
 }));
+const mockProbe = jest.fn();
 jest.mock('@/src/auth/webauthn', () => ({
   ...jest.requireActual('@/src/auth/webauthn'),
   createPasskey: (...args: unknown[]) => mockCreatePasskey(...args),
   getPasskey: (...args: unknown[]) => mockGetPasskey(...args),
+  probeDiscoverablePasskeyUsername: (...args: unknown[]) => mockProbe(...args),
 }));
 const mockStored = new Map<string, string>();
 jest.mock('expo-secure-store', () => ({
@@ -63,6 +65,7 @@ beforeEach(() => {
   mockStartPasskeySignIn.mockReset();
   mockCompletePasskeySignIn.mockReset();
   mockGetPasskey.mockReset();
+  mockProbe.mockReset();
   mockStored.clear();
   useAuthStore.setState({
     tokens: null,
@@ -124,6 +127,41 @@ test('passkey sign-in explains when the account has no passkey', async () => {
     'This account has no passkey yet. Sign in another way, then add a passkey.'
   );
   expect(mockGetPasskey).not.toHaveBeenCalled();
+});
+
+test('passkey sign-in probes only when no typed or remembered email exists', async () => {
+  mockProbe.mockResolvedValue('54a844a8-40b1-70c7-ead4-618fd22124c2');
+  mockStartPasskeySignIn.mockResolvedValue({
+    status: 'challenge',
+    challengeName: 'WEB_AUTHN',
+    session: 'sess',
+    challengeParameters: { CREDENTIAL_REQUEST_OPTIONS: '{"challenge":"abc"}' },
+  });
+  mockGetPasskey.mockResolvedValue({ id: 'cred' });
+  mockCompletePasskeySignIn.mockResolvedValue({
+    status: 'signed_in',
+    tokens: { ...tokens('a', 3600), email: 'a@b.c' },
+  });
+
+  await auth().signInPasskey('a@b.c');
+  expect(mockProbe).not.toHaveBeenCalled();
+  expect(mockStartPasskeySignIn).toHaveBeenCalledWith('a@b.c');
+  expect(mockCompletePasskeySignIn).toHaveBeenCalledWith('a@b.c', 'sess', { id: 'cred' });
+  expect(mockStored.get('paddleerg-remembered-email')).toBe('a@b.c');
+
+  mockStartPasskeySignIn.mockClear();
+  mockCompletePasskeySignIn.mockClear();
+  mockProbe.mockClear();
+  useAuthStore.setState({ tokens: null, sessionUser: null });
+  await auth().signInPasskey('');
+  expect(mockProbe).not.toHaveBeenCalled();
+  expect(mockStartPasskeySignIn).toHaveBeenCalledWith('a@b.c');
+
+  mockStored.delete('paddleerg-remembered-email');
+  mockStartPasskeySignIn.mockClear();
+  await auth().signInPasskey('');
+  expect(mockProbe).toHaveBeenCalled();
+  expect(mockStartPasskeySignIn).toHaveBeenCalledWith('54a844a8-40b1-70c7-ead4-618fd22124c2');
 });
 
 test('passkey sign-in keeps a missing-options error for WEB_AUTHN', async () => {

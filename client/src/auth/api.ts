@@ -154,17 +154,17 @@ export async function confirmEmailOtp(
   return (await post('/auth/signin/email-otp/confirm', { email, session, code })) as unknown as AuthApiResult;
 }
 
-export async function startPasskeySignIn(email: string): Promise<AuthApiResult> {
-  return (await post('/auth/signin/passkey', { email })) as unknown as AuthApiResult;
+export async function startPasskeySignIn(username: string): Promise<AuthApiResult> {
+  return (await post('/auth/signin/passkey', { username })) as unknown as AuthApiResult;
 }
 
 export async function completePasskeySignIn(
-  email: string,
+  username: string,
   session: string,
   credential: unknown
 ): Promise<AuthApiResult> {
   return (await post('/auth/signin/passkey/complete', {
-    email,
+    username,
     session,
     credential,
   })) as unknown as AuthApiResult;

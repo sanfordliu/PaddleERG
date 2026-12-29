@@ -35,7 +35,12 @@ import {
   takePkceVerifier,
 } from '../cognito/oauth';
 import { createAuthSession, takeAuthSession } from '../cognito/sessions';
-import { normalizeEmail, passwordMeetsPolicy, requireString } from '../cognito/validate';
+import {
+  normalizeEmail,
+  passkeyUsernameFromBody,
+  passwordMeetsPolicy,
+  requireString,
+} from '../cognito/validate';
 import { rateLimit } from 'express-rate-limit';
 
 export function createAuthRouter() {
@@ -250,13 +255,14 @@ export function createAuthRouter() {
 
   authRouter.post('/auth/signin/passkey', async (req, res) => {
     if (!requireConfigured(res)) return;
-    const email = normalizeEmail(req.body?.email);
-    if (!email) {
-      res.status(400).json({ error: 'Enter a valid email address' });
+    const username = passkeyUsernameFromBody(req.body);
+    if (!username) {
+      res.status(400).json({ error: 'Enter a valid email address or use a passkey' });
       return;
     }
     try {
-      await sendOutcome(req, res, await startPasskeySignIn(email));
+      // A probe assertion is not proof of identity. Ignore any credential on start.
+      await sendOutcome(req, res, await startPasskeySignIn(username));
     } catch (e) {
       sendError(res, e);
     }
@@ -264,9 +270,9 @@ export function createAuthRouter() {
 
   authRouter.post('/auth/signin/passkey/complete', async (req, res) => {
     if (!requireConfigured(res)) return;
-    const email = normalizeEmail(req.body?.email);
-    if (!email) {
-      res.status(400).json({ error: 'Enter a valid email address' });
+    const username = passkeyUsernameFromBody(req.body);
+    if (!username) {
+      res.status(400).json({ error: 'Enter a valid email address or use a passkey' });
       return;
     }
     try {
@@ -275,7 +281,7 @@ export function createAuthRouter() {
         return;
       }
       const outcome = await completePasskeySignIn(
-        email,
+        username,
         requireString(req.body?.session, 'session'),
         req.body.credential
       );

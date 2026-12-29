@@ -221,6 +221,20 @@ describe('auth routes', () => {
     expect((await request(app).post('/auth/signin/passkey').send({ email: 'a@b.c' })).body.challengeName).toBe(
       'WEB_AUTHN'
     );
+    const uuid = '54a844a8-40b1-70c7-ead4-618fd22124c2';
+    expect((await request(app).post('/auth/signin/passkey').send({ username: uuid })).body.challengeName).toBe(
+      'WEB_AUTHN'
+    );
+    expect(idp.startPasskeySignIn).toHaveBeenCalledWith(uuid);
+    const probeStart = await request(app)
+      .post('/auth/signin/passkey')
+      .send({
+        username: uuid,
+        credential: { id: 'probe', response: { signature: 'not-a-login' } },
+      });
+    expect(probeStart.body.status).toBe('challenge');
+    expect(probeStart.body.tokens).toBeUndefined();
+    expect(idp.completePasskeySignIn).not.toHaveBeenCalled();
     expect(
       (
         await request(app)
@@ -228,6 +242,14 @@ describe('auth routes', () => {
           .send({ email: 'a@b.c', session: 's', credential: { id: 'c' } })
       ).body.status
     ).toBe('signed_in');
+    expect(
+      (
+        await request(app)
+          .post('/auth/signin/passkey/complete')
+          .send({ username: uuid, session: 's', credential: { id: 'c' } })
+      ).body.status
+    ).toBe('signed_in');
+    expect(idp.completePasskeySignIn).toHaveBeenCalledWith(uuid, 's', { id: 'c' });
     expect(
       (await request(app).post('/auth/refresh').send({ refreshToken: 'r', username: 'a@b.c' })).status
     ).toBe(200);

@@ -1,6 +1,12 @@
 import { secretHash } from '../secretHash';
 import { claimsFromIdToken, decodeJwtPayload, refreshUsernameFromTokens } from '../jwt';
-import { normalizeEmail, passwordMeetsPolicy, requireString } from '../validate';
+import {
+  normalizeEmail,
+  normalizePasskeyUsername,
+  passkeyUsernameFromBody,
+  passwordMeetsPolicy,
+  requireString,
+} from '../validate';
 import { isCognitoConfigured, getCognitoConfig } from '../config';
 import { createAuthSession, takeAuthSession } from '../sessions';
 import { createPkcePair, isSocialProvider } from '../oauth';
@@ -89,6 +95,21 @@ describe('cognito helpers', () => {
     expect(normalizeEmail('  User@Example.COM ')).toBe('user@example.com');
     expect(normalizeEmail('nope')).toBeNull();
     expect(normalizeEmail(12)).toBeNull();
+    expect(normalizePasskeyUsername('  User@Example.COM ')).toBe('user@example.com');
+    expect(normalizePasskeyUsername('54a844a8-40b1-70c7-ead4-618fd22124c2')).toBe(
+      '54a844a8-40b1-70c7-ead4-618fd22124c2'
+    );
+    expect(normalizePasskeyUsername('nope')).toBe('nope');
+    expect(normalizePasskeyUsername('bad user')).toBeNull();
+    expect(normalizePasskeyUsername('bad\nuser')).toBeNull();
+    expect(normalizePasskeyUsername('user@')).toBeNull();
+    expect(normalizePasskeyUsername('')).toBeNull();
+    expect(normalizePasskeyUsername('x'.repeat(129))).toBeNull();
+    expect(passkeyUsernameFromBody({ username: '54a844a8-40b1-70c7-ead4-618fd22124c2' })).toBe(
+      '54a844a8-40b1-70c7-ead4-618fd22124c2'
+    );
+    expect(passkeyUsernameFromBody({ email: 'A@B.C' })).toBe('a@b.c');
+    expect(passkeyUsernameFromBody({})).toBeNull();
     expect(passwordMeetsPolicy('Abcdefg1')).toBe(true);
     expect(passwordMeetsPolicy('short')).toBe(false);
     expect(requireString('  x  ', 'field')).toBe('x');

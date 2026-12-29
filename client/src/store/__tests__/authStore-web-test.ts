@@ -149,9 +149,11 @@ describe('web auth store', () => {
 
     useAuthStore.setState({ sessionUser: session });
     await ensureWebSessionFresh();
+    localStorage.setItem('paddleerg-remembered-email', 'a@b.c');
     await useAuthStore.getState().logout();
     expect(useAuthStore.getState().sessionUser).toBeNull();
     expect(currentUserId()).toBeNull();
     expect(signedInEmail()).toBeNull();
+    expect(localStorage.getItem('paddleerg-remembered-email')).toBeNull();
   });
 });

@@ -4,6 +4,8 @@ import { Button, Divider, Text, TextInput, useTheme } from 'react-native-paper';
 import { FontAwesome5 } from '@expo/vector-icons';
 import { Notice } from '@/src/components/Notice';
 import { isValidEmail, passwordMeetsPolicy, visibleAuthMethods } from '@/src/auth/config';
+import { loadRememberedEmail } from '@/src/auth/rememberedEmail';
+import { isWebAuthnAvailable } from '@/src/auth/webauthn';
 import { selectAuthEmail, selectSignedIn, useAuthStore } from '@/src/store/authStore';
 import { space } from '@/src/theme';
 
@@ -44,6 +46,9 @@ export function SignInPanel() {
   useEffect(() => {
     clearMessages();
     void loadConfig().catch(() => undefined);
+    void loadRememberedEmail().then((remembered) => {
+      if (remembered) setEmail((current) => current || remembered);
+    });
   }, [clearMessages, loadConfig]);
 
   const methods = visibleAuthMethods(config);
@@ -241,7 +246,7 @@ export function SignInPanel() {
         <Button
           mode="outlined"
           icon="key-variant"
-          disabled={busy || !emailOk}
+          disabled={busy || !isWebAuthnAvailable()}
           onPress={() => void run(() => signInPasskey(email.trim()))}>
           Sign in with a passkey
         </Button>

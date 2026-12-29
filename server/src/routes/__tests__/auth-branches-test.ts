@@ -79,13 +79,33 @@ describe('auth route branches', () => {
       '/auth/signin/password',
       '/auth/signin/email-otp',
       '/auth/signin/email-otp/confirm',
-      '/auth/signin/passkey',
-      '/auth/signin/passkey/complete',
       '/auth/forgot',
       '/auth/forgot/confirm',
     ]) {
       expect((await request(configured).post(path).send({ email: 'nope' })).status).toBe(400);
     }
+    jest.spyOn(idp, 'startPasskeySignIn').mockResolvedValue({
+      kind: 'challenge',
+      challenge: {
+        challengeName: 'WEB_AUTHN',
+        session: 'sess',
+        challengeParameters: { CREDENTIAL_REQUEST_OPTIONS: '{}' },
+      },
+    });
+    expect((await request(configured).post('/auth/signin/passkey').send({ username: 'nope' })).status).toBe(
+      200
+    );
+    expect(idp.startPasskeySignIn).toHaveBeenCalledWith('nope');
+    expect(
+      (await request(configured).post('/auth/signin/passkey').send({ username: 'bad user' })).status
+    ).toBe(400);
+    expect(
+      (
+        await request(configured)
+          .post('/auth/signin/email-otp')
+          .send({ email: '54a844a8-40b1-70c7-ead4-618fd22124c2' })
+      ).status
+    ).toBe(400);
     expect(
       (
         await request(configured)
