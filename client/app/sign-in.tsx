@@ -23,6 +23,8 @@ export default function SignInScreen() {
     if (signedIn) {
       // Go back to the screen that asked, so it is not open twice.
       if (from === 'history') router.dismissTo('/history');
+      // Home Log tab asked, so land back on that tab.
+      else if (from === 'log') router.dismissTo({ pathname: '/', params: { tab: 'log' } });
       // An open workout is waiting to be saved.
       else if (useWorkoutStore.getState().phase !== 'idle') router.dismissTo('/workout');
       else router.replace('/account');
