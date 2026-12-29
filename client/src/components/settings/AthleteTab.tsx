@@ -166,14 +166,23 @@ export function AthleteTab() {
   const profile = useAthleteStore((s) => s.profile);
   const setProfile = useAthleteStore((s) => s.setProfile);
   const applyDefaults = useAthleteStore((s) => s.applyDefaults);
+  const authConfig = useAuthStore((s) => s.config);
+  const userId = useAuthStore((s) => s.sessionUser?.userId ?? s.tokens?.sub ?? null);
+  const showAccount = signInAvailable(authConfig) || Boolean(userId);
 
   return (
     <View>
+      {showAccount ? (
+        <SettingsSection title="Sign-in">
+          <View style={styles.accountSection}>
+            <AccountCard />
+          </View>
+        </SettingsSection>
+      ) : null}
       <SettingsSection
         title="Profile"
-        hint="Account sign-in, plus details used to suggest targets for SPM, pace and power.">
+        hint="Details used to suggest targets for SPM, pace and power.">
         <View style={styles.profileFields}>
-          <AccountCard />
           <BirthYearField
             key={`birth-${profile.birthYear ?? 'none'}`}
             birthYear={profile.birthYear}
@@ -217,12 +226,14 @@ export function AthleteTab() {
           </View>
         </View>
       </SettingsSection>
-
     </View>
   );
 }
 
 const styles = StyleSheet.create({
+  accountSection: {
+    marginHorizontal: space.md,
+  },
   profileFields: {
     marginHorizontal: space.md,
     gap: space.lg,
