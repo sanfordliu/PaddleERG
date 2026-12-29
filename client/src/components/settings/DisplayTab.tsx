@@ -154,40 +154,40 @@ export function DisplayTab() {
                   opacity: isDragging ? 0.35 : 1,
                 },
               ]}>
-              <View
-                style={[styles.dragZone, Platform.OS === 'web' ? styles.dragZoneWeb : null]}
-                accessibilityLabel={`Drag to reorder ${def.label}`}
-                onPointerDown={(e) => {
-                  if (Platform.OS !== 'web') return;
-                  if ('button' in e && typeof e.button === 'number' && e.button !== 0) return;
-                  e.preventDefault?.();
-                  const native = e.nativeEvent as {
-                    clientX?: number;
-                    clientY?: number;
-                    pointerId?: number;
-                  };
-                  const target = e.currentTarget as unknown as {
-                    setPointerCapture?: (pointerId: number) => void;
-                    getBoundingClientRect?: () => DOMRect;
-                  };
-                  const rect = rowRefs.current[id]?.getBoundingClientRect?.();
-                  if (!rect) return;
-                  if (native.pointerId != null) target.setPointerCapture?.(native.pointerId);
-                  const clientX = native.clientX ?? rect.left;
-                  const clientY = native.clientY ?? rect.top;
-                  grabOffsetRef.current = { x: clientX - rect.left, y: clientY - rect.top };
-                  dragIdRef.current = id;
-                  setDragId(id);
-                  setOverId(null);
-                  setPreview({
-                    id,
-                    width: rect.width,
-                    height: rect.height,
-                    x: rect.left,
-                    y: rect.top,
-                  });
-                }}>
-                <View style={styles.handle}>
+              <View style={styles.dragZone}>
+                <View
+                  style={[styles.handle, Platform.OS === 'web' ? styles.handleWeb : null]}
+                  accessibilityLabel={`Drag to reorder ${def.label}`}
+                  onPointerDown={(e) => {
+                    if (Platform.OS !== 'web') return;
+                    if ('button' in e && typeof e.button === 'number' && e.button !== 0) return;
+                    e.preventDefault?.();
+                    const native = e.nativeEvent as {
+                      clientX?: number;
+                      clientY?: number;
+                      pointerId?: number;
+                    };
+                    const target = e.currentTarget as unknown as {
+                      setPointerCapture?: (pointerId: number) => void;
+                      getBoundingClientRect?: () => DOMRect;
+                    };
+                    const rect = rowRefs.current[id]?.getBoundingClientRect?.();
+                    if (!rect) return;
+                    if (native.pointerId != null) target.setPointerCapture?.(native.pointerId);
+                    const clientX = native.clientX ?? rect.left;
+                    const clientY = native.clientY ?? rect.top;
+                    grabOffsetRef.current = { x: clientX - rect.left, y: clientY - rect.top };
+                    dragIdRef.current = id;
+                    setDragId(id);
+                    setOverId(null);
+                    setPreview({
+                      id,
+                      width: rect.width,
+                      height: rect.height,
+                      x: rect.left,
+                      y: rect.top,
+                    });
+                  }}>
                   <Icon
                     source="drag"
                     size={22}
@@ -285,16 +285,16 @@ const styles = StyleSheet.create({
     gap: space.xs,
     minHeight: 40,
   },
-  dragZoneWeb: {
-    ...(Platform.OS === 'web'
-      ? ({ cursor: 'grab', userSelect: 'none', touchAction: 'none' } as object)
-      : null),
-  },
   handle: {
     justifyContent: 'center',
     alignItems: 'center',
     width: 40,
     height: 40,
+  },
+  handleWeb: {
+    ...(Platform.OS === 'web'
+      ? ({ cursor: 'grab', userSelect: 'none', touchAction: 'none' } as object)
+      : null),
   },
   label: {
     flex: 1,
