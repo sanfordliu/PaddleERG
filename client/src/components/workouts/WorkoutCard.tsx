@@ -18,7 +18,32 @@ function CardBody({ name, lines }: { name: string; lines: string[] }) {
   );
 }
 
-/** Plan tile. The next workout starts when the tile is tapped, and only with an erg. */
+/** Trailing play control. Grey and disabled until the erg can start the workout. */
+function StartPlayButton({
+  name,
+  canStart,
+  onStart,
+}: {
+  name: string;
+  canStart: boolean;
+  onStart: () => void;
+}) {
+  const theme = useTheme();
+  return (
+    <IconButton
+      icon="play"
+      mode="contained"
+      size={22}
+      containerColor={canStart ? theme.colors.primary : theme.colors.secondaryContainer}
+      iconColor={canStart ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
+      disabled={!canStart}
+      accessibilityLabel={`Start ${name}`}
+      onPress={onStart}
+    />
+  );
+}
+
+/** Plan tile. Only the play button starts the next workout, and only with an erg. */
 export function PlanWorkoutTile({
   name,
   lines,
@@ -38,25 +63,13 @@ export function PlanWorkoutTile({
     <View
       style={[
         styles.card,
-        styles.planCard,
         {
           backgroundColor: highlight ? theme.colors.primaryContainer : theme.colors.surface,
           borderColor: highlight ? theme.colors.primary : theme.colors.outlineVariant,
         },
       ]}>
-      {onStart ? (
-        <TouchableRipple
-          style={styles.cardText}
-          accessibilityRole="button"
-          accessibilityLabel={`Start ${name}`}
-          accessibilityState={{ disabled: !canStart }}
-          disabled={!canStart}
-          onPress={onStart}>
-          {body}
-        </TouchableRipple>
-      ) : (
-        <View style={styles.cardText}>{body}</View>
-      )}
+      <View style={styles.cardText}>{body}</View>
+      {onStart ? <StartPlayButton name={name} canStart={canStart} onStart={onStart} /> : null}
     </View>
   );
 }
@@ -97,16 +110,7 @@ export function LibraryWorkoutCard({
       ) : (
         <View style={styles.cardText}>{body}</View>
       )}
-      <IconButton
-        icon="play"
-        mode="contained"
-        size={22}
-        containerColor={canStart ? theme.colors.primary : theme.colors.secondaryContainer}
-        iconColor={canStart ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
-        disabled={!canStart}
-        accessibilityLabel={`Start ${name}`}
-        onPress={onStart}
-      />
+      <StartPlayButton name={name} canStart={canStart} onStart={onStart} />
     </View>
   );
 }
@@ -121,7 +125,6 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
     paddingRight: space.sm,
   },
-  planCard: { paddingRight: 0 },
   cardWide: { width: '48.5%' },
   cardText: { flex: 1 },
   cardTextInner: { paddingVertical: space.md, paddingHorizontal: space.lg, gap: 2 },
