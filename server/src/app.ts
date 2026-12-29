@@ -4,9 +4,9 @@ import fs from 'fs';
 import path from 'path';
 import { createMcpRouter } from './mcp/router';
 import { createAccountRouter, type AccountRateLimits } from './routes/account';
-import { authRouter } from './routes/auth';
+import { createAuthRouter } from './routes/auth';
 import { healthRouter } from './routes/health';
-import { stravaRouter } from './routes/strava';
+import { createStravaRouter } from './routes/strava';
 
 function resolveStaticDir(): string | null {
   const fromEnv = process.env.STATIC_DIR?.trim();
@@ -29,10 +29,10 @@ export function createApp(accountRateLimits?: AccountRateLimits) {
   app.use(corsMiddleware());
   app.use('/api', createAccountRouter(accountRateLimits));
   app.use('/mcp', createMcpRouter());
-  app.use(express.json());
+  app.use(express.json({ limit: '100kb' }));
   app.use(healthRouter);
-  app.use(stravaRouter);
-  app.use(authRouter);
+  app.use(createStravaRouter());
+  app.use(createAuthRouter());
 
   const staticDir = resolveStaticDir();
   if (staticDir) {

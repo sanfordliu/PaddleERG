@@ -1,6 +1,8 @@
 import request from 'supertest';
 import {
+  CLIENT,
   configureCognito as configureTestCognito,
+  POOL,
   token,
   trustTestKeys,
 } from '../../account/__tests__/fixtures';
@@ -10,20 +12,25 @@ import * as idp from '../../cognito/idp';
 import * as oauth from '../../cognito/oauth';
 import { createAuthSession } from '../../cognito/sessions';
 
-function accessToken(sub = 'user-1') {
-  const payload = Buffer.from(JSON.stringify({ sub, exp: 4_000_000_000 })).toString('base64url');
-  return `e30.${payload}.sig`;
+function signedTokens(sub = 'user-1') {
+  return {
+    accessToken: token(sub),
+    idToken: token(sub, { email: 'a@b.c', token_use: 'id', aud: CLIENT }),
+    refreshToken: 'r',
+    expiresAt: Math.floor(Date.now() / 1000) + 3600,
+    email: 'a@b.c',
+  };
 }
 
 function configureCognito() {
-  process.env.COGNITO_REGION = 'us-east-1';
-  process.env.COGNITO_USER_POOL_ID = 'pool';
-  process.env.COGNITO_CLIENT_ID = 'cid';
-  process.env.COGNITO_CLIENT_SECRET = 'csecret';
-  process.env.COGNITO_DOMAIN = 'paddleerg.auth.us-east-1.amazoncognito.com';
+  configureTestCognito();
+  process.env.COGNITO_USER_POOL_ID = POOL;
+  process.env.COGNITO_CLIENT_ID = CLIENT;
+  process.env.COGNITO_CLIENT_SECRET = 'secret';
   process.env.COGNITO_GOOGLE_ENABLED = 'true';
   process.env.COGNITO_APPLE_ENABLED = 'false';
   process.env.CLIENT_RETURN_URL = 'http://app.test';
+  trustTestKeys();
 }
 
 describe('auth routes', () => {
@@ -65,13 +72,7 @@ describe('auth routes', () => {
 
     jest.spyOn(idp, 'signInWithPassword').mockResolvedValue({
       kind: 'tokens',
-      tokens: {
-        accessToken: accessToken(),
-        idToken: 'i',
-        refreshToken: 'r',
-        expiresAt: 1,
-        email: 'a@b.c',
-      },
+      tokens: signedTokens(),
     });
     const signin = await request(createApp())
       .post('/auth/signin/password')
@@ -102,32 +103,19 @@ describe('auth routes', () => {
     configureCognito();
     jest.spyOn(oauth, 'takePkceVerifier').mockReturnValue('verifier');
     jest.spyOn(oauth, 'exchangeAuthorizationCode').mockResolvedValue({
-      accessToken: accessToken('oauth'),
-      idToken: 'i',
-      refreshToken: 'r',
-      expiresAt: 1,
+      ...signedTokens('oauth'),
     });
     const cb = await request(createApp()).get('/auth/callback?code=xyz&state=s1');
     expect(cb.status).toBe(302);
     expect(cb.headers.location).toMatch(/^http:\/\/app\.test\/auth-callback\?sid=/);
 
     const app = createApp();
-    const nativeSid = createAuthSession({
-      accessToken: accessToken('native'),
-      idToken: 'i',
-      refreshToken: 'r',
-      expiresAt: 1,
-    });
+    const nativeSid = createAuthSession(signedTokens('native'));
     expect(
       (await request(app).get(`/auth/session/${nativeSid}`).set('x-paddleerg-native', '1')).status
     ).toBe(200);
 
-    const cookieSid = createAuthSession({
-      accessToken: accessToken('cookie'),
-      idToken: 'i',
-      refreshToken: 'r',
-      expiresAt: 1,
-    });
+    const cookieSid = createAuthSession(signedTokens('cookie'));
     expect((await request(app).post(`/auth/session/${cookieSid}/claim`)).body.status).toBe(
       'signed_in'
     );
@@ -140,6 +128,16 @@ describe('auth routes', () => {
     expect(missing.headers.location).toContain('missing_code');
     const state = await request(createApp()).get('/auth/callback?code=xyz&state=nope');
     expect(state.headers.location).toContain('invalid_state');
+  });
+
+  test('callback hides token exchange errors', async () => {
+    configureCognito();
+    jest.spyOn(oauth, 'takePkceVerifier').mockReturnValue('verifier');
+    jest.spyOn(oauth, 'exchangeAuthorizationCode').mockRejectedValue(new Error('cognito secret leaked'));
+    const res = await request(createApp()).get('/auth/callback?code=xyz&state=s1');
+    expect(res.status).toBe(302);
+    expect(res.headers.location).toBe('http://app.test/auth-callback?error=sign_in_failed');
+    expect(res.headers.location).not.toContain('cognito');
   });
 
   test('configured /auth/config reports social flags', async () => {
@@ -177,7 +175,7 @@ describe('auth routes', () => {
     jest.spyOn(idp, 'resendConfirmation').mockResolvedValue();
     jest.spyOn(idp, 'confirmEmailOtp').mockResolvedValue({
       kind: 'tokens',
-      tokens: { accessToken: 'a', idToken: 'i', refreshToken: 'r', expiresAt: 1 },
+      tokens: signedTokens(),
     });
     jest.spyOn(idp, 'startPasskeySignIn').mockResolvedValue({
       kind: 'challenge',
@@ -189,13 +187,11 @@ describe('auth routes', () => {
     });
     jest.spyOn(idp, 'completePasskeySignIn').mockResolvedValue({
       kind: 'tokens',
-      tokens: { accessToken: 'a', idToken: 'i', refreshToken: 'r', expiresAt: 1 },
+      tokens: signedTokens(),
     });
     jest.spyOn(idp, 'refreshTokens').mockResolvedValue({
-      accessToken: 'a2',
-      idToken: 'i2',
+      ...signedTokens(),
       refreshToken: 'r',
-      expiresAt: 2,
     });
     jest.spyOn(idp, 'forgotPassword').mockResolvedValue();
     jest.spyOn(idp, 'confirmForgotPassword').mockResolvedValue();
@@ -244,19 +240,22 @@ describe('auth routes', () => {
       ).status
     ).toBe(200);
     expect(
-      (await request(app).post('/auth/passkey/register/start').send({ accessToken: 'a' })).body
+      (await request(app).post('/auth/passkey/register/start').send({ accessToken: token('user-1') })).body
         .credentialCreationOptions
     ).toEqual({ challenge: 'x' });
     expect(
       (
         await request(app)
           .post('/auth/passkey/register/complete')
-          .send({ accessToken: 'a', credential: { id: 'c' } })
+          .send({ accessToken: token('user-1'), credential: { id: 'c' } })
       ).status
     ).toBe(200);
     expect((await request(app).post('/auth/passkey/register/start').send({})).status).toBe(401);
     expect(
-      (await request(app).post('/auth/passkey/list').send({ accessToken: 'a' })).body.credentials
+      (await request(app).post('/auth/passkey/register/start').send({ accessToken: 'not-a-token' })).status
+    ).toBe(401);
+    expect(
+      (await request(app).post('/auth/passkey/list').send({ accessToken: token('user-1') })).body.credentials
     ).toEqual([
       {
         credentialId: 'cred-1',
@@ -267,14 +266,14 @@ describe('auth routes', () => {
     ]);
     expect((await request(app).post('/auth/passkey/list').send({})).status).toBe(401);
     expect(
-      (await request(app).post('/auth/passkey/revoke').send({ accessToken: 'a', credentialId: 'cred-1' }))
+      (await request(app).post('/auth/passkey/revoke').send({ accessToken: token('user-1'), credentialId: 'cred-1' }))
         .body.status
     ).toBe('revoked');
-    expect((await request(app).post('/auth/passkey/revoke').send({ accessToken: 'a' })).status).toBe(400);
+    expect((await request(app).post('/auth/passkey/revoke').send({ accessToken: token('user-1') })).status).toBe(400);
     expect(
       (await request(app).post('/auth/passkey/revoke').send({ credentialId: 'cred-1' })).status
     ).toBe(401);
-    expect((await request(app).post('/auth/signout').send({ accessToken: 'a' })).status).toBe(200);
+    expect((await request(app).post('/auth/signout').send({ accessToken: token('user-1') })).status).toBe(200);
   });
 
   test('callback error query redirects to the client', async () => {

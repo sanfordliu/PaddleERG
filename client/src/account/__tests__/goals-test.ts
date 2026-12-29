@@ -66,6 +66,9 @@ test('account goal helpers call the signed-in routes', async () => {
     await accountApi.putGoals('user-1', { text: 'Race a 5 km', version: null });
     await accountApi.getPlan('user-1');
     await accountApi.listPlans('user-1');
+    await accountApi.getSavedPlan('user-1', 'plan-1');
+    await accountApi.activatePlan('user-1', 'plan-1');
+    await accountApi.deletePlan('user-1', 'plan-1');
     await accountApi.acceptPlan('user-1');
     await accountApi.advancePlan('user-1', 'plansession1');
     await accountApi.saveProposedWorkout('user-1');

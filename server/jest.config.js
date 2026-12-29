@@ -14,6 +14,8 @@ module.exports = {
     'src/cognito/**/*.ts',
     'src/routes/**/*.ts',
     'src/mcp/**/*.ts',
+    'src/auth/**/*.ts',
+    'src/http/**/*.ts',
     'src/app.ts',
     '!**/__tests__/**',
     // store.ts needs DynamoDB Local (CI + deploy set DATA_TEST_ENDPOINT).

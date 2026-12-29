@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { apiUrl } from './config';
 
 export interface StravaTokens {
@@ -9,7 +10,17 @@ export interface StravaTokens {
 
 /** Redeem a one-time OAuth handoff sid from the server callback. */
 export async function redeemSession(sid: string): Promise<StravaTokens> {
-  const res = await fetch(apiUrl(`/strava/session/${encodeURIComponent(sid)}`));
+  const native = Platform.OS !== 'web';
+  const res = await fetch(
+    apiUrl(
+      native
+        ? `/strava/session/${encodeURIComponent(sid)}`
+        : `/strava/session/${encodeURIComponent(sid)}/redeem`
+    ),
+    native
+      ? { headers: { 'x-paddleerg-native': '1' } }
+      : { method: 'POST', credentials: 'include' }
+  );
   if (!res.ok) {
     const text = await res.text();
     throw new Error(`Session redeem failed: ${res.status} ${text}`);

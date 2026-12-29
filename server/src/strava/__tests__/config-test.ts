@@ -29,7 +29,7 @@ describe('strava config', () => {
 
   test('getCorsOrigins', () => {
     delete process.env.CORS_ORIGINS;
-    expect(getCorsOrigins()).toBe(true);
+    expect(getCorsOrigins()).toEqual(['http://localhost:8081']);
     process.env.CORS_ORIGINS = '*';
     expect(getCorsOrigins()).toBe(true);
     process.env.CORS_ORIGINS = 'http://a.com, http://b.com';

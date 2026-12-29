@@ -2,8 +2,8 @@ import crypto from 'crypto';
 import type { Request, Response } from 'express';
 import type { AuthTokens } from '../cognito/idp';
 import { refreshTokens } from '../cognito/idp';
-import { refreshUsernameFromTokens } from '../cognito/jwt';
-import { getAccessTokenVerifier } from '../account/auth';
+import { decodeJwtPayload, refreshUsernameFromTokens } from '../cognito/jwt';
+import { verifyAccessToken } from '../account/auth';
 import { isStorageConfigured } from '../account/config';
 import { isTokenEncryptionConfigured } from '../account/crypto';
 import { getAccountStore } from '../account/store';
@@ -25,26 +25,20 @@ function sweepMemory(): void {
   }
 }
 
-function decodeJwtPayload(token: string): Record<string, unknown> | null {
+function payloadFromToken(token: string): Record<string, unknown> | null {
   try {
-    const payload = token.split('.')[1];
-    if (!payload) return null;
-    return JSON.parse(Buffer.from(payload, 'base64url').toString('utf8')) as Record<string, unknown>;
+    return decodeJwtPayload(token);
   } catch {
     return null;
   }
 }
 
-function emailFromTokens(tokens: AuthTokens): string | null {
-  const payload = decodeJwtPayload(tokens.idToken);
-  const email = payload?.email;
+function emailFromTokens(tokens: AuthTokens, userId: string): string | null {
+  const payload = payloadFromToken(tokens.idToken);
+  if (!payload) return null;
+  if (typeof payload.sub === 'string' && payload.sub && payload.sub !== userId) return null;
+  const email = payload.email;
   return typeof email === 'string' && email ? email : null;
-}
-
-async function userIdFromAccess(accessToken: string): Promise<string> {
-  const { sub } = await getAccessTokenVerifier().verify(accessToken);
-  if (typeof sub !== 'string' || !sub) throw new Error('missing_sub');
-  return sub;
 }
 
 export type SessionUser = {
@@ -54,7 +48,7 @@ export type SessionUser = {
 };
 
 function sessionUserFromTokens(tokens: AuthTokens, userId: string, email: string | null): SessionUser {
-  const payload = decodeJwtPayload(tokens.accessToken);
+  const payload = payloadFromToken(tokens.accessToken);
   const exp = typeof payload?.exp === 'number' ? payload.exp * 1000 : Date.now() + 3_600_000;
   return { userId, email, accessTokenExpiresAt: exp };
 }
@@ -64,10 +58,9 @@ export async function createBrowserSession(
   res: Response,
   tokens: AuthTokens,
 ): Promise<SessionUser> {
+  const userId = await verifyAccessToken(tokens.accessToken);
   const sid = crypto.randomBytes(24).toString('base64url');
-  const email = emailFromTokens(tokens);
-  const payload = decodeJwtPayload(tokens.accessToken);
-  const userId = typeof payload?.sub === 'string' ? payload.sub : '';
+  const email = emailFromTokens(tokens, userId);
   const expiresAt = Date.now() + TTL_MS;
   if (useTableSessions()) {
     await getAccountStore().saveBrowserSession(sid, userId, email, tokens, expiresAt);
@@ -95,15 +88,14 @@ async function refreshIfNeeded(tokens: AuthTokens, email: string | null, userId:
   email: string | null;
 }> {
   try {
-    await getAccessTokenVerifier().verify(tokens.accessToken);
+    await verifyAccessToken(tokens.accessToken);
     return { access: tokens.accessToken, tokens, userId, email };
   } catch {
     const username = refreshUsernameFromTokens(tokens, userId);
     if (!username) throw new Error('missing_cognito_username');
     const next = await refreshTokens(tokens.refreshToken, username);
-    const payload = decodeJwtPayload(next.accessToken);
-    const nextUser = typeof payload?.sub === 'string' ? payload.sub : userId;
-    const nextEmail = emailFromTokens(next) ?? email;
+    const nextUser = await verifyAccessToken(next.accessToken);
+    const nextEmail = emailFromTokens(next, nextUser) ?? email;
     return { access: next.accessToken, tokens: next, userId: nextUser, email: nextEmail };
   }
 }
@@ -128,14 +120,13 @@ async function entryFromSid(sid: string): Promise<MemoryEntry | null> {
   return entry;
 }
 
-/** Returns a valid access token for the session cookie, refreshing Cognito tokens when needed. */
-export async function accessTokenFromRequest(req: Request): Promise<string | null> {
-  const sid = readSessionId(req);
-  if (!sid) return null;
-  const entry = await entryFromSid(sid);
-  if (!entry) return null;
-  const next = await refreshIfNeeded(entry.tokens, entry.email, entry.userId);
-  if (useTableSessions() && next.tokens !== entry.tokens) {
+async function persistRefresh(sid: string, entry: MemoryEntry, next: {
+  tokens: AuthTokens;
+  userId: string;
+  email: string | null;
+}): Promise<void> {
+  if (next.tokens === entry.tokens) return;
+  if (useTableSessions()) {
     await getAccountStore().saveBrowserSession(
       sid,
       next.userId,
@@ -143,26 +134,53 @@ export async function accessTokenFromRequest(req: Request): Promise<string | nul
       next.tokens,
       entry.expiresAt,
     );
-  } else if (!useTableSessions()) {
+  } else {
     memory.set(sid, { ...entry, tokens: next.tokens, userId: next.userId, email: next.email });
   }
-  return next.access;
 }
 
-export async function sessionUserFromRequest(req: Request): Promise<SessionUser | null> {
+async function sessionFromRequest(req: Request): Promise<{
+  sid: string;
+  entry: MemoryEntry;
+  next: Awaited<ReturnType<typeof refreshIfNeeded>>;
+} | null> {
   const sid = readSessionId(req);
   if (!sid) return null;
   const entry = await entryFromSid(sid);
   if (!entry) return null;
   const next = await refreshIfNeeded(entry.tokens, entry.email, entry.userId);
-  return sessionUserFromTokens(next.tokens, next.userId, next.email);
+  await persistRefresh(sid, entry, next);
+  return { sid, entry, next };
+}
+
+/** Returns a valid access token for the session cookie, refreshing Cognito tokens when needed. */
+export async function accessTokenFromRequest(req: Request): Promise<string | null> {
+  const session = await sessionFromRequest(req);
+  return session?.next.access ?? null;
+}
+
+export async function sessionUserFromRequest(req: Request): Promise<SessionUser | null> {
+  const session = await sessionFromRequest(req);
+  if (!session) return null;
+  return sessionUserFromTokens(session.next.tokens, session.next.userId, session.next.email);
 }
 
 export async function bindSessionUser(tokens: AuthTokens): Promise<string> {
-  return userIdFromAccess(tokens.accessToken);
+  return verifyAccessToken(tokens.accessToken);
 }
 
 /** Test helper */
 export function _clearAllBrowserSessions(): void {
   memory.clear();
+}
+
+/** Test helper: store a session that may already have an expired access token. */
+export function _storeBrowserSessionForTest(
+  sid: string,
+  tokens: AuthTokens,
+  userId: string,
+  email: string | null,
+  expiresAt = Date.now() + TTL_MS,
+): void {
+  memory.set(sid, { tokens, expiresAt, userId, email });
 }

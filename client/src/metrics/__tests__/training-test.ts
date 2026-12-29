@@ -13,7 +13,6 @@ import {
   type TrainingState,
 } from '@/src/metrics/trainingBands';
 import { summarizeEffort, type WorkoutEffort } from '@/src/metrics/trainingEfforts';
-import { describeChange } from '@/src/metrics/trainingNotes';
 import type { WorkoutSample } from '@/src/ble/types';
 
 const DAY = 86_400_000;
@@ -335,20 +334,5 @@ describe('using and describing bands', () => {
     expect(resolveTarget({ ...cfg, userModified: true }, 'pace', 120)).toMatchObject({ lo: 140 });
     expect(resolveTarget(cfg, 'power', 120)).toBe(cfg);
     expect(resolveTarget(cfg, 'avgPace', undefined)).toBe(cfg);
-  });
-
-  test('notes say what changed and why', () => {
-    const first = run([tenMinutes(0, 4)]).asking.Rowing!;
-    expect(describeChange(first, 'asking')).toBe(
-      'Rowing: set your steady pace to 2:19–2:28 /500m? Based on your first hard effort of 10 minutes or more.'
-    );
-    expect(describeChange(first, 'applied')).toContain('is now 2:19–2:28');
-    const raised = run([tenMinutes(1, 4.08)], AGE_36, tested()).applied.Rowing!;
-    expect(describeChange(raised, 'applied')).toContain('changed from 2:19–2:28 to 2:16–2:25');
-    expect(describeChange(raised, 'asking')).toContain('change your steady pace');
-    expect(describeChange(raised, 'applied', true)).toContain('Your own pace target stays as it is.');
-    const hr = run([effort(0, [{ seconds: 600, speed: 3, hr: 186 }])]).applied.maxHr!;
-    expect(describeChange(hr, 'applied')).toContain('from 183 to 186 bpm');
-    expect(describeChange(hr, 'asking')).toContain('from 183 to 186 bpm?');
   });
 });

@@ -1,4 +1,9 @@
-import { MISSING_SESSION_ID, readStravaCallback } from '@/src/strava/callback';
+import {
+  beginStravaOAuthState,
+  MISSING_SESSION_ID,
+  readStravaCallback,
+  STRAVA_STATE_MISMATCH,
+} from '@/src/strava/callback';
 
 describe('Strava OAuth callback query', () => {
   test('reports a missing session id when the server sent neither sid nor connected', () => {
@@ -16,8 +21,24 @@ describe('Strava OAuth callback query', () => {
     expect(readStravaCallback({ connected: '1' })).toEqual({ kind: 'server-connected' });
   });
 
-  test('keeps the one-time sid handoff for clients that redeem tokens locally', () => {
+  test('rejects a sid when this app did not start the Strava sign-in', () => {
     expect(readStravaCallback({ sid: 'handoff', state: 's1' })).toEqual({
+      kind: 'error',
+      message: STRAVA_STATE_MISMATCH,
+    });
+  });
+
+  test('rejects a sid whose state does not match the one this app started', () => {
+    beginStravaOAuthState();
+    expect(readStravaCallback({ sid: 'handoff', state: 'other' })).toEqual({
+      kind: 'error',
+      message: STRAVA_STATE_MISMATCH,
+    });
+  });
+
+  test('accepts a sid when the returned state matches', () => {
+    const state = beginStravaOAuthState();
+    expect(readStravaCallback({ sid: 'handoff', state })).toEqual({
       kind: 'session',
       sid: 'handoff',
     });

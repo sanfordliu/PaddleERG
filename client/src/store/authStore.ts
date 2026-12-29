@@ -40,6 +40,7 @@ import { createPasskey, getPasskey, passkeyOptionsFromSignInResult } from '@/src
 const TOKEN_KEY = 'paddleerg-auth-tokens';
 /** Set when this tab starts social sign-in so a foreign sid link cannot claim a session. */
 const OAUTH_PENDING = 'paddleerg-oauth-pending';
+let nativeSocialPending = false;
 const SESSION_USER_KEY = 'paddleerg-session-user';
 
 /** Tells other tabs that someone signed in or out, also when localStorage did not change. */
@@ -424,6 +425,7 @@ export const useAuthStore = create<AuthState>((set, get) => ({
 
   beginSocial(provider) {
     if (isWebClient()) sessionStorage.setItem(OAUTH_PENDING, String(Date.now()));
+    else nativeSocialPending = true;
     return authAuthorizeUrl(provider);
   },
 
@@ -440,6 +442,10 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         set({ sessionUser: user, tokens: null, status: null });
         return;
       }
+      if (!nativeSocialPending) {
+        throw new Error('Start sign-in from the app instead of opening a link.');
+      }
+      nativeSocialPending = false;
       const tokens = await redeemAuthSession(sid);
       await saveTokens(tokens);
       set({ tokens, sessionUser: null, status: null });

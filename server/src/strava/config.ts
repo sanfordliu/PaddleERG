@@ -19,6 +19,7 @@ export function getStravaConfig() {
 
 export function getCorsOrigins(): string[] | true {
   const raw = process.env.CORS_ORIGINS?.trim();
-  if (!raw || raw === '*') return true;
+  if (raw === '*') return true;
+  if (!raw) return ['http://localhost:8081'];
   return raw.split(',').map((s) => s.trim()).filter(Boolean);
 }
