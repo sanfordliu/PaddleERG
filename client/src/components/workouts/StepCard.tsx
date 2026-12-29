@@ -145,10 +145,22 @@ interface Props {
   onToggle: () => void;
   onChange: (step: DraftStep) => void;
   menu: ReactNode;
+  dragHandle?: ReactNode;
+  dragging?: boolean;
+  dragOver?: boolean;
 }
 
 /** One step: a summary row that opens to edit how it ends and its target. */
-export function StepCard({ step, open, onToggle, onChange, menu }: Props) {
+export function StepCard({
+  step,
+  open,
+  onToggle,
+  onChange,
+  menu,
+  dragHandle,
+  dragging = false,
+  dragOver = false,
+}: Props) {
   const theme = useTheme();
   const isRest = step.kind === 'rest';
   const kindLabel = isRest ? 'Rest' : 'Paddle';
@@ -161,11 +173,13 @@ export function StepCard({ step, open, onToggle, onChange, menu }: Props) {
       style={[
         styles.card,
         {
-          backgroundColor: theme.colors.surfaceVariant,
+          backgroundColor: dragOver ? theme.colors.secondaryContainer : theme.colors.surfaceVariant,
           borderLeftColor: isRest ? theme.colors.onSurfaceVariant : theme.colors.secondary,
+          opacity: dragging ? 0.4 : 1,
         },
       ]}>
       <View style={styles.header}>
+        {dragHandle}
         <TouchableRipple
           onPress={onToggle}
           accessibilityRole="button"
@@ -243,7 +257,7 @@ export function StepCard({ step, open, onToggle, onChange, menu }: Props) {
 
 const styles = StyleSheet.create({
   card: { borderRadius: 12, borderLeftWidth: 6, overflow: 'hidden' },
-  header: { flexDirection: 'row', alignItems: 'center', paddingRight: space.xs },
+  header: { flexDirection: 'row', alignItems: 'center', paddingLeft: space.xs, paddingRight: space.xs },
   toggle: { flex: 1 },
   toggleRow: {
     flexDirection: 'row',
