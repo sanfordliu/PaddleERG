@@ -206,6 +206,7 @@ function CoachThread({
   const [savingWorkout, setSavingWorkout] = useState(false);
   const [saveWorkoutError, setSaveWorkoutError] = useState<string | null>(null);
   const [acceptedPlan, setAcceptedPlan] = useState<PlanState | null>(null);
+  const keyboardInset = useWebKeyboardInset();
 
   useEffect(() => {
     if (intent === 'workout' || planMode === 'new') return;
@@ -277,9 +278,15 @@ function CoachThread({
 
   return (
     <KeyboardAvoidingView
-      style={styles.thread}
+      style={[
+        styles.thread,
+        {
+          backgroundColor: theme.colors.background,
+          paddingBottom: keyboardInset,
+        },
+      ]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
-      <ThreadPrimitive.Root style={styles.thread}>
+      <ThreadPrimitive.Root style={[styles.thread, { backgroundColor: theme.colors.background }]}>
         <ThreadPrimitive.MessagesFlatList
           autoScroll
           keyboardShouldPersistTaps="handled"
@@ -553,6 +560,34 @@ function CoachThread({
       </ThreadPrimitive.Root>
     </KeyboardAvoidingView>
   );
+}
+
+/** Keep the composer above the iOS Safari keyboard when the visual viewport shrinks. */
+function useWebKeyboardInset(): number {
+  const [inset, setInset] = useState(0);
+
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof window === 'undefined') return;
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+
+    const update = () => {
+      const covered = Math.max(0, window.innerHeight - viewport.height - viewport.offsetTop);
+      setInset(covered);
+    };
+
+    update();
+    viewport.addEventListener('resize', update);
+    viewport.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    return () => {
+      viewport.removeEventListener('resize', update);
+      viewport.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, []);
+
+  return inset;
 }
 
 const styles = StyleSheet.create({

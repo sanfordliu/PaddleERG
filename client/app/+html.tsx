@@ -11,7 +11,12 @@ export default function Root({ children }: { children: ReactNode }) {
       <head>
         <meta charSet="utf-8" />
         <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
-        <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+        <meta
+          name="viewport"
+          content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover, interactive-widget=resizes-content"
+        />
+        <meta name="color-scheme" content="dark" />
+        <meta name="theme-color" content="#071525" />
         <link rel="icon" type="image/png" href="/favicon.png" />
         <link rel="apple-touch-icon" href="/favicon.png" />
 
@@ -30,11 +35,16 @@ export default function Root({ children }: { children: ReactNode }) {
 }
 
 const responsiveBackground = `
-body {
+html,
+body,
+#root {
   background-color: #071525;
+  color-scheme: dark;
 }
 @media (prefers-color-scheme: dark) {
-  body {
+  html,
+  body,
+  #root {
     background-color: #071525;
   }
 }`;

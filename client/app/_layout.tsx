@@ -1,6 +1,7 @@
 import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { useEffect } from 'react';
+import { Platform } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { PaperProvider } from 'react-native-paper';
 import 'react-native-reanimated';
@@ -35,8 +36,18 @@ export default function RootLayout() {
     void startAccount();
   }, []);
 
+  useEffect(() => {
+    if (Platform.OS !== 'web' || typeof document === 'undefined') return;
+    const color = paperTheme.colors.background;
+    document.documentElement.style.backgroundColor = color;
+    document.documentElement.style.colorScheme = 'dark';
+    document.body.style.backgroundColor = color;
+    const root = document.getElementById('root');
+    if (root) root.style.backgroundColor = color;
+  }, []);
+
   return (
-    <GestureHandlerRootView style={{ flex: 1 }}>
+    <GestureHandlerRootView style={{ flex: 1, backgroundColor: paperTheme.colors.background }}>
       <PaperProvider theme={paperTheme}>
         <ThemeProvider value={navTheme}>
           <Stack>
