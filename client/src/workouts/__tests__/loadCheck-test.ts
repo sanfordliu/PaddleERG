@@ -113,4 +113,46 @@ test('best paces come from calculated efforts', () => {
     calculated: { version: 2, effort: { bestSpeed: { 60: 4, 180: 3.5 } } },
   } as AccountWorkout;
   expect(bestPacesFromAccount([workout])).toEqual({ 60: 125, 180: 143 });
+  expect(
+    bestPacesFromAccount([
+      { calculated: { version: 2, effort: { bestSpeed: { 60: 5 } } } } as AccountWorkout,
+      workout,
+    ])
+  ).toEqual({ 60: 100, 180: 143 });
+});
+
+test('hard sessions need an even effort and a high rating or heart rate', () => {
+  const now = Date.parse('2026-12-27T12:00:00Z');
+  const row = (over: Record<string, unknown>): AccountWorkout =>
+    ({
+      excludedFromBands: false,
+      effortRating: 3,
+      calculated: {
+        version: 2,
+        effort: { even: true, activeSeconds: 900, sustainedHr: 160 },
+      },
+      summary: {
+        source: 'paddleerg',
+        startedAt: now - 1000,
+        activeSeconds: 900,
+        distanceMeters: 2000,
+      },
+      ...over,
+    }) as AccountWorkout;
+  expect(loadHistoryFromAccount([row({ effortRating: 8 })], now, 180)[0]?.hard).toBe(true);
+  expect(loadHistoryFromAccount([row({})], now, 180)[0]?.hard).toBe(true);
+  expect(loadHistoryFromAccount([row({})], now, null)[0]?.hard).toBe(false);
+  expect(
+    loadHistoryFromAccount(
+      [row({ calculated: { version: 2, effort: { even: false, activeSeconds: 900 } } })],
+      now,
+      180
+    )[0]?.hard
+  ).toBe(false);
+});
+
+test('a copied built-in keeps the built-in effort when steps have no pace', () => {
+  const easy = builtInWorkout('builtin-easy-20')!.workout;
+  expect(declaredIntensityForSave({ ...easy, id: 'handmade-copy' })).toBe('easy');
+  expect(declaredIntensityForSave(workout([{ repeat: 1, steps: [paddle(seconds(600))] }]))).toBeUndefined();
 });

@@ -256,4 +256,29 @@ describe('strava client api', () => {
     await expect(timeout).resolves.toEqual({ activity_id: null, status: 'timeout' });
     jest.useRealTimers();
   });
+
+  test('athlete storage migrates v1 bands and fills missing profile fields', async () => {
+    mockMemory.set(
+      'paddleerg-athlete',
+      JSON.stringify({
+        state: {
+          profile: { birthYear: 1990 },
+          bands: {
+            pace: { enabled: true, greenLo: 140, greenHi: 160, yellowLo: 130, userModified: true },
+            spm: { enabled: false },
+          },
+        },
+        version: 1,
+      })
+    );
+    await useAthleteStore.persist.rehydrate();
+    expect(useAthleteStore.getState().bands.pace).toMatchObject({
+      enabled: true,
+      lo: 140,
+      hi: 160,
+      nearMargin: 10,
+      userModified: true,
+    });
+    expect(useAthleteStore.getState().profile.birthYear).toBe(1990);
+  });
 });

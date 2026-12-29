@@ -144,3 +144,10 @@ test('retries on the next visit after the server was unreachable', async () => {
   await syncAccountDocuments('u1');
   expect(server.requests.some((r) => r.path === '/api/settings' && r.method === 'GET')).toBe(true);
 });
+
+test('keeps local documents when the server version is already known', async () => {
+  await syncAccountDocuments('u1');
+  server.requests.length = 0;
+  await syncAccountDocuments('u1');
+  expect(server.requests.filter((r) => r.method === 'PUT')).toEqual([]);
+});

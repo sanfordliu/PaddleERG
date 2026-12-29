@@ -56,5 +56,18 @@ describe('step target tiles', () => {
       stepTargetValue('pace', target, { instantaneousPaceSecondsPer500m: 148 })
     ).toBe(148);
     expect(stepTargetValue('avgPace', target, { averagePaceSecondsPer500m: 152 })).toBe(152);
+    expect(stepTargetValue('avgPace', target, { averagePaceSecondsPer500m: 0 })).toBeUndefined();
+  });
+
+  test('apply power and stroke-rate targets and ignore missing averages', () => {
+    const power = { type: 'power' as const, watts: 180 };
+    expect(stepTargetApplies('power', power)).toBe(true);
+    expect(stepTargetApplies('avgPower', power)).toBe(true);
+    expect(stepTargetApplies('pace', power)).toBe(false);
+    expect(stepTargetApplies('spm', { type: 'strokeRate', spm: 28 })).toBe(true);
+    expect(stepTargetApplies('spm', null)).toBe(false);
+    expect(stepTargetValue('avgPower', power, { averagePowerWatts: 176 })).toBe(176);
+    expect(stepTargetValue('avgPower', power, {})).toBeUndefined();
+    expect(currentCoachedStep(null, null)).toBeNull();
   });
 });

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import {
   beginStravaOAuthState,
   MISSING_SESSION_ID,
@@ -49,5 +50,40 @@ describe('Strava OAuth callback query', () => {
       kind: 'error',
       message: 'Strava error: access_denied',
     });
+  });
+
+  test('reads the first value when the callback repeats a query key', () => {
+    const state = beginStravaOAuthState();
+    expect(readStravaCallback({ sid: ['handoff', 'other'], state: [state] })).toEqual({
+      kind: 'session',
+      sid: 'handoff',
+    });
+    expect(readStravaCallback({ error: ['access_denied'] }).kind).toBe('error');
+  });
+});
+
+describe('Strava OAuth state on the web', () => {
+  const originalOs = Platform.OS;
+  const original = globalThis.sessionStorage;
+
+  afterEach(() => {
+    Platform.OS = originalOs;
+    Object.assign(globalThis, { sessionStorage: original });
+  });
+
+  test('stores and consumes the state in sessionStorage', () => {
+    const items = new Map<string, string>();
+    Object.assign(globalThis, {
+      sessionStorage: {
+        getItem: (key: string) => items.get(key) ?? null,
+        setItem: (key: string, value: string) => void items.set(key, value),
+        removeItem: (key: string) => void items.delete(key),
+      },
+    });
+    Platform.OS = 'web';
+    const state = beginStravaOAuthState();
+    expect(items.get('paddleerg-strava-state')).toBe(state);
+    expect(readStravaCallback({ sid: 'handoff', state })).toEqual({ kind: 'session', sid: 'handoff' });
+    expect(items.has('paddleerg-strava-state')).toBe(false);
   });
 });

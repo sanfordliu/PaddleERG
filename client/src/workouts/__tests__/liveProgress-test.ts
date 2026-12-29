@@ -1,6 +1,21 @@
-import { meters, paddle, rest, seconds, workout } from '@/src/workouts/core/__tests__/fixtures';
+import {
+  manual,
+  meters,
+  paddle,
+  rest,
+  seconds,
+  strokes,
+  workout,
+} from '@/src/workouts/core/__tests__/fixtures';
 import { startRun, stepProgress } from '@/src/workouts/core/engine';
-import { livePace, liveStep, paceBar, stepBar } from '@/src/workouts/liveProgress';
+import {
+  livePace,
+  liveStep,
+  paceBar,
+  stepBar,
+  stepLine,
+  structuredTileValue,
+} from '@/src/workouts/liveProgress';
 
 const plan = workout([
   {
@@ -90,5 +105,49 @@ describe('paceBar', () => {
 
   test('gives free paddle no pace bar', () => {
     expect(livePace(null, { instantaneousPaceSecondsPer500m: 134 })).toBeNull();
+  });
+
+  test('uses personalized easy and hard bands', () => {
+    expect(
+      paceBar(target, { instantaneousPaceSecondsPer500m: 120 }, { lo: 130, hi: 140, easy: true })
+        ?.status
+    ).toBe('Ease off to stay easy');
+    expect(
+      paceBar(target, { instantaneousPaceSecondsPer500m: 150 }, { lo: 130, hi: 140, easy: false })
+        ?.status
+    ).toBe('Behind target');
+    expect(
+      paceBar(target, { instantaneousPaceSecondsPer500m: 135 }, { lo: 130, hi: 140, easy: false })
+        ?.status
+    ).toBe('On target');
+    expect(paceBar({ type: 'power', watts: 180 }, { instantaneousPaceSecondsPer500m: 135 })).toBeNull();
+    expect(paceBar(target, {})?.mark).toBeNull();
+  });
+});
+
+describe('step lines and tiles', () => {
+  test('names a lone paddle, a leading rest, and a manual step', () => {
+    const alone = workout([{ repeat: 1, steps: [paddle(manual)] }]);
+    const run = startRun(alone, { elapsedMs: 0, distanceMeters: 0, strokeCount: 0 });
+    expect(stepLine([], 0)).toBe('');
+    expect(liveStep(run)?.line).toBe('Paddle');
+    expect(stepLine([{ kind: 'rest', end: seconds(30), target: null, blockIndex: 0, stepIndex: 0, round: 1 }], 0)).toBe(
+      'Rest'
+    );
+    expect(liveStep(null)).toBeNull();
+    expect(liveStep({ ...run, done: true })).toBeNull();
+  });
+
+  test('puts a stroke step on the strokes tile and formats tile values', () => {
+    const plan = workout([{ repeat: 1, steps: [paddle(strokes(40))] }]);
+    const run = {
+      ...startRun(plan, { elapsedMs: 0, distanceMeters: 0, strokeCount: 0 }),
+      last: { elapsedMs: 20_000, distanceMeters: 80, strokeCount: 12 },
+    };
+    const progress = stepProgress(run)!;
+    expect(stepBar(progress)).toMatchObject({ tile: 'strokes', detail: '12 of 40 strokes' });
+    expect(structuredTileValue('elapsed', progress)).toMatch(/:/);
+    expect(structuredTileValue('distance', progress)).toBe('80');
+    expect(stepBar({ ...progress, goal: null, remaining: null })).toBeNull();
   });
 });

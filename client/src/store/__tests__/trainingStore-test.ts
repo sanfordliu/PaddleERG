@@ -180,6 +180,14 @@ describe('trainingStore', () => {
     expect(training()).toMatchObject({ efforts: [], bands: {}, asking: {} });
   });
 
+  test('records efforts for the current owner when no owner is passed', () => {
+    training().addEfforts([]);
+    save(saved(0, 4));
+    expect(training().efforts.map((e) => e.id)).toEqual(['w0']);
+    training().addWorkouts([saved(0, 4), saved(1, 3.8)]);
+    expect(training().efforts.map((e) => e.id)).toEqual(['w0', 'w1']);
+  });
+
   test('deleting asks again only when the answer changes', () => {
     save(saved(0, 4));
     save(saved(1, 3.5));
