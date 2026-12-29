@@ -596,13 +596,13 @@ function planTool(allowDistance: boolean): ModelTool {
           type: 'string',
           maxLength: PLAN_LIMITS.goal,
           description:
-            'A detailed goal written by you as the coach, expanding on what the athlete wants. Preserve their objective and describe the timeframe, the abilities to develop, technique priorities, and how progress will be measured. Plain text.',
+            'A one-line goal: the athlete’s objective and timeframe, in the same terms they used. Plain text. Leave fitness, technique, pacing, and checkpoints for the training plan.',
         },
         trainingPlan: {
           type: 'string',
           maxLength: PLAN_LIMITS.goal,
           description:
-            'Your overview of the training plan, written as an Olympic coach. Describe the successive training phases, the purpose and types of sessions in each phase, recovery, and how baseline tests and retests guide adjustments. The workouts must follow this overview. Plain text.',
+            'The longer training plan, written as an Olympic coach. Include the fitness the goal requires, technique and pacing, checkpoints, the successive training phases, the purpose and types of sessions in each phase, recovery, and how baseline tests and retests guide adjustments. The workouts must follow this plan. Plain text.',
         },
         availableMinutes: {
           type: 'number',
@@ -676,42 +676,19 @@ export interface TrainingGoalDraft {
 const WRITE_TRAINING_GOAL_TOOL: ModelTool = {
   name: 'write_training_goal',
   description:
-    'First step of creating or revising a plan. Record the detailed coaching goal, the overview of training phases, and the athlete’s schedule. This is a temporary draft; the next step writes the workouts. Call this once the athlete has given the necessary information.',
+    'First step of creating or revising a plan. Record the one-line goal, the longer training plan, and the athlete’s schedule. This is a temporary draft; the next step writes the workouts. Call this once the athlete has given the necessary information.',
   inputSchema: {
     type: 'object',
     properties: {
       goal: {
-        type: 'object',
+        type: 'string',
         description:
-          'A detailed goal written by you as an Olympic paddling coach, addressing the athlete directly. Each part is one or two specific sentences tailored to this athlete’s objective.',
-        properties: {
-          objective: {
-            type: 'string',
-            description:
-              'The athlete’s original objective and the timeframe. State the target in the same terms the athlete used.',
-          },
-          fitness: {
-            type: 'string',
-            description: 'The specific physical qualities this goal requires and why they matter for it.',
-          },
-          technique: {
-            type: 'string',
-            description:
-              'Concrete technique cues for this goal and, for a race or time goal, how to pace the start, middle and finish.',
-          },
-          progress: {
-            type: 'string',
-            description:
-              'Concrete checkpoints and signs of progress, starting from the baseline test and using the same retest at the end of every four weeks.',
-          },
-        },
-        required: ['objective', 'fitness', 'technique', 'progress'],
-        additionalProperties: false,
+          'A one-line goal written as the coach. Keep the athlete’s objective and timeframe, in the same terms they used. Do not add fitness, technique, pacing, or checkpoints here.',
       },
       trainingPlan: {
         type: 'string',
         description:
-          'An overview written as an Olympic coach, in about 140 to 200 words. Describe successive phases suited to the length of the plan, with their weeks, the weekly mix of sessions in each phase, recovery, and baseline testing.',
+          'The longer training plan, written as an Olympic coach. Include the fitness this goal requires, technique cues and pacing, checkpoints from the baseline test and the retest at the end of every four weeks, then successive phases with their weeks, the weekly mix of sessions in each phase, recovery, and baseline testing.',
       },
       availableMinutes: {
         type: 'number',
@@ -733,36 +710,42 @@ const WRITE_TRAINING_GOAL_TOOL: ModelTool = {
   },
 };
 
-function detailedGoalText(value: unknown): unknown {
+/** Reads a one-line goal. An older four-part goal keeps the objective as the goal and moves the rest into the plan. */
+function coachingGoalFromTool(value: unknown): { goal: unknown; notes: string } {
   const decoded = decode(value);
-  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) return decoded;
+  if (!decoded || typeof decoded !== 'object' || Array.isArray(decoded)) {
+    return { goal: decoded, notes: '' };
+  }
   const parts = decoded as Record<string, unknown>;
-  const labels = [
-    ['objective', 'Target'],
-    ['fitness', 'Fitness'],
-    ['technique', 'Technique and pacing'],
-    ['progress', 'Progress'],
-  ] as const;
-  return labels
+  const objective = typeof parts.objective === 'string' ? parts.objective.trim() : '';
+  if (!objective) throw invalid('goal must be a one-line goal with the athlete’s objective and timeframe.');
+  const notes = (
+    [
+      ['fitness', 'Fitness'],
+      ['technique', 'Technique and pacing'],
+      ['progress', 'Progress'],
+    ] as const
+  )
     .map(([key, label]) => {
       const text = parts[key];
-      if (typeof text !== 'string' || !text.trim()) {
-        throw invalid(`goal.${key} must describe this part of the athlete’s coaching goal.`);
-      }
-      return `${label}: ${text.trim()}`;
+      return typeof text === 'string' && text.trim() ? `${label}: ${text.trim()}` : '';
     })
+    .filter(Boolean)
     .join('\n\n');
+  return { goal: objective, notes };
 }
 
 export function parseTrainingGoal(input: unknown): TrainingGoalDraft {
   const raw = { ...record(input) };
-  raw.goal = detailedGoalText(raw.goal);
+  const parsedGoal = coachingGoalFromTool(raw.goal);
+  raw.goal = parsedGoal.goal;
   if (typeof raw.goal !== 'string' || !raw.goal.trim()) {
-    throw invalid('goal must be a detailed coaching goal.');
+    throw invalid('goal must be a one-line goal with the athlete’s objective and timeframe.');
   }
   if (typeof raw.trainingPlan !== 'string' || !raw.trainingPlan.trim()) {
-    throw invalid('trainingPlan must describe the training phases.');
+    throw invalid('trainingPlan must describe the training plan.');
   }
+  const trainingPlan = [parsedGoal.notes, raw.trainingPlan.trim()].filter(Boolean).join('\n\n');
   const daysPerWeek = number(raw.daysPerWeek);
   if (
     typeof daysPerWeek !== 'number' ||
@@ -791,7 +774,7 @@ export function parseTrainingGoal(input: unknown): TrainingGoalDraft {
   }
   return {
     goal: raw.goal.trim(),
-    trainingPlan: raw.trainingPlan.trim(),
+    trainingPlan,
     availableMinutes: available,
     daysPerWeek,
     ...(weeks != null ? { weeks } : {}),
@@ -823,7 +806,7 @@ export function trainingWorkoutTools(_allowDistance = false): ModelTool[] {
     {
       name: 'write_plan',
       description:
-        'Show the athlete a complete proposed plan for review. The app adds the detailed goal, training overview, and schedule from the previous step. Design each workout to use the athlete’s full available time. Only the athlete can activate the plan, using the Accept plan button.',
+        'Show the athlete a complete proposed plan for review. The app adds the one-line goal, training plan, and schedule from the previous step. Design each workout to use the athlete’s full available time. Only the athlete can activate the plan, using the Accept plan button.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -911,11 +894,13 @@ export const REVISE_TRAINING_GOAL_TOOL: ModelTool = {
       },
       goal: {
         type: 'string',
-        description: 'Updated detailed coaching goal, only if the athlete’s change affects the goal.',
+        description:
+          'Updated one-line goal, only if the athlete’s change affects the objective or timeframe.',
       },
       trainingPlan: {
         type: 'string',
-        description: 'Updated training overview, only if the athlete’s change affects the training phases.',
+        description:
+          'Updated training plan, only if the athlete’s change affects the fitness, technique, checkpoints, or training phases.',
       },
     },
     additionalProperties: false,
@@ -980,7 +965,7 @@ export function coachingTools(intent: ChatIntent, allowDistance = false, hasPlan
     ...MCP_TOOLS.filter((tool) => tool.name === 'write_goals').map((tool) => ({
       ...tool,
       description:
-        'Save a detailed goal that you wrote as the coach to their account, replacing the previous goal. Use this when the athlete only wants to save a goal without a plan.',
+        'Save a one-line goal that you wrote as the coach to their account, replacing the previous goal. Use this when the athlete only wants to save a goal without a plan.',
       inputSchema: {
         type: 'object',
         properties: {
@@ -988,7 +973,7 @@ export function coachingTools(intent: ChatIntent, allowDistance = false, hasPlan
             type: 'string',
             maxLength: PLAN_LIMITS.goal,
             description:
-              'The detailed coaching goal, expanding on the athlete’s words with the objective, timeframe, abilities and technique to develop, and ways to measure progress.',
+              'A one-line goal: the athlete’s objective and timeframe, in the same terms they used. Leave fitness, technique, pacing, and checkpoints for a training plan.',
           },
         },
         required: ['text'],
@@ -1001,11 +986,11 @@ export function coachingTools(intent: ChatIntent, allowDistance = false, hasPlan
 
 const PLAN_INSTRUCTIONS = `Before creating a new plan, find out the athlete's goal, weekly training frequency, and how much time they have available for each workout. When the athlete first states a goal without saying how long each workout can be, your first question is how much time they have available for each workout, including warm-up and cool-down. Use ask_question, and include the weekly frequency in the same question if that is also unknown. The athlete may give one duration for every workout or different durations for different days. Once the athlete has given their goal, weekly frequency, and time per workout, call write_training_goal immediately. The app automatically arranges the baseline test within the athlete's available workout time, so there is no need to ask the athlete about testing. When the athlete specifies how long the plan should last or gives a target date, make the plan cover that entire timeframe at their weekly frequency. Convert the athlete's timeframe into weeks: one year is 52 weeks, and a number of months is approximately that number multiplied by 52/12 and rounded to whole weeks. For a target date, calculate the time from today. Only if the athlete has given neither a timeframe nor a date, choose a suitable starting length yourself, such as 8 weeks, and create the plan in the same turn. Record the length in weeks, matching the goal and training overview. The app supports plans of up to ${PLAN_LIMITS.weeks} weeks at one to seven training days per week. If the athlete requests a longer plan, discuss the options with them.
 
-Creating or revising a plan takes two steps in the same turn. This first step is only to write the detailed goal and an overview of the training phases. When you have the information you need, call write_training_goal.
+Creating or revising a plan takes two steps in the same turn. This first step is only to write the one-line goal and the longer training plan. When you have the information you need, call write_training_goal.
 
-Coach the athlete as an Olympic paddling coach would coach a personal athlete. Turn their goal into a specific, personal coaching goal, addressing them directly and preserving their objective. Explain what successful performance looks like for this particular goal: the physical qualities it demands, the technique cues to practise, and, for a race or time goal, how to pace the start, middle and finish. Include the timeframe and concrete checkpoints that show whether the athlete is progressing. Write about 120 to 180 words in four short paragraphs: the target and timeframe; the physical qualities to develop and why they matter; the technique cues and pacing strategy; and the checkpoints that will show progress.
+Coach the athlete as an Olympic paddling coach would coach a personal athlete. Write the goal as one line: the athlete's objective and timeframe, in the same terms they used. For example, "Paddle 500 m in 2:00 or less within 8 weeks." Keep fitness, technique, pacing, and checkpoints out of the goal.
 
-Then write the training overview as the coach's strategy for reaching that goal. Describe successive phases suited to the timeframe, with their weeks, what each phase develops, and how the athlete's weekly sessions are divided between quality work, aerobic work and recovery. Even a short plan progresses from one phase to the next. Lay out the phases across the entire requested timeframe, from the first week through the final week, with each phase showing how the training develops. A long plan is usually easiest to follow as about four to six broad phases spread over the whole timeframe, with gradual progression within each phase. Plan a variety of aerobic sessions as well as quality sessions: continuous endurance, progressive paddling that builds in intensity, aerobic intervals, and technique sessions with changes of rhythm can each serve a different purpose. Keep every phase within the athlete's available workout time, and describe the overview in terms of purposes and intensities, leaving exact workout durations to the next step. Describe only recovery that the workouts will actually provide. Explain how the initial baseline test, a 4-minute best effort, and the same retest at the end of every four weeks will guide adjustments, and how the final phase prepares the athlete to attempt their goal. These are the only tests the app schedules, and there is no baseline test in other weeks. Describe intensities with the app's effort names. Write about 100 to 160 words, with each phase on its own line. Use plain text. Base the content on known information; unknown starting values will be established by the baseline test. The next step will write the individual workouts.
+Then write the training plan as the coach's strategy for reaching that goal. Address the athlete directly. Explain the physical qualities the goal demands, the technique cues to practise, and, for a race or time goal, how to pace the start, middle and finish. Include concrete checkpoints that show whether the athlete is progressing, starting from the baseline test and using the same retest at the end of every four weeks. Then describe successive phases suited to the timeframe, with their weeks, what each phase develops, and how the athlete's weekly sessions are divided between quality work, aerobic work and recovery. Even a short plan progresses from one phase to the next. Lay out the phases across the entire requested timeframe, from the first week through the final week, with each phase showing how the training develops. A long plan is usually easiest to follow as about four to six broad phases spread over the whole timeframe, with gradual progression within each phase. Plan a variety of aerobic sessions as well as quality sessions: continuous endurance, progressive paddling that builds in intensity, aerobic intervals, and technique sessions with changes of rhythm can each serve a different purpose. Keep every phase within the athlete's available workout time, and describe the phases in terms of purposes and intensities, leaving exact workout durations to the next step. Describe only recovery that the workouts will actually provide. Explain how the initial baseline test, a 4-minute best effort, and the same retest at the end of every four weeks will guide adjustments, and how the final phase prepares the athlete to attempt their goal. These are the only tests the app schedules, and there is no baseline test in other weeks. Describe intensities with the app's effort names. Write the coaching notes and phases in plain text, with each phase on its own line. Base the content on known information; unknown starting values will be established by the baseline test. The next step will write the individual workouts.
 
 Only a successful call to write_training_goal or revise_training_goal, followed by write_plan, creates a proposal the athlete can accept. Describing a plan or revision in chat does not change the plan.
 
@@ -1014,7 +999,7 @@ When the athlete has a current plan and asks to change it, call revise_training_
 const PURPOSES: Record<ChatIntent, string> = {
   plan: `This chat is Plan with AI. Help the athlete create or revise a training plan.\n${PLAN_INSTRUCTIONS}`,
   workout: `This chat is Create workout with AI. Help the athlete create or revise one workout using write_workouts. Saving adds it to the athlete's account library, where saved workouts are stored with their activity history. If the athlete has a saved goal, make the workout support that goal unless they request something different.`,
-  goal: `This chat is Set goal with AI. When the athlete states a goal, expand it into a detailed coaching goal and propose a training plan that follows it. The detailed goal is saved to Settings when the athlete accepts the plan. If the athlete only wants to save a goal and does not want a plan, save the detailed goal with write_goals.\n${PLAN_INSTRUCTIONS}`,
+  goal: `This chat is Set goal with AI. When the athlete states a goal, write it as a one-line goal and propose a training plan that follows it. The one-line goal is saved to Settings when the athlete accepts the plan. If the athlete only wants to save a goal and does not want a plan, save the one-line goal with write_goals.\n${PLAN_INSTRUCTIONS}`,
 };
 
 const WORKOUT_INSTRUCTIONS = `
@@ -1029,7 +1014,7 @@ For example, the following workout limits hard efforts and then builds aerobic e
 
 The athlete's available time determines the length of the workout, up to ${AI_WORKOUT_LIMITS.seconds / 60} minutes. When the athlete's available time is longer than their recent sessions, still use their full available time and make most of the workout easy, especially for new athletes, beginners, and recovery sessions. Keep the limits on intensity, illness, and recovery between hard sessions. If the athlete has more than ${AI_WORKOUT_LIMITS.seconds / 60} minutes, explain that a workout can last up to ${AI_WORKOUT_LIMITS.seconds / 60} minutes and ask how they would like to proceed.`;
 
-const PLAN_WORKOUT_INSTRUCTIONS = `This chat is the second step of creating or revising a training plan. The detailed goal, training overview, and schedule are shown below as draftGoal. Call write_plan directly with phases that follow that goal and overview. For each phase, write one typical week containing the athlete's weekly number of workouts, and set startWeek to the week in which the phase begins. The first phase begins in week 1, and the last phase continues through draftGoal.weeks. Include every phase of the training overview, through the final phase.
+const PLAN_WORKOUT_INSTRUCTIONS = `This chat is the second step of creating or revising a training plan. The one-line goal, training plan, and schedule are shown below as draftGoal. Call write_plan directly with phases that follow that goal and plan. For each phase, write one typical week containing the athlete's weekly number of workouts, and set startWeek to the week in which the phase begins. The first phase begins in week 1, and the last phase continues through draftGoal.weeks. Include every phase of the training plan, through the final phase.
 
 Design the workouts as an Olympic paddling coach. Create a distinct progression through the phases described in the overview, including in short plans. Each successive phase builds on the previous one by changing the main sets: for example, moving from technique and aerobic intervals to sustained endurance, then to longer or more demanding efforts specific to the goal, and finally preparing for the goal itself. A lighter phase reduces intensity while still using the full time.
 Within a phase of several weeks, use progressTo to show how the key workouts develop, such as lengthening controlled intervals or adding rounds to a limited set. For example, an interval workout that starts with "rounds":3 can include "progressTo":{"rounds":5}. Changing only the minutes of a single continuous step does not change the workout, because that step already fills the main set; progress continuous training by changing the warm-up or introducing a different sequence of efforts. Use alternate to give a training day a different but complementary workout every other week, for example "alternate":{"title":"Easy stroke-rate technique","pattern":"intervals","main":[{"effort":"easy","minutes":3},{"effort":"steady","minutes":1}],"rounds":4,"support":"easy","why":"Changing stroke rate while staying relaxed teaches you to control your rhythm without adding fatigue."}. A continuous endurance session can progress into a progressive paddle, starting easy and finishing steady, or into longer aerobic intervals. When a variation changes the intensity or purpose, give it a matching title and why. Both are especially useful in long plans, where repeating one week for many months would stall the athlete. Keep recovery and taper phases lighter when the overview calls for it.

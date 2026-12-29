@@ -212,9 +212,9 @@ class FakeModel implements ModelClient {
         }))
         .filter((group) => group.sessions > 0);
       return reply('', 'write_plan', {
-        goal: `${(users[0] ?? '').slice(0, 400)}\n\nBuild the endurance and consistent technique needed to reach this goal. Train ${daysPerWeek} times a week for ${availableMinutes} minutes per workout, and compare your progress with retests every four weeks.`,
+        goal: (users[0] ?? 'Your goal').replace(/\s+/g, ' ').trim(),
         trainingPlan:
-          'First phase: build an aerobic base with easy paddling and focus on a stable posture, a clean catch and a smooth finish.\nSecond phase: develop endurance with steady paddling, keeping a warm-up and cool-down in every workout.\nStart with a baseline test to set your targets, and use retests every four weeks to adjust them.',
+          `Build the endurance and consistent technique needed to reach this goal. Train ${daysPerWeek} times a week for ${availableMinutes} minutes per workout, and compare progress with retests every four weeks.\nFirst phase: build an aerobic base with easy paddling and focus on a stable posture, a clean catch and a smooth finish.\nSecond phase: develop endurance with steady paddling, keeping a warm-up and cool-down in every workout.\nStart with a baseline test to set your targets, and use retests every four weeks to adjust them.`,
         availableMinutes,
         daysPerWeek,
         workouts,

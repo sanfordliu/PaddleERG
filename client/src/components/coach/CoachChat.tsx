@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import {
@@ -14,7 +14,7 @@ import {
 import { Button, Text, useTheme } from 'react-native-paper';
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { refreshLibraryFromAccount } from '@/src/account/libraryAccount';
-import type { PlanState } from '@/src/account/plan';
+import { oneLineGoal, type PlanState } from '@/src/account/plan';
 import type { ProposedWorkout } from '@/src/account/proposedWorkout';
 import { assistantReplyText } from '@/src/components/coach/replyText';
 import { BaselinePlanChoices } from '@/src/components/coach/BaselinePanel';
@@ -52,8 +52,8 @@ const STARTERS = {
 } as const;
 
 const OPENING = {
-  goal: 'Tell me what you want to achieve. I’ll ask how much time you have for each workout, then write a detailed goal and a training plan.',
-  plan: 'Tell me what you want to achieve. I’ll ask how much time you have for each workout, then write a detailed goal and a training plan.',
+  goal: 'Tell me what you want to achieve. I’ll ask how much time you have for each workout, then write a one-line goal and a training plan.',
+  plan: 'Tell me what you want to achieve. I’ll ask how much time you have for each workout, then write a one-line goal and a training plan.',
   workout: 'Tell me what kind of session you want and how much time you have. I can build a workout. You can save it or ask for a change.',
 } as const;
 
@@ -181,6 +181,25 @@ function CoachThread({
   const [acceptError, setAcceptError] = useState<string | null>(null);
   const [savingWorkout, setSavingWorkout] = useState(false);
   const [saveWorkoutError, setSaveWorkoutError] = useState<string | null>(null);
+  const [acceptedPlan, setAcceptedPlan] = useState<PlanState | null>(null);
+
+  useEffect(() => {
+    if (intent === 'workout') return;
+    const userId = currentUserId();
+    if (!userId) return;
+    let active = true;
+    void accountApi
+      .getPlan(userId)
+      .then((reply) => {
+        if (active) setAcceptedPlan(reply.plan?.accepted ? reply.plan : null);
+      })
+      .catch(() => {
+        if (active) setAcceptedPlan(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [intent]);
 
   const fill = (text: string) => {
     aui.composer.setText(text);
@@ -307,6 +326,32 @@ function CoachThread({
               <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
                 Or type your own answer below.
               </Text>
+            ) : null}
+          </View>
+        ) : null}
+        {acceptedPlan && !proposedPlan && !running ? (
+          <View
+            style={[
+              styles.question,
+              { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+            ]}>
+            <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+              Current plan
+            </Text>
+            <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+              {oneLineGoal(acceptedPlan.goal)}
+            </Text>
+            {acceptedPlan.trainingPlan ? (
+              <>
+                <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                  Training plan
+                </Text>
+                <ScrollView style={styles.planScroll} contentContainerStyle={styles.planContent} nestedScrollEnabled>
+                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                    {acceptedPlan.trainingPlan}
+                  </Text>
+                </ScrollView>
+              </>
             ) : null}
           </View>
         ) : null}

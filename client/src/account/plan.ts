@@ -39,6 +39,19 @@ export function nextPlanSession(plan: PlanState | null): PlanSession | null {
   return plan.sessions[plan.nextIndex] ?? null;
 }
 
+/**
+ * One line for Home. Saved goal text is left unchanged.
+ * Older detailed goals used a Target line, then Fitness, Technique, and Progress.
+ */
+export function oneLineGoal(goal: string): string {
+  const text = goal.replace(/\r\n/g, '\n').trim();
+  if (!text) return '';
+  const labeled = /^Target:\s*([^\n]+)/im.exec(text);
+  const source = (labeled?.[1] ?? text.split('\n').map((line) => line.trim()).find(Boolean) ?? text).trim();
+  const sentence = source.match(/^.*?(?:(?<!\d)[.!?](?!\d)|$)/)?.[0]?.trim() ?? source;
+  return sentence && sentence.length < source.length ? sentence : source;
+}
+
 /** Sessions after the next one, for the Home plan card. */
 export function laterPlanSessions(plan: PlanState | null, count = 2): PlanSession[] {
   if (!plan?.accepted) return [];

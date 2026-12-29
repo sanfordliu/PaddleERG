@@ -8,6 +8,7 @@ import { Notice } from '@/src/components/Notice';
 import { BaselineSummary } from '@/src/components/coach/BaselinePanel';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
 import { TargetRow } from '@/src/components/settings/TargetRow';
+import { oneLineGoal } from '@/src/account/plan';
 import { TARGET_METRIC_IDS, type TargetMetricId } from '@/src/metrics/bands';
 import { useAthleteStore } from '@/src/store/athleteStore';
 import { useStravaStore } from '@/src/store/stravaStore';
@@ -46,7 +47,7 @@ export function TargetsSection({ onCreatePlan }: { onCreatePlan?: () => void }) 
           {derived ? (
             <>
               <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
-                Goal: {derived.goal}
+                Goal: {oneLineGoal(derived.goal)}
               </Text>
               {derived.session ? (
                 <Text variant="bodyMedium" style={muted}>

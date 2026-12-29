@@ -503,7 +503,7 @@ export async function takeChatTurn(userId: string, body: ChatBody) {
               throw new AccountError(
                 400,
                 'invalid_request',
-                'trainingPlan is required. Write a detailed coaching goal in goal and an overview of the training phases in trainingPlan.'
+                'trainingPlan is required. Write a one-line goal in goal and the longer training plan in trainingPlan.'
               );
             }
             const phases = decode(planInput.phases);
