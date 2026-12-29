@@ -25,7 +25,7 @@ export default function CoachScreen() {
     intent === 'workout'
       ? 'Create workout with AI'
       : planMode === 'new'
-        ? 'New plan'
+        ? 'Create Plan with AI'
         : planMode === 'edit'
           ? 'Edit plan'
           : intent === 'plan'
