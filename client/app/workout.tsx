@@ -29,6 +29,7 @@ import {
   showHrReconnect,
   workoutSessionOpen,
 } from '@/src/workouts/deviceReconnect';
+import { workoutNeedsErg } from '@/src/workouts/startRequirement';
 
 export default function LiveWorkoutScreen() {
   const theme = useTheme();
@@ -121,7 +122,10 @@ export default function LiveWorkoutScreen() {
   const sessionOpen = workoutSessionOpen(phase, leadIn != null);
   const ergReconnect = showErgReconnect(connection, sessionOpen);
   const hrReconnect = showHrReconnect(hrConnection, hrDevice, sessionOpen);
-  const resumeAllowed = canResumeWorkout(connection);
+  const resumeAllowed = canResumeWorkout(
+    connection,
+    workoutNeedsErg(intervalRun?.workout ?? null)
+  );
 
   return (
     <SafeAreaView

@@ -19,6 +19,20 @@ afterEach(async () => {
 });
 
 describe('ActionTile', () => {
+  test('shows a start notice on the tile', async () => {
+    await renderTile(
+      <ActionTile
+        title="4 × 500 m"
+        lines={['4 × 500 m, 1:30 rest', '2,000 m paddling']}
+        notice="ERG required"
+        start={{ onPress: () => undefined, canStart: false }}
+      />
+    );
+    expect(screen.getByLabelText('ERG required')).toBeTruthy();
+    expect(screen.getByText('ERG required')).toBeTruthy();
+    expect(screen.getByLabelText('Start 4 × 500 m')).toBeDisabled();
+  });
+
   test('starts only from play, and play stays disabled until the erg can start', async () => {
     const onStart = jest.fn();
     await renderTile(

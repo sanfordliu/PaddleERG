@@ -16,9 +16,9 @@ import {
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { useAccountStore } from '@/src/account/accountStore';
 import { useHistoryStore } from '@/src/account/historyStore';
+import { ActionTile } from '@/src/components/ActionTile';
 import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
-import { StartBlocked } from '@/src/components/workouts/StartBlocked';
 import { resolveMaxHr } from '@/src/metrics/bandDefaults';
 import { currentUserId, useAuthStore } from '@/src/store/authStore';
 import { useAthleteStore } from '@/src/store/athleteStore';
@@ -74,7 +74,7 @@ export default function TodayWorkoutScreen() {
   const profile = useAthleteStore((s) => s.profile);
   const hrZones = useAthleteStore((s) => s.hrZones);
   const measured = useTrainingStore((s) => s.bands.maxHr ?? null);
-  const { blocked, start } = useStartWorkout();
+  const { sessionBlocked, blockFor, noticeFor, start } = useStartWorkout();
 
   const [feeling, setFeeling] = useState<Feeling>('good');
   const [otherTraining, setOtherTraining] = useState<OtherTraining>('none');
@@ -323,16 +323,18 @@ export default function TodayWorkoutScreen() {
         {step === 'choice' && current ? (
           <>
             {notice ? <Notice message={notice} /> : null}
-            <Text variant="titleMedium">{current.workout.name}</Text>
-            <Text variant="bodyMedium">{workoutDescription(current.workout)}</Text>
-            <Text variant="bodySmall" style={muted}>
-              {totalsLabel(current.workout)}
-            </Text>
+            <ActionTile
+              title={current.workout.name}
+              lines={[workoutDescription(current.workout), totalsLabel(current.workout)]}
+              notice={noticeFor(current.workout)}
+            />
             {reason ? <Text variant="bodyLarge">{reason}</Text> : null}
-            <StartBlocked reason={blocked} />
+            {sessionBlocked ? (
+              <Notice message="Finish and close the current workout before starting another." />
+            ) : null}
             <Button
               mode="contained"
-              disabled={blocked != null}
+              disabled={blockFor(current.workout) != null}
               onPress={() => start(current.workout)}>
               Start
             </Button>

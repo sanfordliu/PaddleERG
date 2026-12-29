@@ -1,9 +1,6 @@
 import type { BleDeviceInfo, ConnectionState } from '@/src/ble/types';
 import type { WorkoutPhase } from '@/src/store/workoutSession';
 
-/** Shown on Home while start stays off. */
-export const ERG_START_NOTICE = 'A workout cannot start until the erg is connected.';
-
 export const HR_DROP_NOTICE =
   'Heart-rate monitor disconnected. Reconnect it to keep using the strap.';
 
@@ -30,6 +27,6 @@ export function showHrReconnect(
   );
 }
 
-export function canResumeWorkout(connection: ConnectionState): boolean {
-  return connection === 'connected';
+export function canResumeWorkout(connection: ConnectionState, needsErg = true): boolean {
+  return !needsErg || connection === 'connected';
 }

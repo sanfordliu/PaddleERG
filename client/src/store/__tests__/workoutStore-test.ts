@@ -114,16 +114,16 @@ describe('workoutStore pause / finish / save / discard', () => {
     expect(useWorkoutStore.getState().samples).toHaveLength(1);
   });
 
-  test('resumeWorkout stays paused while the erg is disconnected', () => {
+  test('free paddle can resume while the erg is disconnected', () => {
     useWorkoutStore.getState().startWorkout();
     jest.advanceTimersByTime(4000);
     useWorkoutStore.getState().pauseWorkout();
     useWorkoutStore.setState({ connection: 'disconnected' });
 
     useWorkoutStore.getState().resumeWorkout();
-    expect(useWorkoutStore.getState().phase).toBe('paused');
+    expect(useWorkoutStore.getState().phase).toBe('active');
     jest.advanceTimersByTime(2000);
-    expect(useWorkoutStore.getState().metrics.elapsedSeconds).toBe(4);
+    expect(useWorkoutStore.getState().metrics.elapsedSeconds).toBe(6);
   });
 
   test('resumeWorkout continues elapsed time from the paused value', () => {
