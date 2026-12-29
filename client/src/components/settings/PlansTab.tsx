@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
-import { Pressable, StyleSheet, View } from 'react-native';
+import { StyleSheet, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
-import { Button, Switch, Text, TextInput, useTheme } from 'react-native-paper';
+import { Button, Text, useTheme } from 'react-native-paper';
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { useAccountStore } from '@/src/account/accountStore';
 import { oneLineGoal, type PlanState } from '@/src/account/plan';
 import { Notice } from '@/src/components/Notice';
+import { ActionTile } from '@/src/components/ActionTile';
 import { useCoachingAiGate } from '@/src/components/coach/useCoachingAiGate';
 import { CoachingDisclaimerModal } from '@/src/components/settings/CoachingDisclaimerModal';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
@@ -26,7 +27,7 @@ function progressLabel(plan: SavedPlan): string {
   return `Session ${plan.nextIndex + 1} of ${plan.sessionCount}`;
 }
 
-/** Saved plans, the active goal, the longer training plan, targets, and hidden AI consent. */
+/** Saved plans, each with its own goal, targets, and hidden AI consent. */
 export function PlansTab() {
   const theme = useTheme();
   const focused = useIsFocused();
@@ -36,11 +37,7 @@ export function PlansTab() {
   const live = useAccountStore((s) => s.live);
   const gate = useCoachingAiGate();
   const sessionOpen = useWorkoutStore((s) => workoutSessionOpen(s.phase, s.leadIn != null));
-  const [text, setText] = useState('');
-  const [trainingPlan, setTrainingPlan] = useState<string | null>(null);
-  const [version, setVersion] = useState<number | null>(null);
   const [available, setAvailable] = useState(false);
-  const [consent, setConsent] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [plans, setPlans] = useState<SavedPlan[]>([]);
@@ -55,16 +52,8 @@ export function PlansTab() {
 
   const load = async () => {
     if (!userId || !live) return;
-    const [state, planReply, listed] = await Promise.all([
-      accountApi.getGoals(userId),
-      accountApi.getPlan(userId),
-      accountApi.listPlans(userId),
-    ]);
-    setText(state.text ?? '');
-    setTrainingPlan(planReply.plan?.accepted ? planReply.plan.trainingPlan?.trim() || null : null);
-    setVersion(state.textVersion);
+    const [state, listed] = await Promise.all([accountApi.getGoals(userId), accountApi.listPlans(userId)]);
     setAvailable(state.ai.available);
-    setConsent(state.ai.consent);
     setPlans(listed.plans);
     const id = selectedId.current;
     if (!id) return;
@@ -81,17 +70,9 @@ export function PlansTab() {
     void (async () => {
       if (!focused || !userId || !live) return;
       try {
-        const [state, planReply, listed] = await Promise.all([
-          accountApi.getGoals(userId),
-          accountApi.getPlan(userId),
-          accountApi.listPlans(userId),
-        ]);
+        const [state, listed] = await Promise.all([accountApi.getGoals(userId), accountApi.listPlans(userId)]);
         if (!active) return;
-        setText(state.text ?? '');
-        setTrainingPlan(planReply.plan?.accepted ? planReply.plan.trainingPlan?.trim() || null : null);
-        setVersion(state.textVersion);
         setAvailable(state.ai.available);
-        setConsent(state.ai.consent);
         setPlans(listed.plans);
         const id = selectedId.current;
         if (!id) return;
@@ -121,15 +102,6 @@ export function PlansTab() {
       setBusy(false);
     }
   };
-
-  const save = () =>
-    run(async () => {
-      if (!userId) return;
-      const saved = await accountApi.putGoals(userId, { text, version });
-      setText(saved.text ?? text);
-      setVersion(saved.version);
-      await load();
-    });
 
   const openPlan = (id: string) =>
     run(async () => {
@@ -166,11 +138,15 @@ export function PlansTab() {
       await load();
     });
 
+  const editPlan = (id: string) => {
+    gate.request('plan', { planMode: 'edit', planId: id });
+  };
+
   return (
     <View>
       <SettingsSection
         title="Your plans"
-        hint="One plan runs at a time. Home shows that plan. Other saved plans keep their progress.">
+        hint="One plan runs at a time. Home shows that plan. Each plan keeps its own goal and progress.">
         {!live ? (
           <Notice message="Account storage is not set up, so plans cannot be saved yet." />
         ) : !userId ? (
@@ -188,55 +164,41 @@ export function PlansTab() {
                 icon="flag-outline"
                 onPress={() => gate.request('plan', { planMode: 'new' })}
                 disabled={busy || gate.busy || plans.length >= 8}>
-                New plan
+                Create Plan with AI
               </Button>
             ) : null}
             {plans.length === 0 ? (
               <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                No saved plans yet. Start a plan to set a goal and workouts with AI.
+                No saved plans yet. Create a plan with AI to set a goal and workouts.
               </Text>
             ) : null}
-            {plans.map((plan) => (
-              <View
-                key={plan.id}
-                style={[
-                  styles.planRow,
-                  {
-                    backgroundColor: plan.active ? theme.colors.primaryContainer : theme.colors.surface,
-                    borderColor: plan.active ? theme.colors.primary : theme.colors.outlineVariant,
-                  },
-                ]}>
-                <Pressable
+            {plans.map((plan) => {
+              const title = oneLineGoal(plan.goal);
+              return (
+                <ActionTile
+                  key={plan.id}
+                  title={title}
+                  lines={[`${progressLabel(plan)}${plan.weeks ? ` · ${plan.weeks} weeks` : ''}`]}
+                  badge={plan.active ? 'Active' : undefined}
+                  highlight={plan.active}
                   onPress={() => void openPlan(plan.id)}
-                  accessibilityRole="button"
-                  accessibilityLabel={oneLineGoal(plan.goal)}>
-                  <View style={styles.rowTop}>
-                    {plan.active ? (
-                      <Text variant="labelSmall" style={[styles.badge, { color: theme.colors.onPrimary, backgroundColor: theme.colors.primary }]}>
-                        Active
-                      </Text>
-                    ) : null}
-                    <Text variant="titleSmall" style={[styles.rowTitle, { color: theme.colors.onSurface }]}>
-                      {oneLineGoal(plan.goal)}
-                    </Text>
-                  </View>
-                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                    {progressLabel(plan)}
-                    {plan.weeks ? ` · ${plan.weeks} weeks` : ''}
-                  </Text>
-                </Pressable>
-                {!plan.active ? (
-                  <Button
-                    mode="text"
-                    compact
-                    onPress={() => void choosePlan(plan.id)}
-                    disabled={busy}
-                    style={styles.use}>
-                    Use this plan
-                  </Button>
-                ) : null}
-              </View>
-            ))}
+                  pressLabel={title}
+                  onEdit={available ? () => editPlan(plan.id) : undefined}
+                  editDisabled={busy || gate.busy}
+                  onDelete={() => setPendingDelete(plan)}
+                  deleteDisabled={busy}
+                  activate={
+                    plan.active
+                      ? undefined
+                      : {
+                          label: 'Use this plan',
+                          onPress: () => void choosePlan(plan.id),
+                          disabled: busy,
+                        }
+                  }
+                />
+              );
+            })}
           </View>
         ) : null}
       </SettingsSection>
@@ -264,7 +226,7 @@ export function PlansTab() {
             {available ? (
               <Button
                 mode="contained-tonal"
-                onPress={() => selected.id && gate.request('plan', { planMode: 'edit', planId: selected.id })}
+                onPress={() => selected.id && editPlan(selected.id)}
                 disabled={busy || gate.busy}>
                 Edit with AI
               </Button>
@@ -297,53 +259,7 @@ export function PlansTab() {
             ) : null}
           </View>
         </SettingsSection>
-      ) : (
-        <SettingsSection
-          title="Goal"
-          hint="This is the running plan’s goal. You can edit it here. The longer training plan stays below.">
-          {userId && live ? (
-            <View style={styles.block}>
-              {available ? (
-                <Button
-                  mode="contained-tonal"
-                  icon="flag-outline"
-                  onPress={() => gate.request('goal')}
-                  disabled={busy || gate.busy}>
-                  Set goal with AI
-                </Button>
-              ) : null}
-              <TextInput
-                mode="outlined"
-                label="Your goal"
-                value={text}
-                onChangeText={setText}
-                multiline
-                accessibilityLabel="Your goal"
-              />
-              <Button mode="contained" onPress={() => void save()} disabled={busy}>
-                Save goal
-              </Button>
-              {trainingPlan ? (
-                <View style={styles.plan}>
-                  <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
-                    Training plan
-                  </Text>
-                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
-                    {trainingPlan}
-                  </Text>
-                </View>
-              ) : null}
-              <View
-                accessibilityElementsHidden
-                importantForAccessibility="no-hide-descendants"
-                pointerEvents="none"
-                style={styles.hidden}>
-                <Switch value={consent} disabled accessibilityLabel="Use AI for coaching" />
-              </View>
-            </View>
-          ) : null}
-        </SettingsSection>
-      )}
+      ) : null}
 
       <View style={styles.review}>
         <BaselineReview />
@@ -380,29 +296,6 @@ export function PlansTab() {
 
 const styles = StyleSheet.create({
   block: { gap: space.md, marginHorizontal: space.md },
-  plan: { gap: space.xs },
   review: { marginHorizontal: space.md },
-  planRow: {
-    borderWidth: 1,
-    borderRadius: 12,
-    padding: space.md,
-    gap: space.xs,
-  },
-  rowTop: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
-  rowTitle: { flex: 1, fontWeight: '700' },
-  badge: {
-    overflow: 'hidden',
-    borderRadius: 10,
-    paddingHorizontal: 7,
-    paddingVertical: 2,
-    fontWeight: '700',
-  },
   use: { alignSelf: 'flex-start' },
-  hidden: {
-    display: 'none',
-    height: 0,
-    width: 0,
-    overflow: 'hidden',
-    opacity: 0,
-  },
 });
