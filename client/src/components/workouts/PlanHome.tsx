@@ -8,7 +8,7 @@ import { PlanWorkoutTile } from '@/src/components/workouts/WorkoutCard';
 import { useAccountStore } from '@/src/account/accountStore';
 import { accountApi } from '@/src/account/api';
 import { useCoachingCache } from '@/src/account/coachingCache';
-import { laterPlanSessions, nextPlanSession, type PlanState } from '@/src/account/plan';
+import { laterPlanSessions, nextPlanSession, oneLineGoal, type PlanState } from '@/src/account/plan';
 import { formatPace } from '@/src/metrics/catalog';
 import { selectAuthUserId, useAuthStore } from '@/src/store/authStore';
 import { space } from '@/src/theme';
@@ -70,7 +70,7 @@ export function PlanHome() {
               Goal
             </Text>
             <Text variant="headlineSmall" style={[styles.goalText, { color: theme.colors.onSurface }]}>
-              {visiblePlan.goal}
+              {oneLineGoal(visiblePlan.goal)}
             </Text>
           </View>
           <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>

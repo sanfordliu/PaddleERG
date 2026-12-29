@@ -2,6 +2,7 @@ import { usePlanFollow } from '../planFollow';
 import {
   laterPlanSessions,
   nextPlanSession,
+  oneLineGoal,
   planSessionPace,
   previousPlanWorkout,
   type PlanState,
@@ -34,6 +35,29 @@ test('the next plan session is the one at nextIndex', () => {
   expect(nextPlanSession(plan)?.id).toBe('plansession1');
   expect(nextPlanSession({ ...plan, nextIndex: 1 })).toBeNull();
   expect(nextPlanSession({ ...plan, accepted: false })).toBeNull();
+});
+
+test('Home shows a one-line goal without rewriting a longer saved goal', () => {
+  expect(oneLineGoal('Paddle 500 m in 2:00 or less within 8 weeks.')).toBe(
+    'Paddle 500 m in 2:00 or less within 8 weeks.'
+  );
+  expect(oneLineGoal('Paddle 2.5 km this summer')).toBe('Paddle 2.5 km this summer');
+  expect(
+    oneLineGoal(
+      [
+        'Target: Paddle 500m on the PaddleERG in 2 minutes or less within 8 weeks',
+        'Fitness: You need aerobic endurance.',
+        'Technique and pacing: Start connected.',
+        'Progress: Checkpoints at 4 weeks and 8 weeks.',
+      ].join('\n\n')
+    )
+  ).toBe('Paddle 500m on the PaddleERG in 2 minutes or less within 8 weeks');
+  expect(
+    oneLineGoal(
+      'Achieve a 500m distance on the PaddleERG in 2 minutes. Develop aerobic capacity over 12 weeks, with checkpoints at 4 weeks and 8 weeks.'
+    )
+  ).toBe('Achieve a 500m distance on the PaddleERG in 2 minutes.');
+  expect(oneLineGoal('')).toBe('');
 });
 
 test('later plan sessions follow the next workout', () => {

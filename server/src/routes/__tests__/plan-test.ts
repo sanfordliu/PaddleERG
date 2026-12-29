@@ -640,7 +640,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     expect(requests[0].messages.at(-1)).toEqual(messages.at(-1));
   });
   test.each(['plan', 'goal'] as const)(
-    '%s chat saves a detailed goal and fills different available times',
+    '%s chat saves a one-line goal and fills different available times',
     async (intent) => {
       const user = await consentedUser();
       const goal =
@@ -925,12 +925,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
               id: 'goal',
               name: 'write_training_goal',
               input: {
-                goal: {
-                  objective: 'Paddle 500 m in two minutes within four weeks.',
-                  fitness: 'Build aerobic endurance.',
-                  technique: 'Start with a clean catch and finish each stroke.',
-                  progress: 'Compare retests with the baseline.',
-                },
+                goal: 'Paddle 500 m in two minutes within four weeks.',
                 trainingPlan: 'Build a base for two weeks, then develop endurance for two weeks.',
                 availableMinutes: 20,
                 daysPerWeek: 2,
@@ -995,14 +990,7 @@ const endpoint = process.env.DATA_TEST_ENDPOINT;
     const first = await send('500 m in 2 minutes. Two times a week, 20 minutes each.');
     const proposed = first.body.proposedPlan;
     expect(proposed).toMatchObject({ weeks: 4, daysPerWeek: 2, sessionCount: 8 });
-    expect(proposed.goal).toBe(
-      [
-        'Target: Paddle 500 m in two minutes within four weeks.',
-        'Fitness: Build aerobic endurance.',
-        'Technique and pacing: Start with a clean catch and finish each stroke.',
-        'Progress: Compare retests with the baseline.',
-      ].join('\n\n')
-    );
+    expect(proposed.goal).toBe('Paddle 500 m in two minutes within four weeks.');
     expect(proposed.sessions[0].workout.coaching.test).toBe('standard');
     for (const session of proposed.sessions) expect(workoutTotals(session.workout).seconds).toBe(1200);
     // A small correction extends the main set and keeps the warm-up and cool-down.

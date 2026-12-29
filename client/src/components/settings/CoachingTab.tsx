@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { useIsFocused } from 'expo-router';
-import { Button, Switch, TextInput } from 'react-native-paper';
+import { Button, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import { AccountRequestError, accountApi } from '@/src/account/api';
 import { useAccountStore } from '@/src/account/accountStore';
 import { Notice } from '@/src/components/Notice';
@@ -13,8 +13,9 @@ import { TargetsSection } from '@/src/components/settings/TargetsSection';
 import { BaselineReview } from '@/src/components/coach/BaselinePanel';
 import { space } from '@/src/theme';
 
-/** Free-form goal, targets derived from the goal and plan, and hidden AI consent. */
+/** Free-form goal, the accepted training plan, targets, and hidden AI consent. */
 export function CoachingTab() {
+  const theme = useTheme();
   const focused = useIsFocused();
   useAuthStore((s) => s.sessionUser);
   useAuthStore((s) => s.tokens);
@@ -22,6 +23,7 @@ export function CoachingTab() {
   const live = useAccountStore((s) => s.live);
   const gate = useCoachingAiGate();
   const [text, setText] = useState('');
+  const [trainingPlan, setTrainingPlan] = useState<string | null>(null);
   const [version, setVersion] = useState<number | null>(null);
   const [available, setAvailable] = useState(false);
   /** Stored Coaching AI consent. Hidden on this screen; still loaded and kept. */
@@ -31,8 +33,9 @@ export function CoachingTab() {
 
   const load = async () => {
     if (!userId || !live) return;
-    const state = await accountApi.getGoals(userId);
+    const [state, planReply] = await Promise.all([accountApi.getGoals(userId), accountApi.getPlan(userId)]);
     setText(state.text ?? '');
+    setTrainingPlan(planReply.plan?.accepted ? planReply.plan.trainingPlan?.trim() || null : null);
     setVersion(state.textVersion);
     setAvailable(state.ai.available);
     setConsent(state.ai.consent);
@@ -43,9 +46,10 @@ export function CoachingTab() {
     void (async () => {
       if (!focused || !userId || !live) return;
       try {
-        const state = await accountApi.getGoals(userId);
+        const [state, planReply] = await Promise.all([accountApi.getGoals(userId), accountApi.getPlan(userId)]);
         if (!active) return;
         setText(state.text ?? '');
+        setTrainingPlan(planReply.plan?.accepted ? planReply.plan.trainingPlan?.trim() || null : null);
         setVersion(state.textVersion);
         setAvailable(state.ai.available);
         setConsent(state.ai.consent);
@@ -83,7 +87,7 @@ export function CoachingTab() {
     <View>
       <SettingsSection
         title="Goal"
-        hint="Tell the coach what you want to achieve to get a detailed goal and a training plan. You can also edit your goal here.">
+        hint="Tell the coach what you want to achieve to get a one-line goal and a training plan. You can also edit your goal here.">
         {!live ? (
           <Notice message="Account storage is not set up, so goals cannot be saved yet." />
         ) : !userId ? (
@@ -115,6 +119,16 @@ export function CoachingTab() {
             <Button mode="contained" onPress={() => void save()} disabled={busy}>
               Save goal
             </Button>
+            {trainingPlan ? (
+              <View style={styles.plan}>
+                <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
+                  Training plan
+                </Text>
+                <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                  {trainingPlan}
+                </Text>
+              </View>
+            ) : null}
             <View
               accessibilityElementsHidden
               importantForAccessibility="no-hide-descendants"
@@ -150,6 +164,7 @@ export function CoachingTab() {
 
 const styles = StyleSheet.create({
   block: { gap: space.md, marginHorizontal: space.md },
+  plan: { gap: space.xs },
   review: { marginHorizontal: space.md },
   hidden: {
     display: 'none',
