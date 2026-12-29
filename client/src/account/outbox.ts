@@ -18,7 +18,7 @@ const DB_NAME = 'paddleerg-outbox';
 const STORE = 'workouts';
 const KEY_PREFIX = 'paddleerg-outbox:';
 
-const web = Platform.OS === 'web';
+const isWeb = () => Platform.OS === 'web';
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -61,7 +61,7 @@ const fallback = {
 
 /** Rejects when the device could not store it. */
 export async function putEntry(entry: OutboxEntry): Promise<void> {
-  if (!web) return fallback.put(entry);
+  if (!isWeb()) return fallback.put(entry);
   try {
     await inDb('readwrite', (store) => store.put(entry));
   } catch {
@@ -76,7 +76,7 @@ export async function putEntry(entry: OutboxEntry): Promise<void> {
 export async function getEntry(id: string): Promise<OutboxEntry | null> {
   // A copy here is the newest one, because storing it in IndexedDB removes it.
   const stored = await fallback.get(id);
-  if (stored || !web) return stored;
+  if (stored || !isWeb()) return stored;
   let entry: OutboxEntry | null = null;
   await inDb('readonly', (store) => {
     const get = store.get(id);
@@ -86,9 +86,9 @@ export async function getEntry(id: string): Promise<OutboxEntry | null> {
 }
 
 export async function removeEntry(id: string): Promise<void> {
-  const inFallback = !web || (await fallback.get(id)) !== null;
+  const inFallback = !isWeb() || (await fallback.get(id)) !== null;
   await fallback.remove(id);
-  if (!web) return;
+  if (!isWeb()) return;
   try {
     await inDb('readwrite', (store) => store.delete(id));
   } catch (e) {
@@ -99,7 +99,7 @@ export async function removeEntry(id: string): Promise<void> {
 /** Reads one entry at a time, so many workouts and their samples are never in memory together. */
 export async function mapEntries<T>(map: (entry: OutboxEntry) => T): Promise<T[]> {
   const out = new Map<string, T>();
-  if (web) {
+  if (isWeb()) {
     try {
       await inDb('readonly', (store) => {
         const cursor = store.openCursor();

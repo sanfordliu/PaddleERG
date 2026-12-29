@@ -1,4 +1,5 @@
 import {
+  CognitoError,
   completePasskeySignIn,
   completeWebAuthnRegistration,
   confirmEmailOtp,
@@ -243,4 +244,76 @@ describe('cognito idp client', () => {
       CredentialId: 'cred-1',
     });
   });
+
+  test('maps Cognito failures without a type, Message text, or token fields', async () => {
+    expect(new CognitoError('plain')).toMatchObject({ status: 400, code: 'CognitoError' });
+
+    fetchMock.mockResolvedValueOnce({
+      ok: false,
+      status: 503,
+      json: async () => {
+        throw new Error('not json');
+      },
+    });
+    await expect(signInWithPassword('a@b.c', 'bad')).rejects.toMatchObject({
+      status: 502,
+      code: 'CognitoError',
+      message: 'Cognito InitiateAuth failed',
+    });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ Message: 'Nope' }, 400));
+    await expect(signInWithPassword('a@b.c', 'bad')).rejects.toMatchObject({
+      status: 400,
+      message: 'Nope',
+    });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({ AuthenticationResult: { AccessToken: 'a' } }));
+    await expect(signInWithPassword('a@b.c', 'Abcdefg1')).rejects.toMatchObject({
+      code: 'InvalidTokenResponse',
+    });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await expect(signInWithPassword('a@b.c', 'Abcdefg1')).rejects.toMatchObject({
+      code: 'UnexpectedAuthResponse',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ ChallengeName: 'EMAIL_OTP', Session: 'sess' })
+    );
+    await expect(startEmailOtp('a@b.c')).resolves.toMatchObject({
+      kind: 'challenge',
+      challenge: { challengeParameters: {} },
+    });
+
+    const idToken = `h.${Buffer.from(JSON.stringify({ email: 'a@b.c', sub: 's' })).toString('base64url')}.s`;
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({ AuthenticationResult: { AccessToken: 'a', IdToken: idToken } })
+    );
+    const outcome = await signInWithPassword('a@b.c', 'Abcdefg1');
+    expect(outcome.kind).toBe('tokens');
+    if (outcome.kind === 'tokens') expect(outcome.tokens.refreshToken).toBe('');
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await expect(refreshTokens('r', 'a@b.c')).rejects.toMatchObject({ code: 'InvalidTokenResponse' });
+
+    fetchMock.mockResolvedValueOnce(jsonResponse({}));
+    await expect(startWebAuthnRegistration('access')).rejects.toMatchObject({
+      code: 'InvalidPasskeyOptions',
+    });
+
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        Credentials: [{ FriendlyCredentialName: '  ' }, { CredentialId: '  ok  ', FriendlyCredentialName: '  ' }],
+      })
+    );
+    await expect(listWebAuthnCredentials('access')).resolves.toEqual([
+      {
+        credentialId: 'ok',
+        friendlyName: null,
+        createdAt: null,
+        authenticatorAttachment: null,
+      },
+    ]);
+  });
 });
+

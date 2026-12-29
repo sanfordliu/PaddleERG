@@ -14,6 +14,8 @@ module.exports = {
     'src/cognito/**/*.ts',
     'src/routes/**/*.ts',
     'src/mcp/**/*.ts',
+    'src/auth/**/*.ts',
+    'src/http/**/*.ts',
     'src/app.ts',
     '!**/__tests__/**',
     // store.ts needs DynamoDB Local (CI + deploy set DATA_TEST_ENDPOINT).
@@ -23,10 +25,10 @@ module.exports = {
   coverageReporters: ['text', 'lcov'],
   coverageThreshold: {
     global: {
-      branches: 60,
-      functions: 60,
-      lines: 60,
-      statements: 60,
+      branches: 80,
+      functions: 80,
+      lines: 80,
+      statements: 80,
     },
     './src/strava/': {
       branches: 80,

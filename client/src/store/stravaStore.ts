@@ -13,6 +13,7 @@ import {
   type StravaTokens,
 } from '@/src/strava/api';
 import { apiUrl } from '@/src/strava/config';
+import { beginStravaOAuthState } from '@/src/strava/callback';
 import {
   STRAVA_SPORT_OPTIONS,
   stravaAuthorizeUrl,
@@ -22,17 +23,16 @@ import { buildTcx } from '@/src/strava/tcx';
 import type { LiveMetrics, WorkoutSample } from '@/src/ble/types';
 
 const TOKEN_KEY = 'paddleerg-strava-tokens';
-const STATE_KEY = 'paddleerg-strava-state';
 const SPORT_KEY = 'paddleerg-sport-type';
 const DEFAULT_SPORT: StravaSportType = 'StandUpPaddling';
-const web = Platform.OS === 'web';
+const isWeb = () => Platform.OS === 'web';
 
 function isSportType(value: unknown): value is StravaSportType {
   return STRAVA_SPORT_OPTIONS.some((s) => s.value === value);
 }
 
 async function saveTokens(tokens: StravaTokens | null) {
-  if (web && useAccountStore.getState().live) {
+  if (isWeb() && useAccountStore.getState().live) {
     if (!tokens) return;
     return;
   }
@@ -60,7 +60,7 @@ async function loadTokens(): Promise<StravaTokens | null> {
 }
 
 async function saveSportType(sport: StravaSportType) {
-  if (web && useAccountStore.getState().live) return;
+  if (isWeb() && useAccountStore.getState().live) return;
   if (Platform.OS === 'web') {
     localStorage.setItem(SPORT_KEY, sport);
     return;
@@ -141,7 +141,7 @@ export const useStravaStore = create<StravaState>((set, get) => ({
     const [tokens, sportType] = await Promise.all([loadTokens(), loadSportType()]);
     let serverConnected = false;
     const user = currentUserId();
-    if (web && user && useAccountStore.getState().live) {
+    if (isWeb() && user && useAccountStore.getState().live) {
       try {
         const status = await accountApi.getStrava(user);
         serverConnected = status.connected;
@@ -165,16 +165,14 @@ export const useStravaStore = create<StravaState>((set, get) => ({
   },
 
   beginOAuth() {
-    const state = Math.random().toString(36).slice(2);
-    if (Platform.OS === 'web') sessionStorage.setItem(STATE_KEY, state);
-    return stravaAuthorizeUrl(state);
+    return stravaAuthorizeUrl(beginStravaOAuthState());
   },
 
   async completeOAuthSession(sid) {
     try {
       set({ status: 'Finishing Strava connection…' });
       const user = currentUserId();
-      if (web && user && useAccountStore.getState().live) {
+      if (isWeb() && user && useAccountStore.getState().live) {
         await importStravaSession(sid);
         await saveTokens(null);
         set({ tokens: null, serverConnected: true, status: 'Connected to Strava' });
@@ -200,7 +198,7 @@ export const useStravaStore = create<StravaState>((set, get) => ({
         await useAccountStore.getState().check();
       }
       const user = currentUserId();
-      if (!(web && user && useAccountStore.getState().live)) {
+      if (!(isWeb() && user && useAccountStore.getState().live)) {
         throw new Error('Sign in before connecting Strava');
       }
       const status = await accountApi.getStrava(user);
@@ -218,7 +216,7 @@ export const useStravaStore = create<StravaState>((set, get) => ({
 
   async logout() {
     const user = currentUserId();
-    if (web && user && get().serverConnected) {
+    if (isWeb() && user && get().serverConnected) {
       try {
         await accountApi.clearStrava(user);
       } catch (e) {
@@ -255,7 +253,7 @@ export const useStravaStore = create<StravaState>((set, get) => ({
     });
 
     const user = currentUserId();
-    if (web && user && get().serverConnected) {
+    if (isWeb() && user && get().serverConnected) {
       try {
         const polled = await accountApi.uploadStrava(user, { tcx, name });
         set({

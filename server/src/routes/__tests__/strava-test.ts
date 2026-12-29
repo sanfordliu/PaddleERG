@@ -62,7 +62,8 @@ describe('strava routes', () => {
     jest.spyOn(oauth, 'exchangeAuthorizationCode').mockRejectedValue(new Error('nope'));
     const res = await request(createApp()).get('/strava/callback?code=xyz');
     expect(res.status).toBe(302);
-    expect(res.headers.location).toContain('error=nope');
+    expect(res.headers.location).toContain('error=strava_connect_failed');
+    expect(res.headers.location).not.toContain('nope');
   });
 
   test('signed-in callback saves tokens and returns without a sid', async () => {
@@ -111,11 +112,42 @@ describe('strava routes', () => {
   test('session redeem is one-time', async () => {
     const sid = createSession({ access_token: 'a', refresh_token: 'r', expires_at: 1 });
     const app = createApp();
-    const ok = await request(app).get(`/strava/session/${sid}`);
+    expect((await request(app).get(`/strava/session/${sid}`)).status).toBe(400);
+    const ok = await request(app).get(`/strava/session/${sid}`).set('x-paddleerg-native', '1');
     expect(ok.status).toBe(200);
     expect(ok.body.access_token).toBe('a');
-    const again = await request(app).get(`/strava/session/${sid}`);
+    const again = await request(app).get(`/strava/session/${sid}`).set('x-paddleerg-native', '1');
     expect(again.status).toBe(404);
+
+    const webSid = createSession({ access_token: 'a', refresh_token: 'r', expires_at: 1 });
+    const redeemed = await request(app).post(`/strava/session/${webSid}/redeem`);
+    expect(redeemed.status).toBe(200);
+    expect(redeemed.body.access_token).toBe('a');
+  });
+
+  test('session import requires a signed-in user and does not leak store errors', async () => {
+    const sid = createSession({ access_token: 'a', refresh_token: 'r', expires_at: 1 });
+    expect((await request(createApp()).post(`/strava/session/${sid}/import`)).status).toBe(503);
+
+    process.env.DATA_TABLE_NAME = 'unused';
+    configureCognito();
+    trustTestKeys();
+    const saveStravaTokens = jest.fn().mockRejectedValue(new Error('table down'));
+    jest.spyOn(accountStore, 'getAccountStore').mockReturnValue({
+      saveStravaTokens,
+    } as unknown as accountStore.AccountStore);
+    const signed = createSession({ access_token: 'a', refresh_token: 'r', expires_at: 1 });
+    const denied = await request(createApp()).post(`/strava/session/${signed}/import`);
+    expect(denied.status).toBe(401);
+    expect(denied.body.error).toBe('Sign in again to continue');
+
+    const again = createSession({ access_token: 'a', refresh_token: 'r', expires_at: 1 });
+    const failed = await request(createApp())
+      .post(`/strava/session/${again}/import`)
+      .set('Authorization', `Bearer ${token('user-1')}`);
+    expect(failed.status).toBe(500);
+    expect(failed.body.error).toBe('Could not save the Strava connection');
+    expect(JSON.stringify(failed.body)).not.toContain('table down');
   });
 
   test('token refresh validates body and proxies', async () => {
@@ -141,5 +173,6 @@ describe('strava routes', () => {
       .post('/strava/token')
       .send({ grant_type: 'refresh_token', refresh_token: 'r' });
     expect(bad.status).toBe(502);
+    expect(bad.body.error).toBe('Could not refresh the Strava connection');
   });
 });

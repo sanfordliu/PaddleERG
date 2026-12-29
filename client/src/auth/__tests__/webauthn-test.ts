@@ -1,5 +1,8 @@
 import {
+  createPasskey,
   credentialToJson,
+  getPasskey,
+  isWebAuthnAvailable,
   MISSING_PASSKEY_REQUEST_OPTIONS,
   NO_PASSKEY_ON_ACCOUNT,
   passkeyOptionsFromSignInResult,
@@ -100,5 +103,41 @@ describe('webauthn helpers', () => {
         availableChallenges: ['WEB_AUTHN', 'PASSWORD'],
       })
     ).toBe('{"challenge":"abc"}');
+  });
+
+  test('creates and reads a passkey when WebAuthn is present', async () => {
+    const credential = {
+      id: 'cred',
+      rawId: bytes('cred'),
+      type: 'public-key',
+      getClientExtensionResults: () => ({}),
+      response: {
+        clientDataJSON: bytes('client'),
+        attestationObject: bytes('attest'),
+        getTransports: () => ['internal'],
+      },
+    };
+    Object.assign(globalThis, {
+      PublicKeyCredential: function PublicKeyCredential() {},
+      navigator: {
+        credentials: {
+          create: async () => credential,
+          get: async () => ({
+            ...credential,
+            response: {
+              clientDataJSON: bytes('client'),
+              authenticatorData: bytes('auth'),
+              signature: bytes('sig'),
+              userHandle: null,
+            },
+          }),
+        },
+      },
+    });
+    expect(isWebAuthnAvailable()).toBe(true);
+    await expect(createPasskey({ challenge: 'YQ', user: { id: 'Yg', name: 'a', displayName: 'a' }, rp: { name: 'p' }, pubKeyCredParams: [] })).resolves.toMatchObject({
+      id: 'cred',
+    });
+    await expect(getPasskey({ challenge: 'YQ' })).resolves.toMatchObject({ id: 'cred' });
   });
 });

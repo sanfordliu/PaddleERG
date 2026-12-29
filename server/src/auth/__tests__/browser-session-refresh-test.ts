@@ -8,31 +8,13 @@ import {
 import { createApp } from '../../app';
 import * as idp from '../../cognito/idp';
 import { secretHash } from '../../cognito/secretHash';
-import { _clearAllBrowserSessions, createBrowserSession } from '../browserSession';
-import type { Request, Response as ExpressResponse } from 'express';
+import {
+  _clearAllBrowserSessions,
+  _storeBrowserSessionForTest,
+} from '../browserSession';
 
 const UUID = '34e81438-c061-708b-b79e-f51c55f0da59';
 const EMAIL = 'a@b.c';
-
-function mockReqRes() {
-  let setSid = '';
-  const res = {
-    cookie(_name: string, value: string) {
-      setSid = value;
-    },
-    clearCookie() {
-      setSid = '';
-    },
-    getSid: () => setSid,
-  } as unknown as ExpressResponse & { getSid: () => string };
-  const req = {
-    secure: false,
-    get() {
-      return null;
-    },
-  } as unknown as Request;
-  return { req, res };
-}
 
 function jsonResponse(body: unknown, status = 200) {
   return {
@@ -97,9 +79,8 @@ describe('browser session refresh secret hash', () => {
   }
 
   async function signedInAgent(username: string) {
-    const { req, res } = mockReqRes();
-    await createBrowserSession(req, res, expiredSessionTokens(username));
-    const sid = (res as ExpressResponse & { getSid: () => string }).getSid();
+    const sid = `sid-${username}-expired-session`;
+    _storeBrowserSessionForTest(sid, expiredSessionTokens(username), UUID, EMAIL);
     const agent = request.agent(createApp());
     agent.set('Cookie', `paddleerg_sid=${sid}`);
     return agent;

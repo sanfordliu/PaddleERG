@@ -27,7 +27,9 @@ describe('SPA static fallback', () => {
   });
 
   test('does not SPA-fallback API paths under /strava/', async () => {
-    const res = await request(createApp()).get('/strava/session/missing');
+    const res = await request(createApp())
+      .get('/strava/session/missing')
+      .set('x-paddleerg-native', '1');
     expect(res.status).toBe(404);
     expect(res.body).toEqual({ error: 'Session not found or already used' });
     expect(res.text).not.toContain('<title>spa</title>');
