@@ -54,6 +54,9 @@ const STARTERS = {
 const OPENING = {
   goal: 'Tell me what you want to achieve. I’ll ask how much time you have for each workout, then write a one-line goal and a training plan.',
   plan: 'Tell me what you want to achieve. I’ll ask how much time you have for each workout, then write a one-line goal and a training plan.',
+  newPlan:
+    'Tell me what you want to achieve. I’ll ask how much time you have for each workout, then write a one-line goal and a training plan. Your other saved plans stay as they are.',
+  editPlan: 'Tell me what to change in this plan. I’ll keep the other saved plans as they are.',
   workout: 'Tell me what kind of session you want and how much time you have. I can build a workout. You can save it or ask for a change.',
 } as const;
 
@@ -64,7 +67,15 @@ function textOf(message: { content?: readonly { type?: string; text?: string }[]
     .join('\n');
 }
 
-export function CoachChat({ intent }: { intent: ChatIntent }) {
+export function CoachChat({
+  intent,
+  planMode,
+  planId,
+}: {
+  intent: ChatIntent;
+  planMode?: 'new' | 'edit';
+  planId?: string;
+}) {
   const [question, setQuestion] = useState<ChatQuestion | null>(null);
   const [proposedPlan, setProposedPlan] = useState<PlanState | null>(null);
   const [proposedWorkout, setProposedWorkout] = useState<ProposedWorkout | null>(null);
@@ -96,7 +107,12 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
         setProposedWorkout(null);
         setWorkoutSaved(false);
         try {
-          const reply = await accountApi.chat(userId, { intent, messages: history });
+          const reply = await accountApi.chat(userId, {
+            intent,
+            messages: history,
+            ...(planMode ? { planMode } : {}),
+            ...(planId ? { planId } : {}),
+          });
           // The coach can save a new goal during the conversation.
           void accountApi.getGoals(userId).catch(() => undefined);
           if (reply.savedWorkoutIds?.length) {
@@ -122,13 +138,15 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
         }
       },
     }),
-    [intent]
+    [intent, planMode, planId]
   );
+  const opening =
+    planMode === 'new' ? OPENING.newPlan : planMode === 'edit' ? OPENING.editPlan : OPENING[intent];
   const runtime = useLocalRuntime(adapter, {
     initialMessages: [
       {
         role: 'assistant',
-        content: [{ type: 'text', text: OPENING[intent] }],
+        content: [{ type: 'text', text: opening }],
       },
     ],
   });
@@ -137,6 +155,8 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
     <AssistantRuntimeProvider runtime={runtime}>
       <CoachThread
         intent={intent}
+        planMode={planMode}
+        planId={planId}
         question={question}
         proposedPlan={proposedPlan}
         onProposedPlanChange={(plan) => {
@@ -157,6 +177,8 @@ export function CoachChat({ intent }: { intent: ChatIntent }) {
 
 function CoachThread({
   intent,
+  planMode,
+  planId,
   question,
   proposedPlan,
   onProposedPlanChange,
@@ -165,6 +187,8 @@ function CoachThread({
   onWorkoutSaved,
 }: {
   intent: ChatIntent;
+  planMode?: 'new' | 'edit';
+  planId?: string;
   question: ChatQuestion | null;
   proposedPlan: PlanState | null;
   onProposedPlanChange: (plan: PlanState) => void;
@@ -184,12 +208,15 @@ function CoachThread({
   const [acceptedPlan, setAcceptedPlan] = useState<PlanState | null>(null);
 
   useEffect(() => {
-    if (intent === 'workout') return;
+    if (intent === 'workout' || planMode === 'new') return;
     const userId = currentUserId();
     if (!userId) return;
     let active = true;
-    void accountApi
-      .getPlan(userId)
+    const load =
+      planMode === 'edit' && planId
+        ? accountApi.getSavedPlan(userId, planId)
+        : accountApi.getPlan(userId);
+    void load
       .then((reply) => {
         if (active) setAcceptedPlan(reply.plan?.accepted ? reply.plan : null);
       })
@@ -199,7 +226,7 @@ function CoachThread({
     return () => {
       active = false;
     };
-  }, [intent]);
+  }, [intent, planMode, planId]);
 
   const fill = (text: string) => {
     aui.composer.setText(text);
@@ -215,6 +242,11 @@ function CoachThread({
     setAcceptError(null);
     try {
       await accountApi.acceptPlan(userId);
+      if (planMode === 'edit') {
+        if (router.canGoBack()) router.back();
+        else router.replace('/settings?tab=plans');
+        return;
+      }
       if (router.canDismiss()) router.dismissTo('/');
       else router.replace('/');
     } catch (e) {

@@ -14,11 +14,12 @@ export type CoachingAiIntent = 'goal' | 'workout' | 'plan';
 export function useCoachingAiGate() {
   const [visible, setVisible] = useState(false);
   const [pendingIntent, setPendingIntent] = useState<CoachingAiIntent | null>(null);
+  const [pendingExtra, setPendingExtra] = useState<{ planMode?: 'new' | 'edit'; planId?: string } | undefined>();
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const openChat = (intent: CoachingAiIntent) => {
-    router.push({ pathname: '/coach', params: { intent } });
+  const openChat = (intent: CoachingAiIntent, extra?: { planMode?: 'new' | 'edit'; planId?: string }) => {
+    router.push({ pathname: '/coach', params: { intent, ...extra } });
   };
 
   const run = async (work: () => Promise<void>) => {
@@ -33,16 +34,17 @@ export function useCoachingAiGate() {
     }
   };
 
-  const request = (intent: CoachingAiIntent) => {
+  const request = (intent: CoachingAiIntent, extra?: { planMode?: 'new' | 'edit'; planId?: string }) => {
     const userId = currentUserId();
     if (!userId) return;
     void run(async () => {
       if (await isCoachingDisclaimerAccepted(userId)) {
         await ensureCoachingAiConsent(userId);
-        openChat(intent);
+        openChat(intent, extra);
         return;
       }
       setPendingIntent(intent);
+      setPendingExtra(extra);
       setVisible(true);
     });
   };
@@ -50,6 +52,7 @@ export function useCoachingAiGate() {
   const cancel = () => {
     setVisible(false);
     setPendingIntent(null);
+    setPendingExtra(undefined);
   };
 
   const accept = () =>
@@ -59,9 +62,11 @@ export function useCoachingAiGate() {
       await acceptCoachingDisclaimer(userId);
       await ensureCoachingAiConsent(userId);
       const intent = pendingIntent;
+      const extra = pendingExtra;
       setVisible(false);
       setPendingIntent(null);
-      openChat(intent);
+      setPendingExtra(undefined);
+      openChat(intent, extra);
     });
 
   return { visible, busy, notice, request, cancel, accept };

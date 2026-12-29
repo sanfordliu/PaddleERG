@@ -81,8 +81,8 @@ export default function AccountScreen() {
         <Button
           mode="contained-tonal"
           icon="flag-outline"
-          onPress={() => router.push({ pathname: '/settings', params: { tab: 'coaching' } })}>
-          Coaching
+          onPress={() => router.push({ pathname: '/settings', params: { tab: 'plans' } })}>
+          Plans
         </Button>
         <ImportNotice always />
         {unsaved ? (

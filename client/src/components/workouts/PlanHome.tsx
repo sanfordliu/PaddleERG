@@ -102,6 +102,8 @@ export function PlanHome() {
         </>
       ) : visiblePlan && !next ? (
         <Notice message="You finished every workout in this plan." />
+      ) : live && userId ? (
+        <Notice message="Start or choose a plan in Settings → Plans." />
       ) : null}
     </View>
   );

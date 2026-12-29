@@ -15,6 +15,7 @@ export interface PlanSession {
 }
 
 export interface PlanState {
+  id?: string;
   accepted: boolean;
   milestones?: { session: number; title: string; detail: string }[];
   goal: string;

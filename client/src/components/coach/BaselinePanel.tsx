@@ -597,7 +597,7 @@ export function BaselineReview() {
   );
 }
 
-/** Current baseline and its history in Settings → Coaching. */
+/** Current baseline and its history in Settings → Plans. */
 export function BaselineSummary() {
   const theme = useTheme();
   const userId = useAuthStore(selectAuthUserId);

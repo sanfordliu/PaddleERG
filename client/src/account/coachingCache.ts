@@ -9,21 +9,23 @@ interface CoachingCache {
   userId: string | null;
   goal: string | null;
   plan: PlanState | null;
+  activePlanId: string | null;
   baseline?: BaselineView | null;
   error: boolean;
 }
 
-const EMPTY: CoachingCache = { userId: null, goal: null, plan: null, error: false };
+const EMPTY: CoachingCache = { userId: null, goal: null, plan: null, activePlanId: null, error: false };
 
 /** The signed-in athlete's saved goal and accepted plan, kept for offline workouts. */
 export const useCoachingCache = create<CoachingCache>()(
   persist(() => ({ ...EMPTY }), {
     name: 'paddleerg-coaching-targets',
     storage: createJSONStorage(() => AsyncStorage),
-    partialize: ({ userId, goal, plan, baseline }) => ({
+    partialize: ({ userId, goal, plan, activePlanId, baseline }) => ({
       userId,
       goal,
       plan,
+      activePlanId,
       baseline,
     }),
   })
@@ -35,7 +37,7 @@ export function clearCoachingCache(): void {
 
 export function rememberCoaching(
   userId: string,
-  partial: Partial<Pick<CoachingCache, 'goal' | 'plan' | 'baseline' | 'error'>>
+  partial: Partial<Pick<CoachingCache, 'goal' | 'plan' | 'activePlanId' | 'baseline' | 'error'>>
 ): void {
   if (currentUserId() !== userId) return;
   useCoachingCache.setState((state) => ({

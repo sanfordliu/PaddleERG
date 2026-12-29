@@ -20,7 +20,14 @@ import {
   type StructuredWorkout,
 } from '@paddleerg/shared';
 import { AccountError } from '../account/errors';
-import { getAccountStore, GOAL_PLAN_KEY, PROFILE_KEY } from '../account/store';
+import {
+  getAccountStore,
+  GOAL_PLAN_KEY,
+  GOAL_PLANS_KEY,
+  GOAL_PROPOSAL_KEY,
+  goalPlanDocumentKey,
+  PROFILE_KEY,
+} from '../account/store';
 import { readBaselineState, recentBaseline, refreshBaselines } from './baseline';
 import { writeGoalText, readGoalText } from './goalText';
 import { fitWorkoutToTime } from './fitDuration';
@@ -36,7 +43,34 @@ export const PLAN_LIMITS = {
   weeks: MAX_PLAN_WEEKS,
   sessions: MAX_PLAN_WEEKS * 7,
   goal: 4000,
+  savedPlans: 8,
 } as const;
+
+export type PlanChatTarget = { mode: 'legacy' } | { mode: 'new' } | { mode: 'edit'; planId: string };
+
+interface PlansIndex {
+  activeId: string | null;
+  ids: string[];
+}
+
+interface PlanProposal {
+  kind: 'new' | 'edit';
+  planId?: string;
+  plan: StoredPlan;
+}
+
+export interface SavedPlanSummary {
+  id: string;
+  goal: string;
+  trainingPlan?: string;
+  weeks: number | null;
+  daysPerWeek: number | null;
+  nextIndex: number;
+  sessionCount: number;
+  accepted: boolean;
+  active: boolean;
+  updatedAt: number;
+}
 
 export interface StoredPlanSession {
   id: string;
@@ -51,6 +85,7 @@ export interface StoredPlanSession {
 }
 
 export interface StoredPlan {
+  id?: string;
   accepted: boolean;
   goal: string;
   /** The coach's overview of the training phases. */
@@ -87,6 +122,7 @@ export interface PlanMilestone {
 }
 
 export interface PlanView {
+  id?: string;
   accepted: boolean;
   milestones: PlanMilestone[];
   goal: string;
@@ -147,6 +183,7 @@ function storedPlan(data: unknown, includePending = true): StoredPlan | null {
   const pending = includePending && raw.accepted === true && raw.pending ? storedPlan(raw.pending, false) : null;
   return {
     ...(pending ? { pending: { ...pending, accepted: false } } : {}),
+    ...(typeof raw.id === 'string' && raw.id ? { id: raw.id } : {}),
     accepted: raw.accepted === true,
     goal: raw.goal,
     ...(typeof raw.trainingPlan === 'string' ? { trainingPlan: raw.trainingPlan } : {}),
@@ -192,6 +229,7 @@ function viewOf(
   baseline?: Baseline | null
 ): PlanView {
   return {
+    ...(plan.id ? { id: plan.id } : {}),
     accepted: plan.accepted,
     milestones: milestonesOf(plan),
     goal: plan.goal,
@@ -556,23 +594,196 @@ function refreshBaselinePlan(
   };
 }
 
+function newPlanId(): string {
+  return randomUUID().replace(/-/g, '');
+}
+
+function plansIndex(data: unknown): PlansIndex | null {
+  const raw = asRecord(data);
+  if (!Array.isArray(raw.ids) || raw.ids.some((id) => typeof id !== 'string' || !id)) return null;
+  const ids = raw.ids as string[];
+  const activeId = typeof raw.activeId === 'string' && ids.includes(raw.activeId) ? raw.activeId : null;
+  return { activeId, ids };
+}
+
+function summaryOf(id: string, plan: StoredPlan, updatedAt: number, active: boolean): SavedPlanSummary {
+  return {
+    id,
+    goal: plan.goal,
+    ...(plan.trainingPlan ? { trainingPlan: plan.trainingPlan } : {}),
+    weeks: plan.weeks,
+    daysPerWeek: plan.daysPerWeek,
+    nextIndex: plan.nextIndex,
+    sessionCount: plan.sessions.length,
+    accepted: plan.accepted,
+    active,
+    updatedAt,
+  };
+}
+
+async function readIndex(userId: string): Promise<{ index: PlansIndex; version: number } | null> {
+  const doc = await getAccountStore().getJsonDocument(userId, GOAL_PLANS_KEY);
+  if (!doc) return null;
+  const index = plansIndex(doc.data);
+  if (!index) return null;
+  return { index, version: doc.version };
+}
+
+async function writeIndex(userId: string, index: PlansIndex, version: number | null) {
+  return getAccountStore().putJsonDocument(userId, GOAL_PLANS_KEY, index, version);
+}
+
+async function readPlanDocument(
+  userId: string,
+  id: string
+): Promise<{ plan: StoredPlan; version: number; updatedAt: number } | null> {
+  const doc = await getAccountStore().getJsonDocument(userId, goalPlanDocumentKey(id));
+  if (!doc) return null;
+  const plan = storedPlan(doc.data);
+  if (!plan) return null;
+  return { plan: { ...plan, id }, version: doc.version, updatedAt: doc.updatedAt };
+}
+
+async function writePlanDocument(userId: string, id: string, plan: StoredPlan, version: number | null) {
+  return getAccountStore().putJsonDocument(userId, goalPlanDocumentKey(id), { ...plan, id }, version);
+}
+
+async function readProposal(userId: string): Promise<{ proposal: PlanProposal; version: number } | null> {
+  const doc = await getAccountStore().getJsonDocument(userId, GOAL_PROPOSAL_KEY);
+  if (!doc) return null;
+  const raw = asRecord(doc.data);
+  const plan = storedPlan(raw.plan, false);
+  if (!plan || (raw.kind !== 'new' && raw.kind !== 'edit')) return null;
+  return {
+    proposal: {
+      kind: raw.kind,
+      ...(typeof raw.planId === 'string' ? { planId: raw.planId } : {}),
+      plan,
+    },
+    version: doc.version,
+  };
+}
+
+async function writeProposal(userId: string, proposal: PlanProposal, version: number | null) {
+  return getAccountStore().putJsonDocument(userId, GOAL_PROPOSAL_KEY, proposal, version);
+}
+
+async function clearProposal(userId: string) {
+  const current = await getAccountStore().getJsonDocument(userId, GOAL_PROPOSAL_KEY);
+  if (current) await getAccountStore().deleteDocument(userId, GOAL_PROPOSAL_KEY);
+}
+
+/** Copies a legacy single GOALS#plan into the saved-plan index. */
+async function ensurePlansIndex(userId: string): Promise<PlansIndex> {
+  const existing = await readIndex(userId);
+  if (existing) return existing.index;
+  const legacy = await getAccountStore().getJsonDocument(userId, GOAL_PLAN_KEY);
+  const plan = legacy ? storedPlan(legacy.data) : null;
+  if (plan?.accepted) {
+    const id = plan.id ?? newPlanId();
+    const stored = { ...plan, id };
+    if (!plan.id) {
+      await getAccountStore().putJsonDocument(userId, GOAL_PLAN_KEY, stored, legacy!.version);
+    }
+    const archived = await readPlanDocument(userId, id);
+    await writePlanDocument(userId, id, stored, archived?.version ?? null);
+    const index = { activeId: id, ids: [id] };
+    try {
+      await writeIndex(userId, index, null);
+    } catch (error) {
+      const raced = await readIndex(userId);
+      if (raced) return raced.index;
+      throw error;
+    }
+    return index;
+  }
+  const index = { activeId: null, ids: [] as string[] };
+  try {
+    await writeIndex(userId, index, null);
+  } catch (error) {
+    const raced = await readIndex(userId);
+    if (raced) return raced.index;
+    throw error;
+  }
+  return index;
+}
+
+async function syncActiveArchive(userId: string, plan: StoredPlan) {
+  if (!plan.accepted) return;
+  await ensurePlansIndex(userId);
+  const current = await readIndex(userId);
+  const index = current?.index ?? { activeId: null, ids: [] };
+  const id = plan.id ?? index.activeId ?? newPlanId();
+  const stored = { ...plan, id };
+  if (plan.id !== id) {
+    const active = await getAccountStore().getJsonDocument(userId, GOAL_PLAN_KEY);
+    if (active) await getAccountStore().putJsonDocument(userId, GOAL_PLAN_KEY, stored, active.version);
+  }
+  const archived = await readPlanDocument(userId, id);
+  await writePlanDocument(userId, id, stored, archived?.version ?? null);
+  if (!index.ids.includes(id) || index.activeId !== id) {
+    const latest = await readIndex(userId);
+    const ids = latest?.index.ids.includes(id) ? latest.index.ids : [...(latest?.index.ids ?? []), id];
+    await writeIndex(userId, { activeId: id, ids }, latest?.version ?? null);
+  }
+}
+
 async function readStored(
   userId: string
 ): Promise<{ plan: StoredPlan; version: number; updatedAt: number } | null> {
+  await ensurePlansIndex(userId);
   const doc = await getAccountStore().getJsonDocument(userId, GOAL_PLAN_KEY);
   if (!doc) return null;
   const plan = storedPlan(doc.data);
   if (!plan) return null;
-  return { plan, version: doc.version, updatedAt: doc.updatedAt };
+  const index = (await readIndex(userId))?.index;
+  return {
+    plan: plan.accepted && index?.activeId ? { ...plan, id: plan.id ?? index.activeId } : plan,
+    version: doc.version,
+    updatedAt: doc.updatedAt,
+  };
 }
 
 async function writeStored(userId: string, plan: StoredPlan, version: number | null) {
-  const saved = await getAccountStore().putJsonDocument(userId, GOAL_PLAN_KEY, plan, version);
+  await getAccountStore().putJsonDocument(userId, GOAL_PLAN_KEY, plan, version);
+  await syncActiveArchive(userId, plan);
+  const saved = await getAccountStore().getJsonDocument(userId, GOAL_PLAN_KEY);
+  if (!saved) throw new AccountError(404, 'not_found', 'There is no plan to save');
   return { version: saved.version, updatedAt: saved.updatedAt };
 }
 
+async function readTargetPlan(
+  userId: string,
+  target: PlanChatTarget
+): Promise<{ plan: StoredPlan; version: number; updatedAt: number; active: boolean } | null> {
+  const index = await ensurePlansIndex(userId);
+  if (target.mode === 'new') {
+    const proposal = await readProposal(userId);
+    if (proposal?.proposal.kind === 'new') {
+      return { plan: proposal.proposal.plan, version: proposal.version, updatedAt: Date.now(), active: false };
+    }
+    return null;
+  }
+  if (target.mode === 'edit' && target.planId !== index.activeId) {
+    const proposal = await readProposal(userId);
+    if (proposal?.proposal.kind === 'edit' && proposal.proposal.planId === target.planId) {
+      return { plan: proposal.proposal.plan, version: proposal.version, updatedAt: Date.now(), active: false };
+    }
+    const stored = await readPlanDocument(userId, target.planId);
+    if (!stored) return null;
+    return { ...stored, active: false };
+  }
+  const current = await readStored(userId);
+  if (!current) return null;
+  return { ...current, active: true };
+}
+
 /** Saves a proposed plan. It is not shown on Home until the athlete accepts it. */
-export async function writeProposedPlan(userId: string, input: unknown): Promise<PlanView> {
+export async function writeProposedPlan(
+  userId: string,
+  input: unknown,
+  target: PlanChatTarget = { mode: 'legacy' }
+): Promise<PlanView> {
   const raw = asRecord(input);
   if (typeof raw.goal !== 'string' || !raw.goal.trim()) {
     throw new AccountError(400, 'invalid_request', 'Goal text is required');
@@ -734,7 +945,6 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
     );
   }
 
-  const current = await readStored(userId);
   const plan: StoredPlan = {
     accepted: false,
     goal,
@@ -748,17 +958,102 @@ export async function writeProposedPlan(userId: string, input: unknown): Promise
     baselineRevision: revisionOf(baseline),
     ...(savedBaseline && !baseline ? { staleBaseline: (savedBaseline as Baseline).workoutId } : {}),
   };
+  const index = await ensurePlansIndex(userId);
+  if (target.mode === 'new' || (target.mode === 'edit' && target.planId !== index.activeId)) {
+    if (target.mode === 'new' && index.ids.length >= PLAN_LIMITS.savedPlans) {
+      throw new AccountError(400, 'invalid_request', 'You already have 8 saved plans. Delete one before creating another.');
+    }
+    if (target.mode === 'edit') {
+      const existing = await readPlanDocument(userId, target.planId);
+      if (!existing?.plan.accepted) throw new AccountError(404, 'not_found', 'There is no plan to edit');
+    }
+    const currentProposal = await readProposal(userId);
+    const saved = await writeProposal(
+      userId,
+      {
+        kind: target.mode === 'new' ? 'new' : 'edit',
+        ...(target.mode === 'edit' ? { planId: target.planId } : {}),
+        plan,
+      },
+      currentProposal?.version ?? null
+    );
+    return viewOf(plan, saved.version, saved.updatedAt, false, null, baseline);
+  }
+  const current = await readStored(userId);
   const stored = current?.plan.accepted ? { ...current.plan, pending: plan } : plan;
   const saved = await writeStored(userId, stored, current?.version ?? null);
   return viewOf(plan, saved.version, saved.updatedAt, false, null, baseline);
 }
 
+async function finishAcceptedPlan(userId: string, selected: StoredPlan): Promise<StoredPlan> {
+  let plan = {
+    ...selected,
+    accepted: true,
+    nextIndex: selected.accepted ? selected.nextIndex : 0,
+  };
+  if (!plan.sport) return plan;
+  const state = await refreshBaselines(userId);
+  const baseline = planBaseline(plan, state.baselines[plan.sport]);
+  if (!selected.accepted) {
+    if (baseline && recentBaseline(baseline) && plan.sessions[0]?.workout.coaching?.test) {
+      const sessions = [...plan.sessions];
+      sessions[0] = restoreTraining(sessions[0], plan.sport, baseline);
+      if (sessions[1]?.beforeEasy) sessions[1] = restoreTraining(sessions[1], plan.sport, baseline);
+      plan = { ...plan, sessions };
+    }
+    plan = refreshBaselinePlan(plan, baseline, baseline?.protocol ?? 'standard', Date.now());
+  }
+  return plan;
+}
+
 export async function acceptPlan(userId: string): Promise<PlanView> {
+  const proposal = await readProposal(userId);
+  if (proposal?.proposal.kind === 'new') {
+    const index = await ensurePlansIndex(userId);
+    if (index.ids.length >= PLAN_LIMITS.savedPlans) {
+      throw new AccountError(400, 'invalid_request', 'You already have 8 saved plans. Delete one before creating another.');
+    }
+    const current = await readStored(userId);
+    if (current?.plan.accepted) await syncActiveArchive(userId, current.plan);
+    const id = newPlanId();
+    const plan = { ...(await finishAcceptedPlan(userId, proposal.proposal.plan)), id };
+    const saved = await writeStored(userId, plan, current?.version ?? null);
+    const latest = await readIndex(userId);
+    const ids = latest?.index.ids.includes(id) ? latest.index.ids : [...(latest?.index.ids ?? []), id];
+    await writeIndex(userId, { activeId: id, ids }, latest?.version ?? null);
+    await clearProposal(userId);
+    const goal = await readGoalText(userId);
+    await writeGoalText(userId, plan.goal, goal.version);
+    const baseline = plan.sport
+      ? planBaseline(plan, (await readBaselineState(userId)).state.baselines[plan.sport])
+      : undefined;
+    return viewOf(plan, saved.version, saved.updatedAt, false, null, baseline);
+  }
+  if (proposal?.proposal.kind === 'edit' && proposal.proposal.planId) {
+    const index = await ensurePlansIndex(userId);
+    if (proposal.proposal.planId !== index.activeId) {
+      const existing = await readPlanDocument(userId, proposal.proposal.planId);
+      if (!existing) throw new AccountError(404, 'not_found', 'There is no plan to accept');
+      const plan = {
+        ...(await finishAcceptedPlan(userId, proposal.proposal.plan)),
+        id: proposal.proposal.planId,
+        nextIndex: existing.plan.nextIndex,
+      };
+      const saved = await writePlanDocument(userId, proposal.proposal.planId, plan, existing.version);
+      await clearProposal(userId);
+      const baseline = plan.sport
+        ? planBaseline(plan, (await readBaselineState(userId)).state.baselines[plan.sport])
+        : undefined;
+      return viewOf(plan, saved.version, saved.updatedAt, false, null, baseline);
+    }
+  }
+  if (proposal) await clearProposal(userId);
   const current = await readStored(userId);
   if (!current) throw new AccountError(404, 'not_found', 'There is no plan to accept');
   const selected = current.plan.pending ?? current.plan;
   let plan = {
     ...selected,
+    ...(current.plan.id ? { id: current.plan.id } : {}),
     accepted: true,
     nextIndex: selected.accepted ? selected.nextIndex : 0,
   };
@@ -781,7 +1076,8 @@ export async function acceptPlan(userId: string): Promise<PlanView> {
   const saved = await writeStored(userId, plan, current.version);
   const goal = await readGoalText(userId);
   await writeGoalText(userId, plan.goal, goal.version);
-  return viewOf(plan, saved.version, saved.updatedAt, false, null, baseline);
+  const stored = await readStored(userId);
+  return viewOf(stored?.plan ?? plan, saved.version, saved.updatedAt, false, null, baseline);
 }
 
 export async function readAcceptedPlan(userId: string): Promise<PlanView | null> {
@@ -835,8 +1131,20 @@ export async function readAcceptedPlan(userId: string): Promise<PlanView | null>
   return viewOf(updated, saved.version, saved.updatedAt, true, previous);
 }
 
-export async function readPlanForCoach(userId: string): Promise<PlanView | null> {
-  const current = await readStored(userId);
+export async function readPlanForCoach(
+  userId: string,
+  target: PlanChatTarget = { mode: 'legacy' }
+): Promise<PlanView | null> {
+  if (target.mode === 'new') {
+    const proposal = await readProposal(userId);
+    if (proposal?.proposal.kind !== 'new') return null;
+    const plan = proposal.proposal.plan;
+    return viewOf(plan, proposal.version, Date.now(), false, null);
+  }
+  const current =
+    target.mode === 'edit'
+      ? await readTargetPlan(userId, target)
+      : await readStored(userId);
   if (!current) return null;
   const plan = current.plan.pending ?? current.plan;
   const view = viewOf(plan, current.version, current.updatedAt, false, null);
@@ -881,6 +1189,77 @@ export async function changePlanBaseline(
   action: PlanBaselineAction,
   proposed = false
 ): Promise<PlanView> {
+  const proposal = proposed ? await readProposal(userId) : null;
+  if (proposed && proposal) {
+    const selected = proposal.proposal.plan;
+    if (!selected.sport)
+      throw new AccountError(404, 'not_found', 'There is no plan with baseline testing');
+    const sport = selected.sport;
+    const [context, { state }] = await Promise.all([
+      loadWorkoutBuildContext(userId),
+      readBaselineState(userId),
+    ]);
+    const baseline = planBaseline(selected, state.baselines[sport]);
+    const athlete = await athleteTesting(userId, context);
+    const sessions = [...selected.sessions];
+    const index = 0;
+    if (index >= sessions.length) {
+      throw new AccountError(400, 'invalid_request', 'You finished every workout in this plan');
+    }
+    let skippedBaseline = selected.skippedBaseline === true;
+    let deferredRetestUntil = selected.deferredRetestUntil;
+    const session = sessions[index];
+    if (action === 'skip') {
+      if (!session.workout.coaching?.test) {
+        throw new AccountError(400, 'invalid_request', 'The next workout is not a baseline test');
+      }
+      sessions[index] = restoreTraining(session, sport, baseline);
+      if (!baseline) skippedBaseline = true;
+      else if (Date.now() >= nextRetestAt(baseline)) {
+        deferredRetestUntil = Date.now() + 28 * 86_400_000;
+      }
+      if (index === 0 && sessions[1]?.beforeEasy) {
+        sessions[1] = restoreTraining(sessions[1], sport, baseline);
+      }
+    } else if (action === 'gentle' || action === 'standard') {
+      if (!session.workout.coaching?.test) {
+        throw new AccountError(400, 'invalid_request', 'The next workout is not a baseline test');
+      }
+      if (action === 'standard' && athlete.beginner && !athlete.experiencedEnough) {
+        throw new AccountError(
+          400,
+          'invalid_request',
+          'Start with the gentle test. The 4-minute test is available after three workouts.'
+        );
+      }
+      sessions[index] = testSession(
+        session,
+        action === 'gentle' ? 'beginner' : 'standard',
+        sport,
+        session.workout.coaching.retest === true
+      );
+    } else {
+      if (session.availableSeconds != null && session.availableSeconds < BASELINE_MIN_SECONDS) {
+        throw new AccountError(
+          400,
+          'invalid_request',
+          'A baseline test needs at least 16 minutes. Ask the coach for more time for this workout.'
+        );
+      }
+      const protocol = protocolFor(athlete, baseline);
+      sessions[index] = testSession(session, protocol, sport, baseline != null);
+      skippedBaseline = false;
+    }
+    const updated: StoredPlan = {
+      ...selected,
+      sessions,
+      skippedBaseline,
+      ...(deferredRetestUntil != null ? { deferredRetestUntil } : {}),
+    };
+    if (!skippedBaseline) delete updated.skippedBaseline;
+    const saved = await writeProposal(userId, { ...proposal.proposal, plan: updated }, proposal.version);
+    return viewOf(updated, saved.version, saved.updatedAt, false, null, baseline);
+  }
   const current = await readStored(userId);
   if (!current) throw new AccountError(404, 'not_found', 'There is no plan to change');
   const selected = proposed
@@ -960,4 +1339,96 @@ export async function changePlanBaseline(
   const stored = proposed && current.plan.pending ? { ...current.plan, pending: updated } : updated;
   const saved = await writeStored(userId, stored, current.version);
   return viewOf(updated, saved.version, saved.updatedAt, false, null, baseline);
+}
+
+async function loadSavedPlan(userId: string, id: string) {
+  const index = await ensurePlansIndex(userId);
+  if (!index.ids.includes(id)) throw new AccountError(404, 'not_found', 'There is no saved plan');
+  if (index.activeId === id) {
+    const current = await readStored(userId);
+    if (!current?.plan.accepted) throw new AccountError(404, 'not_found', 'There is no saved plan');
+    return { plan: current.plan, version: current.version, updatedAt: current.updatedAt, active: true };
+  }
+  const stored = await readPlanDocument(userId, id);
+  if (!stored?.plan.accepted) throw new AccountError(404, 'not_found', 'There is no saved plan');
+  return { ...stored, active: false };
+}
+
+export async function listSavedPlans(userId: string): Promise<{
+  activeId: string | null;
+  plans: SavedPlanSummary[];
+}> {
+  const index = await ensurePlansIndex(userId);
+  const current = await readStored(userId);
+  if (current?.plan.accepted) await syncActiveArchive(userId, current.plan);
+  const latest = (await readIndex(userId))?.index ?? index;
+  const plans: SavedPlanSummary[] = [];
+  for (const id of latest.ids) {
+    const loaded =
+      latest.activeId === id && current?.plan.accepted
+        ? { plan: current.plan, updatedAt: current.updatedAt }
+        : await readPlanDocument(userId, id);
+    if (!loaded?.plan.accepted) continue;
+    plans.push(summaryOf(id, loaded.plan, loaded.updatedAt, latest.activeId === id));
+  }
+  return { activeId: latest.activeId, plans };
+}
+
+export async function readSavedPlan(userId: string, id: string): Promise<PlanView> {
+  const loaded = await loadSavedPlan(userId, id);
+  const baseline = loaded.plan.sport
+    ? planBaseline(loaded.plan, (await readBaselineState(userId)).state.baselines[loaded.plan.sport])
+    : undefined;
+  return viewOf(loaded.plan, loaded.version, loaded.updatedAt, false, null, baseline);
+}
+
+export async function activatePlan(userId: string, id: string): Promise<PlanView> {
+  const index = await ensurePlansIndex(userId);
+  if (!index.ids.includes(id)) throw new AccountError(404, 'not_found', 'There is no saved plan');
+  const current = await readStored(userId);
+  if (index.activeId === id && current?.plan.accepted) {
+    return (await readAcceptedPlan(userId))!;
+  }
+  if (current?.plan.accepted) await syncActiveArchive(userId, current.plan);
+  const next = await readPlanDocument(userId, id);
+  if (!next?.plan.accepted) throw new AccountError(404, 'not_found', 'There is no saved plan');
+  const latest = await readStored(userId);
+  await writeStored(userId, { ...next.plan, id }, latest?.version ?? null);
+  const savedIndex = await readIndex(userId);
+  await writeIndex(userId, { activeId: id, ids: savedIndex?.index.ids ?? index.ids }, savedIndex?.version ?? null);
+  const goal = await readGoalText(userId);
+  await writeGoalText(userId, next.plan.goal, goal.version);
+  const accepted = await readAcceptedPlan(userId);
+  if (!accepted) throw new AccountError(404, 'not_found', 'There is no saved plan');
+  return accepted;
+}
+
+export async function deleteSavedPlan(
+  userId: string,
+  id: string
+): Promise<{ activeId: string | null; plans: SavedPlanSummary[] }> {
+  const index = await ensurePlansIndex(userId);
+  if (!index.ids.includes(id)) throw new AccountError(404, 'not_found', 'There is no saved plan');
+  const proposal = await readProposal(userId);
+  if (proposal?.proposal.planId === id) await clearProposal(userId);
+  await getAccountStore().deleteDocument(userId, goalPlanDocumentKey(id));
+  const ids = index.ids.filter((item) => item !== id);
+  const activeId = index.activeId === id ? null : index.activeId;
+  const currentIndex = await readIndex(userId);
+  await writeIndex(userId, { activeId, ids }, currentIndex?.version ?? null);
+  if (index.activeId === id) {
+    const current = await getAccountStore().getJsonDocument(userId, GOAL_PLAN_KEY);
+    if (current) await getAccountStore().deleteDocument(userId, GOAL_PLAN_KEY);
+    const goal = await readGoalText(userId);
+    if (goal.text) await writeGoalText(userId, '', goal.version);
+  }
+  return listSavedPlans(userId);
+}
+
+/** Keeps the active plan goal in step with a hand-edited saved goal. */
+export async function syncActivePlanGoal(userId: string, text: string | null) {
+  if (!text) return;
+  const current = await readStored(userId);
+  if (!current?.plan.accepted || current.plan.goal === text) return;
+  await writeStored(userId, { ...current.plan, goal: text }, current.version);
 }

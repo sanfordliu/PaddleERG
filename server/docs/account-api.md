@@ -31,13 +31,17 @@ The user is always the one in the verified token or cookie session, never a fiel
 | `POST /api/strava/upload` | Upload TCX using stored Strava tokens |
 | `GET /api/ai` | Whether AI is available, the user's consent, and usage |
 | `PUT /api/ai/consent` | Turns coaching AI on or off for this user |
-| `DELETE /api/ai` | Deletes this user's AI consent, usage, saved goal and workout plan |
+| `DELETE /api/ai` | Deletes this user's AI consent, usage, saved goal and every saved workout plan |
 | `GET /api/goals` | Free-form goal text and whether AI is available |
 | `PUT /api/goals` | Saves free-form goal text (`{ text, version }`). Coaching chat, MCP and today's workout read the text |
-| `POST /api/ai/chat` | One shared coaching chat turn. Intents `goal`, `workout`, and `plan` use a shared coaching prompt and tool loop; Bedrock stays on the server. The model decides when to answer, ask a `question`, or propose changes, using the conversation and the current proposal. Intent `workout` returns a `proposedWorkout` and does not write the library until Save. Intents `plan` and `goal` return a `proposedPlan` with a one-line `goal`, a longer `trainingPlan`, workouts and milestones for the athlete to accept. The coach asks how much time the athlete has for each workout. Every workout, including warm-up and cool-down, lasts that long; sessions store it as `availableSeconds`. Plans follow the timeframe the athlete requests, up to 104 weeks at one to seven workouts per week. An existing accepted plan stays active until the athlete accepts a replacement. Plan chat does not save a goal or a library workout |
+| `POST /api/ai/chat` | One shared coaching chat turn. Intents `goal`, `workout`, and `plan` use a shared coaching prompt and tool loop; Bedrock stays on the server. The model decides when to answer, ask a `question`, or propose changes, using the conversation and the current proposal. Intent `workout` returns a `proposedWorkout` and does not write the library until Save. Intents `plan` and `goal` return a `proposedPlan` with a one-line `goal`, a longer `trainingPlan`, workouts and milestones for the athlete to accept. The coach asks how much time the athlete has for each workout. Every workout, including warm-up and cool-down, lasts that long; sessions store it as `availableSeconds`. Plans follow the timeframe the athlete requests, up to 104 weeks at one to seven workouts per week. An existing accepted plan stays active until the athlete accepts a replacement. `planMode: "new"` proposes an additional plan and leaves saved plans unchanged until accept. `planMode: "edit"` with `planId` revises that saved plan. Plan chat does not save a goal or a library workout |
 | `POST /api/ai/workouts/save` | Saves the proposed workout from Create workout with AI to the account library |
-| `GET /api/plan` | The accepted workout plan, or `plan: null`. If the sport threshold changed, paces are recalculated with the current mid-band math |
-| `POST /api/plan/accept` | Accepts the proposed plan and saves it on the account |
+| `GET /api/plans` | Saved plans and which one is active. A legacy single plan is copied into this list on first read |
+| `GET /api/plans/:id` | One saved plan |
+| `POST /api/plans/:id/activate` | Makes that saved plan the one Home and targets follow. The previous plan keeps its progress |
+| `DELETE /api/plans/:id` | Deletes that saved plan only. If it was active, Home has no plan until another is chosen |
+| `GET /api/plan` | The active accepted workout plan, or `plan: null`. If the sport threshold changed, paces are recalculated with the current mid-band math |
+| `POST /api/plan/accept` | Accepts the proposed plan. A new plan is saved beside the others and becomes active. An edit updates that plan only |
 | `POST /api/plan/advance` | Marks the next planned session done after the athlete finishes that workout (`{ sessionId }`) |
 | `POST /api/plan/baseline` | Changes the accepted plan, or the proposed plan when `proposed` is true. `{ action, proposed? }`: `skip` trains by perceived effort, `gentle` or `standard` selects the test version, and `retest` schedules a retest |
 | `GET /api/baseline` | Baseline targets for each sport, test results and adjustments waiting for review, change history, and whether the last change can be undone |

@@ -54,6 +54,8 @@ test('account goal helpers call the signed-in routes', async () => {
           path: '/mcp',
           token: 'pemcp_test',
           plan: null,
+          activeId: null,
+          plans: [],
           id: 'proposed1',
           workout: { id: 'proposed1', name: 'Easy 20:00' },
         }),
@@ -63,6 +65,7 @@ test('account goal helpers call the signed-in routes', async () => {
     await accountApi.getGoals('user-1');
     await accountApi.putGoals('user-1', { text: 'Race a 5 km', version: null });
     await accountApi.getPlan('user-1');
+    await accountApi.listPlans('user-1');
     await accountApi.acceptPlan('user-1');
     await accountApi.advancePlan('user-1', 'plansession1');
     await accountApi.saveProposedWorkout('user-1');
@@ -78,6 +81,7 @@ test('account goal helpers call the signed-in routes', async () => {
   const joined = calls.map((c) => `${c.method} ${c.url}`).join('\n');
   expect(joined).toContain('/api/goals');
   expect(joined).toContain('/api/plan');
+  expect(joined).toContain('/api/plans');
   expect(joined).toContain('/api/ai/workouts/save');
   expect(joined).toContain('/api/safety');
   expect(joined).not.toContain('/api/ai/goals');

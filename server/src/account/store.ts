@@ -45,7 +45,10 @@ import type { WorkoutChanges, WorkoutUpload } from './schema';
  *   AIUSE#<YYYY-MM>           AI spend that UTC month, in micros.
  *   AILOCK                    One in-flight AI call, with an expiry.
  *   GOALS#text                Free-form goal text.
- *   GOALS#plan                Workout plan with drafts. Code sets paces from the current threshold.
+ *   GOALS#plan                The active workout plan with drafts. Code sets paces from the current threshold.
+ *   GOALS#plans               Index of saved plans and which one is active.
+ *   GOALS#plan#<id>           One saved plan. The active plan is also mirrored at GOALS#plan.
+ *   GOALS#proposal            An unsaved new-plan draft. Accepting it adds a saved plan.
  *   GOALS#proposed-workout    One proposed library workout, saved only after the athlete taps Save.
  *   SAFETY#prefs              Whether the athlete acknowledged the safety notice.
  *
@@ -85,6 +88,9 @@ export const bandChangeKey = (kind: string, at: number) =>
 export const AI_PREFS_KEY = 'AI#prefs';
 export const GOAL_TEXT_KEY = 'GOALS#text';
 export const GOAL_PLAN_KEY = 'GOALS#plan';
+export const GOAL_PLANS_KEY = 'GOALS#plans';
+export const GOAL_PROPOSAL_KEY = 'GOALS#proposal';
+export const goalPlanDocumentKey = (id: string) => `GOALS#plan#${id}`;
 export const PROPOSED_WORKOUT_KEY = 'GOALS#proposed-workout';
 export const MCP_PREFS_KEY = 'MCP#prefs';
 export const mcpTokenPk = (hash: string) => `MCPTOKEN#${hash}`;

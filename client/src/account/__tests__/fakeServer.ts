@@ -192,6 +192,8 @@ export function createFakeServer() {
       pathname === '/api/ai/workouts/save' ||
       pathname === '/api/safety' ||
       pathname === '/api/plan' ||
+      pathname === '/api/plans' ||
+      pathname.startsWith('/api/plans/') ||
       pathname === '/api/plan/accept' ||
       pathname === '/api/plan/advance'
     ) {
@@ -202,6 +204,10 @@ export function createFakeServer() {
             ? [200, { acknowledged: method === 'PUT' }]
             : pathname === '/api/plan' && method === 'GET'
               ? [200, { plan: null }]
+              : pathname === '/api/plans' && method === 'GET'
+                ? [200, { activeId: null, plans: [] }]
+              : pathname.startsWith('/api/plans/')
+                ? [404, { error: 'There is no saved plan', code: 'not_found' }]
               : pathname.startsWith('/api/plan')
                 ? [404, { error: 'There is no plan to accept', code: 'not_found' }]
                 : [503, { error: 'AI is switched off', code: 'ai_off' }]
