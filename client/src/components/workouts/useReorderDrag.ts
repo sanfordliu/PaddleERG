@@ -15,9 +15,9 @@ type RowRect = { top: number; bottom: number };
 export function useReorderDrag(ids: string[], onReorder: (fromKey: string, toKey: string) => void) {
   const [dragId, setDragId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
-  const [panHandlers, setPanHandlers] = useState<ReturnType<typeof PanResponder.create>['panHandlers']>(
-    {}
-  );
+  const [panHandlers, setPanHandlers] = useState<
+    ReturnType<typeof PanResponder.create>['panHandlers'] | null
+  >(null);
 
   const idsRef = useRef(ids);
   const onReorderRef = useRef(onReorder);
@@ -154,7 +154,7 @@ export function useReorderDrag(ids: string[], onReorder: (fromKey: string, toKey
       if (Platform.OS === 'web') return;
       pendingIdRef.current = id;
     },
-    ...(Platform.OS === 'web' ? null : panHandlers),
+    ...(Platform.OS === 'web' || panHandlers == null ? null : panHandlers),
   });
 
   return {
