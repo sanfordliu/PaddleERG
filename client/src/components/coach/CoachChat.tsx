@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { KeyboardAvoidingView, Platform, Pressable, ScrollView, StyleSheet, View } from 'react-native';
+import { KeyboardAvoidingView, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { router } from 'expo-router';
 import {
   AssistantRuntimeProvider,
@@ -282,8 +282,225 @@ function CoachThread({
       <ThreadPrimitive.Root style={styles.thread}>
         <ThreadPrimitive.MessagesFlatList
           autoScroll
+          keyboardShouldPersistTaps="handled"
           style={styles.list}
-          contentContainerStyle={styles.listContent}>
+          contentContainerStyle={styles.listContent}
+          ListFooterComponent={
+            <View style={styles.threadFooter}>
+              {!started ? (
+                <View style={styles.starters}>
+                  <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
+                    Try one of these
+                  </Text>
+                  {STARTERS[intent].map((prompt) => (
+                    <Pressable
+                      key={prompt}
+                      onPress={() => fill(prompt)}
+                      accessibilityRole="button"
+                      accessibilityLabel={prompt}
+                      style={[
+                        styles.starter,
+                        { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+                      ]}>
+                      <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                        {prompt}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </View>
+              ) : null}
+              {question && !running ? (
+                <View
+                  style={[
+                    styles.question,
+                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+                  ]}>
+                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                    {question.prompt}
+                  </Text>
+                  {question.choices.map((choice) => (
+                    <Button
+                      key={choice}
+                      mode="contained-tonal"
+                      onPress={() => answer(choice)}
+                      style={styles.choice}>
+                      {choice}
+                    </Button>
+                  ))}
+                  {question.allowFreeform ? (
+                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                      Or type your own answer below.
+                    </Text>
+                  ) : null}
+                </View>
+              ) : null}
+              {acceptedPlan && !proposedPlan && !running ? (
+                <View
+                  style={[
+                    styles.question,
+                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+                  ]}>
+                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                    Current plan
+                  </Text>
+                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                    {oneLineGoal(acceptedPlan.goal)}
+                  </Text>
+                  {acceptedPlan.trainingPlan ? (
+                    <>
+                      <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                        Training plan
+                      </Text>
+                      <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                        {acceptedPlan.trainingPlan}
+                      </Text>
+                    </>
+                  ) : null}
+                </View>
+              ) : null}
+              {proposedPlan && !running ? (
+                <View
+                  style={[
+                    styles.question,
+                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+                  ]}>
+                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                    Proposed plan
+                  </Text>
+                  <View style={styles.planContent}>
+                    {proposedPlan.trainingPlan ? (
+                      <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                        Goal
+                      </Text>
+                    ) : null}
+                    <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                      {proposedPlan.goal}
+                    </Text>
+                    {proposedPlan.trainingPlan ? (
+                      <>
+                        <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                          Training plan
+                        </Text>
+                        <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                          {proposedPlan.trainingPlan}
+                        </Text>
+                        <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                          Workouts
+                        </Text>
+                      </>
+                    ) : null}
+                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                      {[
+                        proposedPlan.weeks ? `${proposedPlan.weeks} weeks` : 'No set date',
+                        proposedPlan.daysPerWeek ? `${proposedPlan.daysPerWeek} times a week` : null,
+                        `${proposedPlan.sessionCount} sessions`,
+                        proposedPlan.thresholdPaceSecondsPer500m &&
+                        proposedPlan.baseline?.protocol !== 'beginner'
+                          ? `Threshold ${formatPace(proposedPlan.thresholdPaceSecondsPer500m)} /500m`
+                          : null,
+                      ]
+                        .filter(Boolean)
+                        .join(' · ')}
+                    </Text>
+                    <BaselinePlanChoices
+                      plan={proposedPlan}
+                      proposed
+                      disabled={accepting}
+                      onChange={onProposedPlanChange}
+                    />
+                    {proposedPlan.sport && !proposedPlan.baseline ? (
+                      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                        {proposedPlan.skippedBaseline
+                          ? 'Workouts use perceived effort.'
+                          : 'Targets will be set after your baseline test.'}
+                      </Text>
+                    ) : null}
+                    {proposedPlan.sessions.map((session, index) => (
+                      <View key={session.id} style={styles.planItem}>
+                        <Text variant="titleSmall">
+                          {index + 1}. {session.name}
+                        </Text>
+                        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                          {coachedWorkoutDescription(session.workout, session.draft)} · {totalsLabel(session.workout)}
+                        </Text>
+                        {session.draft?.why ? (
+                          <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                            {session.draft.why}
+                          </Text>
+                        ) : null}
+                      </View>
+                    ))}
+                    {proposedPlan.milestones?.length ? (
+                      <View style={styles.planItem}>
+                        <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                          Milestones
+                        </Text>
+                        {proposedPlan.milestones.map((milestone) => (
+                          <View key={milestone.session} style={styles.planItem}>
+                            <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>
+                              {milestone.title}
+                            </Text>
+                            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                              {milestone.detail}
+                            </Text>
+                          </View>
+                        ))}
+                      </View>
+                    ) : null}
+                  </View>
+                  {acceptError ? (
+                    <Text variant="bodySmall" style={{ color: theme.colors.error }}>
+                      {acceptError}
+                    </Text>
+                  ) : null}
+                  <Button mode="contained" onPress={() => void accept()} disabled={accepting}>
+                    Accept plan
+                  </Button>
+                  <Button mode="contained-tonal" onPress={() => fill('Please change the plan.')}>
+                    Ask for a change
+                  </Button>
+                </View>
+              ) : null}
+              {proposedWorkout && !running ? (
+                <View
+                  style={[
+                    styles.question,
+                    { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
+                  ]}>
+                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
+                    Proposed workout
+                  </Text>
+                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
+                    {proposedWorkout.name}
+                  </Text>
+                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                    {workoutDescription(proposedWorkout.workout)} · {totalsLabel(proposedWorkout.workout)}
+                  </Text>
+                  {proposedWorkout.why ? (
+                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
+                      {proposedWorkout.why}
+                    </Text>
+                  ) : null}
+                  {saveWorkoutError ? (
+                    <Text variant="bodySmall" style={{ color: theme.colors.error }}>
+                      {saveWorkoutError}
+                    </Text>
+                  ) : null}
+                  <Button mode="contained" onPress={() => void saveWorkout()} disabled={savingWorkout}>
+                    Save
+                  </Button>
+                  <Button mode="contained-tonal" onPress={() => fill('Please change the workout.')}>
+                    Change
+                  </Button>
+                </View>
+              ) : null}
+              {workoutSaved && !proposedWorkout && !running ? (
+                <Text variant="bodyMedium" style={{ color: theme.colors.onSurface, paddingBottom: space.md }}>
+                  Saved to your library.
+                </Text>
+              ) : null}
+            </View>
+          }>
           {({ message }) => {
             const mine = message.role === 'user';
             const waiting = assistantReplyWaiting(message);
@@ -314,220 +531,6 @@ function CoachThread({
             );
           }}
         </ThreadPrimitive.MessagesFlatList>
-        {!started ? (
-          <View style={styles.starters}>
-            <Text variant="labelLarge" style={{ color: theme.colors.onSurfaceVariant }}>
-              Try one of these
-            </Text>
-            {STARTERS[intent].map((prompt) => (
-              <Pressable
-                key={prompt}
-                onPress={() => fill(prompt)}
-                accessibilityRole="button"
-                accessibilityLabel={prompt}
-                style={[
-                  styles.starter,
-                  { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
-                ]}>
-                <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
-                  {prompt}
-                </Text>
-              </Pressable>
-            ))}
-          </View>
-        ) : null}
-        {question && !running ? (
-          <View
-            style={[
-              styles.question,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
-            ]}>
-            <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-              {question.prompt}
-            </Text>
-            {question.choices.map((choice) => (
-              <Button
-                key={choice}
-                mode="contained-tonal"
-                onPress={() => answer(choice)}
-                style={styles.choice}>
-                {choice}
-              </Button>
-            ))}
-            {question.allowFreeform ? (
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                Or type your own answer below.
-              </Text>
-            ) : null}
-          </View>
-        ) : null}
-        {acceptedPlan && !proposedPlan && !running ? (
-          <View
-            style={[
-              styles.question,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
-            ]}>
-            <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-              Current plan
-            </Text>
-            <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
-              {oneLineGoal(acceptedPlan.goal)}
-            </Text>
-            {acceptedPlan.trainingPlan ? (
-              <>
-                <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-                  Training plan
-                </Text>
-                <ScrollView style={styles.planScroll} contentContainerStyle={styles.planContent} nestedScrollEnabled>
-                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
-                    {acceptedPlan.trainingPlan}
-                  </Text>
-                </ScrollView>
-              </>
-            ) : null}
-          </View>
-        ) : null}
-        {proposedPlan && !running ? (
-          <View
-            style={[
-              styles.question,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
-            ]}>
-            <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-              Proposed plan
-            </Text>
-            <ScrollView style={styles.planScroll} contentContainerStyle={styles.planContent} nestedScrollEnabled>
-              {proposedPlan.trainingPlan ? (
-                <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-                  Goal
-                </Text>
-              ) : null}
-              <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
-                {proposedPlan.goal}
-              </Text>
-              {proposedPlan.trainingPlan ? (
-                <>
-                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-                    Training plan
-                  </Text>
-                  <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
-                    {proposedPlan.trainingPlan}
-                  </Text>
-                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-                    Workouts
-                  </Text>
-                </>
-              ) : null}
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                {[
-                  proposedPlan.weeks ? `${proposedPlan.weeks} weeks` : 'No set date',
-                  proposedPlan.daysPerWeek ? `${proposedPlan.daysPerWeek} times a week` : null,
-                  `${proposedPlan.sessionCount} sessions`,
-                  proposedPlan.thresholdPaceSecondsPer500m &&
-                  proposedPlan.baseline?.protocol !== 'beginner'
-                    ? `Threshold ${formatPace(proposedPlan.thresholdPaceSecondsPer500m)} /500m`
-                    : null,
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
-              </Text>
-              <BaselinePlanChoices
-                plan={proposedPlan}
-                proposed
-                disabled={accepting}
-                onChange={onProposedPlanChange}
-              />
-              {proposedPlan.sport && !proposedPlan.baseline ? (
-                <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                  {proposedPlan.skippedBaseline
-                    ? 'Workouts use perceived effort.'
-                    : 'Targets will be set after your baseline test.'}
-                </Text>
-              ) : null}
-              {proposedPlan.sessions.map((session, index) => (
-                <View key={session.id} style={styles.planItem}>
-                  <Text variant="titleSmall">
-                    {index + 1}. {session.name}
-                  </Text>
-                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                    {coachedWorkoutDescription(session.workout, session.draft)} · {totalsLabel(session.workout)}
-                  </Text>
-                  {session.draft?.why ? (
-                    <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                      {session.draft.why}
-                    </Text>
-                  ) : null}
-                </View>
-              ))}
-              {proposedPlan.milestones?.length ? (
-                <View style={styles.planItem}>
-                  <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-                    Milestones
-                  </Text>
-                  {proposedPlan.milestones.map((milestone) => (
-                    <View key={milestone.session} style={styles.planItem}>
-                      <Text variant="labelLarge" style={{ color: theme.colors.onSurface }}>
-                        {milestone.title}
-                      </Text>
-                      <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                        {milestone.detail}
-                      </Text>
-                    </View>
-                  ))}
-                </View>
-              ) : null}
-            </ScrollView>
-            {acceptError ? (
-              <Text variant="bodySmall" style={{ color: theme.colors.error }}>
-                {acceptError}
-              </Text>
-            ) : null}
-            <Button mode="contained" onPress={() => void accept()} disabled={accepting}>
-              Accept plan
-            </Button>
-            <Button mode="contained-tonal" onPress={() => fill('Please change the plan.')}>
-              Ask for a change
-            </Button>
-          </View>
-        ) : null}
-        {proposedWorkout && !running ? (
-          <View
-            style={[
-              styles.question,
-              { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
-            ]}>
-            <Text variant="titleSmall" style={{ color: theme.colors.onSurface }}>
-              Proposed workout
-            </Text>
-            <Text variant="bodyMedium" style={{ color: theme.colors.onSurface }}>
-              {proposedWorkout.name}
-            </Text>
-            <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-              {workoutDescription(proposedWorkout.workout)} · {totalsLabel(proposedWorkout.workout)}
-            </Text>
-            {proposedWorkout.why ? (
-              <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                {proposedWorkout.why}
-              </Text>
-            ) : null}
-            {saveWorkoutError ? (
-              <Text variant="bodySmall" style={{ color: theme.colors.error }}>
-                {saveWorkoutError}
-              </Text>
-            ) : null}
-            <Button mode="contained" onPress={() => void saveWorkout()} disabled={savingWorkout}>
-              Save
-            </Button>
-            <Button mode="contained-tonal" onPress={() => fill('Please change the workout.')}>
-              Change
-            </Button>
-          </View>
-        ) : null}
-        {workoutSaved && !proposedWorkout && !running ? (
-          <Text variant="bodyMedium" style={{ color: theme.colors.onSurface, paddingBottom: space.md }}>
-            Saved to your library.
-          </Text>
-        ) : null}
         <ComposerPrimitive.Root
           style={[
             styles.composer,
@@ -563,6 +566,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     paddingVertical: space.sm,
   },
+  threadFooter: { gap: space.sm },
   starters: { gap: space.sm, paddingBottom: space.md },
   starter: {
     borderWidth: 1,
@@ -579,7 +583,6 @@ const styles = StyleSheet.create({
   },
   choice: { alignSelf: 'stretch' },
   planItem: { gap: 2 },
-  planScroll: { maxHeight: 480, flexGrow: 0, flexShrink: 1 },
   planContent: { gap: space.sm },
   composer: {
     flexDirection: 'row',
