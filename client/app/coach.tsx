@@ -1,5 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
+import { useTheme } from 'react-native-paper';
 import { CoachChat } from '@/src/components/coach/CoachChat';
 import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
@@ -16,6 +17,7 @@ export default function CoachScreen() {
   useAuthStore((s) => s.tokens);
   const userId = currentUserId();
   const live = useAccountStore((s) => s.live);
+  const theme = useTheme();
   const close = () => {
     if (router.canGoBack()) router.back();
     else router.replace(intent === 'goal' || planMode ? '/settings?tab=plans' : '/');
@@ -38,7 +40,7 @@ export default function CoachScreen() {
       onClose={close}
       closeAccessibilityLabel="Close coaching chat"
       scroll={false}>
-      <View style={styles.column}>
+      <View style={[styles.column, { backgroundColor: theme.colors.background }]}>
         {!live ? (
           <Notice message="Account storage is not set up, so coaching chat cannot run yet." />
         ) : !userId ? (

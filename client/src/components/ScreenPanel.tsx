@@ -24,11 +24,14 @@ export function ScreenPanel({
   const theme = useTheme();
 
   const body = scroll ? (
-    <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
+    <ScrollView
+      contentContainerStyle={styles.scroll}
+      keyboardShouldPersistTaps="handled"
+      style={{ backgroundColor: theme.colors.background }}>
       {children}
     </ScrollView>
   ) : (
-    <View style={styles.body}>{children}</View>
+    <View style={[styles.body, { backgroundColor: theme.colors.background }]}>{children}</View>
   );
 
   return (
