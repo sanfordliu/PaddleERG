@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 import { Button, Text, useTheme } from 'react-native-paper';
+import { ActionTile } from '@/src/components/ActionTile';
 import { ConfirmModal } from '@/src/components/workouts/ConfirmModal';
 import { Notice } from '@/src/components/Notice';
 import type { PasskeyCredential } from '@/src/auth/api';
@@ -134,27 +135,15 @@ export function PasskeyAccountSection({ userId }: { userId: string }) {
         passkeys.map((passkey) => {
           const detail = passkeyDetail(passkey);
           return (
-            <View
+            <ActionTile
               key={passkey.credentialId}
-              style={[styles.row, { borderColor: theme.colors.outlineVariant }]}>
-              <View style={styles.rowText}>
-                <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
-                  {passkeyLabel(passkey)}
-                </Text>
-                {detail ? (
-                  <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-                    {detail}
-                  </Text>
-                ) : null}
-              </View>
-              <Button
-                mode="outlined"
-                textColor={theme.colors.error}
-                disabled={busy}
-                onPress={() => setPendingRevoke(passkey)}>
-                Revoke
-              </Button>
-            </View>
+              title={passkeyLabel(passkey)}
+              lines={detail ? [detail] : []}
+              delete
+              onDelete={() => setPendingRevoke(passkey)}
+              deleteDisabled={busy}
+              deleteLabel={`Revoke ${passkeyLabel(passkey)}`}
+            />
           );
         })
       )}
@@ -194,16 +183,5 @@ const styles = StyleSheet.create({
   wrap: {
     width: '100%',
     gap: space.sm,
-  },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.md,
-    paddingVertical: space.sm,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  rowText: {
-    flex: 1,
-    gap: 2,
   },
 });

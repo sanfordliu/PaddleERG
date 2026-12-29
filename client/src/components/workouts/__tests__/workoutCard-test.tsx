@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { PaperProvider } from 'react-native-paper';
 import { paperTheme } from '@/src/theme';
-import { PlanWorkoutTile } from '../WorkoutCard';
+import { LibraryWorkoutCard, PlanWorkoutTile } from '../WorkoutCard';
 
 jest.mock('@expo/vector-icons/MaterialCommunityIcons', () => ({
   __esModule: true,
@@ -59,5 +59,47 @@ describe('PlanWorkoutTile', () => {
   test('later plan tiles have no start button', async () => {
     await renderTile(<PlanWorkoutTile name="Steady 20:00" lines={['20:00', '20:00 total']} />);
     expect(screen.queryByLabelText('Start Steady 20:00')).toBeNull();
+  });
+});
+
+describe('LibraryWorkoutCard', () => {
+  test('opens from the body and starts only from play', async () => {
+    const onOpen = jest.fn();
+    const onStart = jest.fn();
+    await renderTile(
+      <LibraryWorkoutCard
+        name="Easy 20 minutes"
+        lines={['20:00', '20:00 total']}
+        wide={false}
+        canStart
+        onStart={onStart}
+        onOpen={onOpen}
+      />
+    );
+
+    await fireEvent.press(screen.getByLabelText('Edit Easy 20 minutes'));
+    expect(onOpen).toHaveBeenCalledTimes(1);
+    expect(onStart).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByLabelText('Start Easy 20 minutes'));
+    expect(onStart).toHaveBeenCalledTimes(1);
+  });
+
+  test('free paddle starts without opening an editor', async () => {
+    const onStart = jest.fn();
+    await renderTile(
+      <LibraryWorkoutCard
+        name="Free paddle"
+        lines={['Just start paddling', 'No steps or targets']}
+        wide={false}
+        canStart={false}
+        onStart={onStart}
+      />
+    );
+
+    expect(screen.queryByLabelText('Edit Free paddle')).toBeNull();
+    expect(screen.getByLabelText('Start Free paddle')).toBeDisabled();
+    await fireEvent.press(screen.getByText('Free paddle'));
+    expect(onStart).not.toHaveBeenCalled();
   });
 });

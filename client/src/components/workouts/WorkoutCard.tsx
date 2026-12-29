@@ -1,47 +1,5 @@
-import { StyleSheet, View } from 'react-native';
-import { IconButton, Text, TouchableRipple, useTheme } from 'react-native-paper';
-import { space } from '@/src/theme';
-
-function CardBody({ name, lines }: { name: string; lines: string[] }) {
-  const theme = useTheme();
-  return (
-    <View style={styles.cardTextInner}>
-      <Text variant="titleMedium" style={styles.name}>
-        {name}
-      </Text>
-      {lines.map((line) => (
-        <Text key={line} variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-          {line}
-        </Text>
-      ))}
-    </View>
-  );
-}
-
-/** Trailing play control. Grey and disabled until the erg can start the workout. */
-function StartPlayButton({
-  name,
-  canStart,
-  onStart,
-}: {
-  name: string;
-  canStart: boolean;
-  onStart: () => void;
-}) {
-  const theme = useTheme();
-  return (
-    <IconButton
-      icon="play"
-      mode="contained"
-      size={22}
-      containerColor={canStart ? theme.colors.primary : theme.colors.secondaryContainer}
-      iconColor={canStart ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
-      disabled={!canStart}
-      accessibilityLabel={`Start ${name}`}
-      onPress={onStart}
-    />
-  );
-}
+import { StyleSheet } from 'react-native';
+import { ActionTile } from '@/src/components/ActionTile';
 
 /** Plan tile. Only the play button starts the next workout, and only with an erg. */
 export function PlanWorkoutTile({
@@ -57,20 +15,13 @@ export function PlanWorkoutTile({
   canStart?: boolean;
   onStart?: () => void;
 }) {
-  const theme = useTheme();
-  const body = <CardBody name={name} lines={lines} />;
   return (
-    <View
-      style={[
-        styles.card,
-        {
-          backgroundColor: highlight ? theme.colors.primaryContainer : theme.colors.surface,
-          borderColor: highlight ? theme.colors.primary : theme.colors.outlineVariant,
-        },
-      ]}>
-      <View style={styles.cardText}>{body}</View>
-      {onStart ? <StartPlayButton name={name} canStart={canStart} onStart={onStart} /> : null}
-    </View>
+    <ActionTile
+      title={name}
+      lines={lines}
+      highlight={highlight}
+      start={onStart ? { onPress: onStart, canStart } : undefined}
+    />
   );
 }
 
@@ -90,43 +41,20 @@ export function LibraryWorkoutCard({
   onStart: () => void;
   onOpen?: () => void;
 }) {
-  const theme = useTheme();
-  const body = <CardBody name={name} lines={lines} />;
   return (
-    <View
-      style={[
-        styles.card,
-        wide ? styles.cardWide : null,
-        { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant },
-      ]}>
-      {onOpen ? (
-        <TouchableRipple
-          style={styles.cardText}
-          accessibilityRole="button"
-          accessibilityLabel={`Edit ${name}`}
-          onPress={onOpen}>
-          {body}
-        </TouchableRipple>
-      ) : (
-        <View style={styles.cardText}>{body}</View>
-      )}
-      <StartPlayButton name={name} canStart={canStart} onStart={onStart} />
-    </View>
+    <ActionTile
+      title={name}
+      lines={lines}
+      open={Boolean(onOpen)}
+      onPress={onOpen}
+      pressLabel={onOpen ? `Edit ${name}` : undefined}
+      start={{ onPress: onStart, canStart }}
+      style={wide ? styles.cardWide : styles.card}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  card: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 16,
-    overflow: 'hidden',
-    paddingRight: space.sm,
-  },
+  card: { width: '100%' },
   cardWide: { width: '48.5%' },
-  cardText: { flex: 1 },
-  cardTextInner: { paddingVertical: space.md, paddingHorizontal: space.lg, gap: 2 },
-  name: { fontWeight: '700' },
 });

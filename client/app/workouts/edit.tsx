@@ -4,8 +4,8 @@ import { ScrollView, StyleSheet, useWindowDimensions, View } from 'react-native'
 import { Button, Icon, Switch, Text, TextInput, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
 import { ScreenPanel } from '@/src/components/ScreenPanel';
+import { ActionTile } from '@/src/components/ActionTile';
 import { ConfirmModal } from '@/src/components/workouts/ConfirmModal';
-import { DragHandle } from '@/src/components/workouts/DragHandle';
 import { ItemActions, ItemMenu } from '@/src/components/workouts/ItemMenu';
 import { NumberStepper } from '@/src/components/workouts/NumberStepper';
 import { StepCard } from '@/src/components/workouts/StepCard';
@@ -219,14 +219,14 @@ function WorkoutEditor({
           }
           dragging={drag?.dragId === dragKey}
           dragOver={drag?.overId === dragKey && drag.dragId !== dragKey}
-          dragHandle={
-            drag ? (
-              <DragHandle
-                label={dragLabel}
-                dragging={drag.dragId === dragKey}
-                {...drag.handleProps(dragKey)}
-              />
-            ) : null
+          reorder={
+            drag
+              ? {
+                  label: dragLabel,
+                  dragging: drag.dragId === dragKey,
+                  handleProps: drag.handleProps(dragKey),
+                }
+              : undefined
           }
           menu={<ItemMenu {...itemProps} />}
           actions={<ItemActions {...itemProps} />}
@@ -476,53 +476,47 @@ function RepeatBlock({
   }, [stepDrag.dragging]);
 
   return (
-    <View
-      ref={rowRef}
-      collapsable={false}
-      style={[
-        styles.repeat,
-        {
-          backgroundColor: dragOver ? theme.colors.secondaryContainer : theme.colors.surface,
-          borderColor: theme.colors.outlineVariant,
-          opacity: dragging ? 0.4 : 1,
-        },
-      ]}>
-      <View style={styles.repeatHeader}>
-        <DragHandle label="this repeat" dragging={dragging} {...handleProps} />
-        <Icon source="repeat" size={20} color={theme.colors.secondary} />
-        <Text variant="titleMedium" style={styles.repeatTitle}>
-          Repeat
-        </Text>
-        <NumberStepper
-          compact
-          label="Repeat count"
-          value={block.repeat}
-          {...WORKOUT_LIMITS.repeat}
-          step={1}
-          format={(n) => `${n}×`}
-          parse={parseRepeat}
-          onChange={(repeat) => onChangeBlock({ ...block, repeat })}
-        />
-        <ItemMenu
-          label="this repeat"
-          isFirst={blockIndex === 0}
-          isLast={blockIndex === blockCount - 1}
-          onAction={onAction}
-        />
-      </View>
-      {block.steps.map((_, stepIndex) => renderStep(stepIndex, stepDrag))}
-      <Button
-        icon="plus"
-        textColor={theme.colors.secondary}
-        style={styles.addInside}
-        disabled={block.steps.length >= WORKOUT_LIMITS.stepsPerBlock}
-        onPress={() => {
-          const next = addStep(block);
-          onChangeBlock(next);
-          onOpenStep(next.steps[next.steps.length - 1].key);
-        }}>
-        Add step inside repeat
-      </Button>
+    <View ref={rowRef} collapsable={false}>
+      <ActionTile
+        title="Repeat"
+        leading={<Icon source="repeat" size={20} color={theme.colors.secondary} />}
+        reorder={{ label: 'this repeat', dragging, handleProps }}
+        trailing={
+          <NumberStepper
+            compact
+            label="Repeat count"
+            value={block.repeat}
+            {...WORKOUT_LIMITS.repeat}
+            step={1}
+            format={(n) => `${n}×`}
+            parse={parseRepeat}
+            onChange={(repeat) => onChangeBlock({ ...block, repeat })}
+          />
+        }
+        menu={
+          <ItemMenu
+            label="this repeat"
+            isFirst={blockIndex === 0}
+            isLast={blockIndex === blockCount - 1}
+            onAction={onAction}
+          />
+        }
+        dragging={dragging}
+        dragOver={dragOver}>
+        {block.steps.map((_, stepIndex) => renderStep(stepIndex, stepDrag))}
+        <Button
+          icon="plus"
+          textColor={theme.colors.secondary}
+          style={styles.addInside}
+          disabled={block.steps.length >= WORKOUT_LIMITS.stepsPerBlock}
+          onPress={() => {
+            const next = addStep(block);
+            onChangeBlock(next);
+            onOpenStep(next.steps[next.steps.length - 1].key);
+          }}>
+          Add step inside repeat
+        </Button>
+      </ActionTile>
     </View>
   );
 }
@@ -543,13 +537,6 @@ const styles = StyleSheet.create({
   },
   wideSteps: { flex: 3 },
   widePanel: { flex: 2 },
-  repeat: { borderWidth: 1, borderRadius: 12, padding: space.sm, gap: space.sm },
-  repeatHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.sm,
-  },
-  repeatTitle: { flex: 1, fontWeight: '700' },
   addInside: { alignSelf: 'flex-start' },
   pair: { flexDirection: 'row', gap: space.md },
   half: { flex: 1 },

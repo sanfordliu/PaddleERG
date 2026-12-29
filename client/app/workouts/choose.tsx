@@ -1,12 +1,13 @@
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, View, useWindowDimensions } from 'react-native';
-import { IconButton, Text, TouchableRipple, useTheme } from 'react-native-paper';
+import { IconButton, Text, useTheme } from 'react-native-paper';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { accountApi } from '@/src/account/api';
 import { nextPlanSession, type PlanState } from '@/src/account/plan';
 import { ConnectButton } from '@/src/components/ConnectButton';
 import { Notice } from '@/src/components/Notice';
+import { LibraryWorkoutCard } from '@/src/components/workouts/WorkoutCard';
 import { BUILT_IN_WORKOUTS } from '@paddleerg/shared';
 import { selectAuthUserId, useAuthStore } from '@/src/store/authStore';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
@@ -40,47 +41,15 @@ export default function ChooseWorkoutScreen() {
   }, [userId]);
 
   const card = (workout: StructuredWorkout, lines: string[], onStart: () => void, onOpen?: () => void) => (
-    <View
+    <LibraryWorkoutCard
       key={workout.id}
-      style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]}>
-      {onOpen ? (
-        <TouchableRipple style={styles.cardText} onPress={onOpen} accessibilityRole="button">
-          <View style={styles.cardTextInner}>
-            <Text variant="titleMedium" style={styles.name}>
-              {workout.name}
-            </Text>
-            {lines.map((line) => (
-              <Text key={line} variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                {line}
-              </Text>
-            ))}
-          </View>
-        </TouchableRipple>
-      ) : (
-        <View style={styles.cardText}>
-          <View style={styles.cardTextInner}>
-            <Text variant="titleMedium" style={styles.name}>
-              {workout.name}
-            </Text>
-            {lines.map((line) => (
-              <Text key={line} variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                {line}
-              </Text>
-            ))}
-          </View>
-        </View>
-      )}
-      <IconButton
-        icon="play"
-        mode="contained"
-        size={22}
-        containerColor={canStart ? theme.colors.primary : theme.colors.secondaryContainer}
-        iconColor={canStart ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
-        disabled={!canStart}
-        accessibilityLabel={`Start ${workout.name}`}
-        onPress={onStart}
-      />
-    </View>
+      name={workout.name}
+      lines={lines}
+      wide={false}
+      canStart={canStart}
+      onStart={onStart}
+      onOpen={onOpen}
+    />
   );
 
   return (
@@ -144,32 +113,13 @@ export default function ChooseWorkoutScreen() {
           <Text variant="titleSmall" style={{ color: theme.colors.onSurfaceVariant }}>
             Workouts
           </Text>
-          <View
-            style={[styles.card, { backgroundColor: theme.colors.surface, borderColor: theme.colors.outlineVariant }]}>
-            <View style={styles.cardText}>
-              <View style={styles.cardTextInner}>
-                <Text variant="titleMedium" style={styles.name}>
-                  {FREE_PADDLE_NAME}
-                </Text>
-                <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                  Just start paddling
-                </Text>
-                <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                  No steps or targets
-                </Text>
-              </View>
-            </View>
-            <IconButton
-              icon="play"
-              mode="contained"
-              size={22}
-              containerColor={canStart ? theme.colors.primary : theme.colors.secondaryContainer}
-              iconColor={canStart ? theme.colors.onPrimary : theme.colors.onSurfaceVariant}
-              disabled={!canStart}
-              accessibilityLabel={`Start ${FREE_PADDLE_NAME}`}
-              onPress={startFreePaddle}
-            />
-          </View>
+          <LibraryWorkoutCard
+            name={FREE_PADDLE_NAME}
+            lines={['Just start paddling', 'No steps or targets']}
+            wide={false}
+            canStart={canStart}
+            onStart={startFreePaddle}
+          />
           {BUILT_IN_WORKOUTS.map(({ workout }) =>
             card(
               workout,
@@ -221,17 +171,5 @@ const styles = StyleSheet.create({
   settingsEnd: { marginLeft: 'auto' },
   headerActions: { flexDirection: 'row', alignItems: 'center', gap: space.xs, flexWrap: 'wrap' },
   scroll: { paddingBottom: space.xl, gap: space.md },
-  card: {
-    width: '100%',
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
-    borderRadius: 16,
-    overflow: 'hidden',
-    paddingRight: space.sm,
-  },
-  cardText: { flex: 1 },
-  cardTextInner: { paddingVertical: space.md, paddingHorizontal: space.lg, gap: 2 },
-  name: { fontWeight: '700' },
   back: { textAlign: 'center', fontWeight: '700', paddingVertical: space.lg },
 });

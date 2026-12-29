@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View, type View as RNView } from 'react-native';
-import { Button, Chip, Icon, Portal, Switch, Text, useTheme } from 'react-native-paper';
+import { Button, Chip, Portal, Text, useTheme } from 'react-native-paper';
+import { ActionTile } from '@/src/components/ActionTile';
 import { SettingsSection } from '@/src/components/settings/SettingsSection';
 import { METRIC_CATALOG, getMetricDef, type MetricId } from '@/src/metrics/catalog';
 import { MAX_TILES, useLayoutStore } from '@/src/store/layoutStore';
@@ -18,21 +19,9 @@ type DragPreview = {
   y: number;
 };
 
-function MetricLabel({ id }: { id: MetricId }) {
-  const theme = useTheme();
-  const def = getMetricDef(id);
-  return (
-    <View style={styles.label} pointerEvents="none">
-      <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
-        {def.label}
-      </Text>
-      {def.unit ? (
-        <Text variant="bodySmall" style={{ color: theme.colors.onSurfaceVariant }}>
-          {def.unit}
-        </Text>
-      ) : null}
-    </View>
-  );
+function metricLines(id: MetricId): string[] {
+  const unit = getMetricDef(id).unit;
+  return unit ? [unit] : [];
 }
 
 /** Choose which metrics appear on the workout screen and in what order. */
@@ -109,6 +98,41 @@ export function DisplayTab() {
     };
   }, [dragId]);
 
+  const startDrag = (
+    id: MetricId,
+    e: {
+      preventDefault?: () => void;
+      button?: number;
+      nativeEvent: { clientX?: number; clientY?: number; pointerId?: number; button?: number };
+      currentTarget: unknown;
+    }
+  ) => {
+    if (Platform.OS !== 'web') return;
+    const button = e.button ?? e.nativeEvent.button;
+    if (typeof button === 'number' && button !== 0) return;
+    e.preventDefault?.();
+    const native = e.nativeEvent;
+    const target = e.currentTarget as {
+      setPointerCapture?: (pointerId: number) => void;
+    };
+    const rect = rowRefs.current[id]?.getBoundingClientRect?.();
+    if (!rect) return;
+    if (native.pointerId != null) target.setPointerCapture?.(native.pointerId);
+    const clientX = native.clientX ?? rect.left;
+    const clientY = native.clientY ?? rect.top;
+    grabOffsetRef.current = { x: clientX - rect.left, y: clientY - rect.top };
+    dragIdRef.current = id;
+    setDragId(id);
+    setOverId(null);
+    setPreview({
+      id,
+      width: rect.width,
+      height: rect.height,
+      x: rect.left,
+      y: rect.top,
+    });
+  };
+
   const previewDef = preview ? getMetricDef(preview.id) : null;
 
   return (
@@ -132,88 +156,63 @@ export function DisplayTab() {
             No metrics shown. Turn some on below.
           </Text>
         ) : null}
-        {tileIds.map((id) => {
-          const def = getMetricDef(id);
-          const isDragging = dragId === id;
-          const isDragOver = overId === id && dragId !== id;
-          return (
-            <View
-              key={id}
-              ref={(node) => {
-                rowRefs.current[id] = node as RowHost | null;
-              }}
-              style={[
-                styles.row,
-                {
-                  borderRadius: theme.roundness,
-                  backgroundColor: isDragOver
-                    ? theme.colors.secondaryContainer
-                    : isDragging
-                      ? theme.colors.surfaceVariant
-                      : 'transparent',
-                  opacity: isDragging ? 0.35 : 1,
-                },
-              ]}>
-              <View style={styles.dragZone}>
-                <View
-                  style={[styles.handle, Platform.OS === 'web' ? styles.handleWeb : null]}
-                  accessibilityLabel={`Drag to reorder ${def.label}`}
-                  onPointerDown={(e) => {
-                    if (Platform.OS !== 'web') return;
-                    if ('button' in e && typeof e.button === 'number' && e.button !== 0) return;
-                    e.preventDefault?.();
-                    const native = e.nativeEvent as {
-                      clientX?: number;
-                      clientY?: number;
-                      pointerId?: number;
-                    };
-                    const target = e.currentTarget as unknown as {
-                      setPointerCapture?: (pointerId: number) => void;
-                      getBoundingClientRect?: () => DOMRect;
-                    };
-                    const rect = rowRefs.current[id]?.getBoundingClientRect?.();
-                    if (!rect) return;
-                    if (native.pointerId != null) target.setPointerCapture?.(native.pointerId);
-                    const clientX = native.clientX ?? rect.left;
-                    const clientY = native.clientY ?? rect.top;
-                    grabOffsetRef.current = { x: clientX - rect.left, y: clientY - rect.top };
-                    dragIdRef.current = id;
-                    setDragId(id);
-                    setOverId(null);
-                    setPreview({
-                      id,
-                      width: rect.width,
-                      height: rect.height,
-                      x: rect.left,
-                      y: rect.top,
-                    });
-                  }}>
-                  <Icon
-                    source="drag"
-                    size={22}
-                    color={isDragging ? theme.colors.secondary : theme.colors.onSurfaceVariant}
-                  />
-                </View>
-                <MetricLabel id={id} />
+        <View style={styles.list}>
+          {tileIds.map((id) => {
+            const def = getMetricDef(id);
+            const isDragging = dragId === id;
+            const isDragOver = overId === id && dragId !== id;
+            return (
+              <View
+                key={id}
+                ref={(node) => {
+                  rowRefs.current[id] = node as RowHost | null;
+                }}>
+                <ActionTile
+                  title={def.label}
+                  lines={metricLines(id)}
+                  reorder={{
+                    label: def.label,
+                    dragging: isDragging,
+                    handleProps: {
+                      onPointerDown: (e) => startDrag(id, e),
+                    },
+                  }}
+                  enable={{
+                    value: true,
+                    onValueChange: () => removeTile(id),
+                    accessibilityLabel: `Show ${def.label}`,
+                  }}
+                  dragging={isDragging}
+                  dragOver={isDragOver}
+                />
               </View>
-              <Switch value onValueChange={() => removeTile(id)} />
-            </View>
-          );
-        })}
+            );
+          })}
+        </View>
       </SettingsSection>
 
       <SettingsSection
         title="Available"
         hint={atLimit ? `${MAX_TILES} metrics shown. Turn one off to add another.` : undefined}>
-        {offIds.map((id) => (
-          <View key={id} style={styles.row}>
-            <View style={styles.dragZone}>
-              <View style={styles.handle} />
-              <MetricLabel id={id} />
-            </View>
-            <Switch value={false} disabled={atLimit} onValueChange={() => addTile(id)} />
-          </View>
-        ))}
+        <View style={styles.list}>
+          {offIds.map((id) => {
+            const def = getMetricDef(id);
+            return (
+              <ActionTile
+                key={id}
+                title={def.label}
+                lines={metricLines(id)}
+                spacer
+                enable={{
+                  value: false,
+                  disabled: atLimit,
+                  onValueChange: () => addTile(id),
+                  accessibilityLabel: `Show ${def.label}`,
+                }}
+              />
+            );
+          })}
+        </View>
       </SettingsSection>
 
       <Button
@@ -235,15 +234,14 @@ export function DisplayTab() {
                 top: preview.y,
                 width: preview.width,
                 height: preview.height,
-                borderRadius: theme.roundness,
-                backgroundColor: theme.colors.elevation.level3,
-                borderColor: theme.colors.outline,
               },
             ]}>
-            <View style={styles.handle}>
-              <Icon source="drag" size={22} color={theme.colors.secondary} />
-            </View>
-            <MetricLabel id={preview.id} />
+            <ActionTile
+              title={previewDef.label}
+              lines={metricLines(preview.id)}
+              reorder={{ label: previewDef.label, dragging: true }}
+              enable={{ value: true, onValueChange: () => undefined }}
+            />
           </View>
         </Portal>
       ) : null}
@@ -270,35 +268,9 @@ const styles = StyleSheet.create({
     marginHorizontal: space.md,
     marginBottom: space.sm,
   },
-  row: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginHorizontal: space.xs,
-    paddingVertical: space.sm,
-    paddingRight: space.sm,
-    gap: space.xs,
-  },
-  dragZone: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: space.xs,
-    minHeight: 40,
-  },
-  handle: {
-    justifyContent: 'center',
-    alignItems: 'center',
-    width: 40,
-    height: 40,
-  },
-  handleWeb: {
-    ...(Platform.OS === 'web'
-      ? ({ cursor: 'grab', userSelect: 'none', touchAction: 'none' } as object)
-      : null),
-  },
-  label: {
-    flex: 1,
-    gap: 2,
+  list: {
+    gap: space.sm,
+    marginHorizontal: space.md,
   },
   reset: {
     alignSelf: 'flex-start',
@@ -307,11 +279,6 @@ const styles = StyleSheet.create({
   preview: {
     position: 'absolute',
     zIndex: 3000,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingRight: space.sm,
-    gap: space.xs,
-    borderWidth: StyleSheet.hairlineWidth,
     opacity: 0.96,
     elevation: 12,
     ...(Platform.OS === 'web'
