@@ -4,6 +4,7 @@ import { StyleSheet, View } from 'react-native';
 import { Text, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
 import { BaselineReview } from '@/src/components/coach/BaselinePanel';
+import { ErgStartNotice } from '@/src/components/workouts/ErgStartNotice';
 import { PlanWorkoutTile } from '@/src/components/workouts/WorkoutCard';
 import { useAccountStore } from '@/src/account/accountStore';
 import { accountApi } from '@/src/account/api';
@@ -60,6 +61,7 @@ export function PlanHome() {
           message={`Pace bands updated. Threshold moved from ${formatPace(visiblePlan.previousThresholdPaceSecondsPer500m ?? undefined)} to ${formatPace(visiblePlan.thresholdPaceSecondsPer500m ?? undefined)} /500m. Plan paces were recalculated from the same effort bands.`}
         />
       ) : null}
+      <ErgStartNotice />
       {blocked === 'session' ? (
         <Notice message="Finish the current workout before starting another." />
       ) : null}

@@ -47,6 +47,7 @@ import {
   type IntervalRun,
 } from '@/src/workouts/core/engine';
 import type { StructuredWorkout } from '@/src/workouts/core/format';
+import { HR_DROP_NOTICE } from '@/src/workouts/deviceReconnect';
 
 export type { WorkoutPhase, WorkoutSummary } from '@/src/store/workoutSession';
 
@@ -95,6 +96,8 @@ interface WorkoutState {
   /** Latest BPM from a dedicated HR strap; wins over FTMS-embedded HR. */
   hrBpm: number | null;
   error: string | null;
+  /** Heart-rate link notice. Kept apart from `error` so an erg notice stays visible. */
+  hrError: string | null;
   metrics: LiveMetrics;
   phase: WorkoutPhase;
   startedAt: number | null;
@@ -163,6 +166,7 @@ interface WorkoutState {
   clearWorkout: () => void;
   clearSaved: () => void;
   clearError: () => void;
+  clearHrError: () => void;
   clearNotificationLog: () => void;
 }
 
@@ -332,7 +336,6 @@ function beginErgAutoReconnectInternal(set: Set, get: Get) {
   set({
     connection: 'reconnecting',
     device: remembered,
-    error: null,
   });
 
   adapter.startAutoReconnect((device) => {
@@ -356,9 +359,9 @@ function beginHrAutoReconnectInternal(set: Set, get: Get) {
       hrConnection: 'disconnected',
       hrDevice: remembered,
       hrBpm: null,
-      error: remembered
+      hrError: remembered
         ? `Previously connected to ${remembered.name || 'your HR monitor'}. Tap Connect HR to choose it again (browsers cannot reconnect after a refresh).`
-        : get().error,
+        : get().hrError,
     });
     return;
   }
@@ -367,7 +370,6 @@ function beginHrAutoReconnectInternal(set: Set, get: Get) {
   set({
     hrConnection: 'reconnecting',
     hrDevice: remembered,
-    error: null,
   });
 
   adapter.startAutoReconnect((device) => {
@@ -375,7 +377,7 @@ function beginHrAutoReconnectInternal(set: Set, get: Get) {
       const message = e instanceof Error ? e.message : String(e);
       set({
         hrConnection: 'reconnecting',
-        error: message,
+        hrError: message,
         hrDevice: adapter.getRememberedDeviceInfo() ?? device,
       });
       beginHrAutoReconnectInternal(set, get);
@@ -398,7 +400,7 @@ function onConnectionLost(set: Set, get: Get) {
     lastDeviceTotals: {},
     leadIn: null,
     error: wasInProgress && pausePatch.phase !== 'finished'
-      ? 'ERG disconnected. Reconnect to resume, Finish for the summary, or Discard to reset.'
+      ? 'ERG disconnected. Reconnect to resume, or Finish for the summary.'
       : null,
     gattServices: [],
     ...pausePatch,
@@ -421,7 +423,7 @@ function onHrConnectionLost(set: Set, get: Get) {
     hrDevice: remembered,
     hrBpm: null,
     metrics: next,
-    error: null,
+    hrError: HR_DROP_NOTICE,
   });
   beginHrAutoReconnectInternal(set, get);
 }
@@ -489,7 +491,7 @@ async function afterConnected(set: Set, get: Get, device: BleDeviceInfo) {
     device,
     error:
       phase === 'paused'
-        ? 'ERG reconnected. Resume, Finish for the summary, or Discard to reset.'
+        ? 'ERG reconnected. Resume or Finish for the summary.'
         : null,
   });
 }
@@ -497,7 +499,7 @@ async function afterConnected(set: Set, get: Get, device: BleDeviceInfo) {
 async function afterHrConnected(set: Set, get: Get, device: BleDeviceInfo) {
   const adapter = getHrBleAdapter();
   adapter.stopAutoReconnect();
-  set({ hrConnection: 'connecting', hrDevice: device, error: null });
+  set({ hrConnection: 'connecting', hrDevice: device, hrError: null });
 
   await adapter.startNotifications((bpm) => {
     const now = Date.now();
@@ -521,7 +523,7 @@ async function afterHrConnected(set: Set, get: Get, device: BleDeviceInfo) {
   });
 
   adapter.setConnectionLostHandler(() => onHrConnectionLost(set, get));
-  set({ hrConnection: 'connected', hrDevice: device, error: null });
+  set({ hrConnection: 'connected', hrDevice: device, hrError: null });
 }
 
 function mapConnectError(e: unknown): string | null {
@@ -590,6 +592,7 @@ export const useWorkoutStore = create<WorkoutState>()(
       hrDevice: null,
       hrBpm: null,
       error: null,
+      hrError: null,
       metrics: {},
       phase: 'idle',
       startedAt: null,
@@ -647,13 +650,13 @@ export const useWorkoutStore = create<WorkoutState>()(
         adapter.stopAutoReconnect();
         if (!adapter.isAvailable()) {
           set({
-            error:
+            hrError:
               'Bluetooth not available. On Mac use Chrome or Edge. On iOS/Android a native build is required.',
           });
           return;
         }
         try {
-          set({ hrConnection: 'connecting', error: null });
+          set({ hrConnection: 'connecting', hrError: null });
           const device = await adapter.requestHeartRateDevice();
           await afterHrConnected(set, get, device);
         } catch (e) {
@@ -661,7 +664,7 @@ export const useWorkoutStore = create<WorkoutState>()(
           if (adapter.hasLiveDevice()) {
             set({
               hrConnection: 'reconnecting',
-              error: mapConnectError(e),
+              hrError: mapConnectError(e),
               hrDevice: adapter.getRememberedDeviceInfo(),
             });
             beginHrAutoReconnectInternal(set, get);
@@ -670,7 +673,7 @@ export const useWorkoutStore = create<WorkoutState>()(
               hrConnection: 'disconnected',
               hrDevice: adapter.getRememberedDeviceInfo(),
               hrBpm: null,
-              error: mapConnectError(e),
+              hrError: mapConnectError(e),
             });
           }
         }
@@ -738,7 +741,7 @@ export const useWorkoutStore = create<WorkoutState>()(
           hrDevice: null,
           hrBpm: null,
           metrics: next,
-          error: null,
+          hrError: null,
         });
       },
 
@@ -786,6 +789,7 @@ export const useWorkoutStore = create<WorkoutState>()(
 
       resumeWorkout() {
         if (get().sessionSaved) return;
+        if (get().connection !== 'connected') return;
         const resumed = resumeSession(get());
         if (!resumed) return;
         set({ ...resumed, lastSavedSummary: null, error: null });
@@ -848,6 +852,10 @@ export const useWorkoutStore = create<WorkoutState>()(
 
       clearError() {
         set({ error: null });
+      },
+
+      clearHrError() {
+        set({ hrError: null });
       },
 
       clearNotificationLog() {

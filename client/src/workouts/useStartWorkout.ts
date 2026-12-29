@@ -22,8 +22,10 @@ export function useStartWorkout(): {
   return {
     blocked: !idle || leadIn ? 'session' : !connected ? 'erg' : null,
     start: (workout, planSessionId) => {
+      if (useWorkoutStore.getState().connection !== 'connected') return;
       void useSafetyGate.getState().requestStart(
         () => {
+          if (useWorkoutStore.getState().connection !== 'connected') return;
           usePlanFollow.getState().setSessionId(planSessionId ?? null);
           primeCues();
           startStructuredWorkout(workout);
@@ -33,7 +35,9 @@ export function useStartWorkout(): {
       );
     },
     startFreePaddle: () => {
+      if (useWorkoutStore.getState().connection !== 'connected') return;
       void useSafetyGate.getState().requestStart(() => {
+        if (useWorkoutStore.getState().connection !== 'connected') return;
         usePlanFollow.getState().setSessionId(null);
         primeCues();
         startWorkout();
