@@ -132,6 +132,8 @@ describe('free paddling totals', () => {
     paddleFor(10);
     mockErg.drop!();
     expect(store().phase).toBe('paused');
+    store().resumeWorkout();
+    expect(store().phase).toBe('paused');
     odometer += 400;
     mockErg.reconnect!({ id: 'erg', name: 'Test erg' });
     await settle();

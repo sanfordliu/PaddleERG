@@ -59,12 +59,13 @@ jest.mock('@/src/ble/adapter', () => ({
 function resetStore() {
   useWorkoutStore.getState().discardWorkout();
   useWorkoutStore.setState({
-    connection: 'disconnected',
+    connection: 'connected',
     device: null,
     hrConnection: 'disconnected',
     hrDevice: null,
     hrBpm: null,
     error: null,
+    hrError: null,
     gattServices: [],
     notificationLog: [],
     savedWorkouts: [],
@@ -111,6 +112,18 @@ describe('workoutStore pause / finish / save / discard', () => {
     expect(useWorkoutStore.getState().metrics.elapsedSeconds).toBe(3);
     expect(useWorkoutStore.getState().metrics.distanceMeters).toBe(250);
     expect(useWorkoutStore.getState().samples).toHaveLength(1);
+  });
+
+  test('resumeWorkout stays paused while the erg is disconnected', () => {
+    useWorkoutStore.getState().startWorkout();
+    jest.advanceTimersByTime(4000);
+    useWorkoutStore.getState().pauseWorkout();
+    useWorkoutStore.setState({ connection: 'disconnected' });
+
+    useWorkoutStore.getState().resumeWorkout();
+    expect(useWorkoutStore.getState().phase).toBe('paused');
+    jest.advanceTimersByTime(2000);
+    expect(useWorkoutStore.getState().metrics.elapsedSeconds).toBe(4);
   });
 
   test('resumeWorkout continues elapsed time from the paused value', () => {

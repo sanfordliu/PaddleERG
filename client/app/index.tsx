@@ -28,6 +28,8 @@ export default function HomeScreen() {
   const hrConnection = useWorkoutStore((s) => s.hrConnection);
   const error = useWorkoutStore((s) => s.error);
   const clearError = useWorkoutStore((s) => s.clearError);
+  const hrError = useWorkoutStore((s) => s.hrError);
+  const clearHrError = useWorkoutStore((s) => s.clearHrError);
   const phase = useWorkoutStore((s) => s.phase);
   const leadIn = useWorkoutStore((s) => s.leadIn);
   const finished = useFinishNotice((s) => s.text);
@@ -90,6 +92,7 @@ export default function HomeScreen() {
         </View>
 
         {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
+        {hrError ? <Notice tone="warning" message={hrError} onDismiss={clearHrError} /> : null}
         {finished ? (
           <Notice tone="success" message={finished} onDismiss={() => clearFinished(null)} />
         ) : null}

@@ -2,6 +2,7 @@ import { router } from 'expo-router';
 import { StyleSheet, useWindowDimensions, View } from 'react-native';
 import { Button } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
+import { ErgStartNotice } from '@/src/components/workouts/ErgStartNotice';
 import { LibraryWorkoutCard } from '@/src/components/workouts/WorkoutCard';
 import { BUILT_IN_WORKOUTS, convertAiDraft, workoutMatchesDraft } from '@paddleerg/shared';
 import { useWorkoutLibraryStore } from '@/src/store/workoutLibraryStore';
@@ -34,6 +35,7 @@ export function WorkoutsLibrary() {
         New workout
       </Button>
       <PaceUpdateNotice />
+      <ErgStartNotice />
       {blocked === 'session' ? (
         <Notice message="Finish the current workout before starting another." />
       ) : null}

@@ -7,6 +7,7 @@ import { accountApi } from '@/src/account/api';
 import { usePlanFollow } from '@/src/account/planFollow';
 import { currentDetails, saveSession } from '@/src/account/session';
 import { currentUserId } from '@/src/store/authStore';
+import { ConnectButton } from '@/src/components/ConnectButton';
 import { LiveMetricGrid } from '@/src/components/LiveMetricGrid';
 import { LiveCoaching } from '@/src/components/workouts/LiveCoaching';
 import { Notice } from '@/src/components/Notice';
@@ -22,6 +23,12 @@ import { space } from '@/src/theme';
 import { setFinishNotice } from '@/src/workouts/finishNotice';
 import { FREE_PADDLE_NAME } from '@/src/workouts/freePaddle';
 import { primeCues } from '@/src/workouts/cues';
+import {
+  canResumeWorkout,
+  showErgReconnect,
+  showHrReconnect,
+  workoutSessionOpen,
+} from '@/src/workouts/deviceReconnect';
 
 export default function LiveWorkoutScreen() {
   const theme = useTheme();
@@ -30,6 +37,11 @@ export default function LiveWorkoutScreen() {
   const metrics = useWorkoutStore((s) => s.metrics);
   const error = useWorkoutStore((s) => s.error);
   const clearError = useWorkoutStore((s) => s.clearError);
+  const hrError = useWorkoutStore((s) => s.hrError);
+  const clearHrError = useWorkoutStore((s) => s.clearHrError);
+  const connection = useWorkoutStore((s) => s.connection);
+  const hrConnection = useWorkoutStore((s) => s.hrConnection);
+  const hrDevice = useWorkoutStore((s) => s.hrDevice);
   const pauseWorkout = useWorkoutStore((s) => s.pauseWorkout);
   const resumeSession = useWorkoutStore((s) => s.resumeWorkout);
   const finishWorkout = useWorkoutStore((s) => s.finishWorkout);
@@ -106,6 +118,10 @@ export default function LiveWorkoutScreen() {
 
   const paused = phase === 'paused';
   const active = phase === 'active' || leadIn != null;
+  const sessionOpen = workoutSessionOpen(phase, leadIn != null);
+  const ergReconnect = showErgReconnect(connection, sessionOpen);
+  const hrReconnect = showHrReconnect(hrConnection, hrDevice, sessionOpen);
+  const resumeAllowed = canResumeWorkout(connection);
 
   return (
     <SafeAreaView
@@ -113,6 +129,23 @@ export default function LiveWorkoutScreen() {
       edges={['top', 'left', 'right', 'bottom']}>
       <View style={styles.shell}>
         {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
+        {hrError ? <Notice tone="warning" message={hrError} onDismiss={clearHrError} /> : null}
+        {ergReconnect || hrReconnect ? (
+          <View style={styles.reconnect}>
+            {ergReconnect ? (
+              <ConnectButton
+                kind="erg"
+                label={connection === 'reconnecting' ? 'Choose ERG' : 'Connect ERG'}
+              />
+            ) : null}
+            {hrReconnect ? (
+              <ConnectButton
+                kind="hr"
+                label={hrConnection === 'reconnecting' ? 'Choose HR' : 'Connect HR'}
+              />
+            ) : null}
+          </View>
+        ) : null}
         {storageFailing && phase !== 'idle' ? (
           <Notice
             tone="warning"
@@ -141,6 +174,7 @@ export default function LiveWorkoutScreen() {
               mode="contained"
               contentStyle={styles.pause}
               accessibilityLabel="Resume"
+              disabled={!resumeAllowed}
               onPress={resumeWorkout}>
               Resume
             </Button>
@@ -175,4 +209,5 @@ const styles = StyleSheet.create({
   },
   pause: { minHeight: 52 },
   paused: { gap: space.sm },
+  reconnect: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
 });
