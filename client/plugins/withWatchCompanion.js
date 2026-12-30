@@ -27,7 +27,6 @@ function copyDir(from, to) {
 
 function watchBuildSettings(config, infoPlist, entitlements) {
   const settings = {
-    ASSETCATALOG_COMPILER_APPICON_NAME: 'AppIcon',
     CLANG_ENABLE_MODULES: 'YES',
     CODE_SIGN_ENTITLEMENTS: entitlements,
     CODE_SIGN_STYLE: 'Automatic',
@@ -71,7 +70,25 @@ function applyWatchSettings(project, config) {
     const bundle = String(item.buildSettings.PRODUCT_BUNDLE_IDENTIFIER || '').replace(/"/g, '');
     if (bundle !== WATCH_BUNDLE) continue;
     Object.assign(item.buildSettings, settings);
+    delete item.buildSettings.ASSETCATALOG_COMPILER_APPICON_NAME;
     if (!settings.DEVELOPMENT_TEAM) delete item.buildSettings.DEVELOPMENT_TEAM;
+  }
+}
+
+function correctWatchSourcePaths(project) {
+  // The Watch group already has path = PaddleERGWatch. File references must be
+  // filenames only; a PaddleERGWatch/ prefix resolves to the missing doubled path.
+  const refs = project.pbxFileReferenceSection();
+  for (const key of Object.keys(refs)) {
+    if (key.endsWith('_comment')) continue;
+    const item = refs[key];
+    if (!item || typeof item !== 'object' || !item.path) continue;
+    const filePath = unquote(item.path);
+    for (const file of SOURCE_FILES) {
+      if (filePath === `${WATCH_FOLDER}/${file}`) {
+        item.path = file;
+      }
+    }
   }
 }
 
@@ -166,6 +183,7 @@ function withWatchCompanion(config) {
     const project = mod.modResults;
     if (nativeTargetByName(project, WATCH_TARGET)) {
       applyWatchSettings(project, config);
+      correctWatchSourcePaths(project);
       ensureEmbedWatchContent(project);
       ensureWatchAppDependency(project);
       sanitizeProject(project);
@@ -186,7 +204,7 @@ function withWatchCompanion(config) {
     }
 
     for (const file of SOURCE_FILES) {
-      project.addSourceFile(`${WATCH_FOLDER}/${file}`, { target: target.uuid }, group.uuid);
+      project.addSourceFile(file, { target: target.uuid }, group.uuid);
     }
     project.addFramework('HealthKit.framework', { target: target.uuid });
     project.addFramework('SwiftUI.framework', { target: target.uuid });
@@ -194,6 +212,7 @@ function withWatchCompanion(config) {
 
     ensureEmbedWatchContent(project);
     applyWatchSettings(project, config);
+    correctWatchSourcePaths(project);
     ensureWatchAppDependency(project);
     sanitizeProject(project);
     return mod;
@@ -204,4 +223,8 @@ function withWatchCompanion(config) {
 
 module.exports = withWatchCompanion;
 module.exports.ensureWatchAppDependency = ensureWatchAppDependency;
+module.exports.correctWatchSourcePaths = correctWatchSourcePaths;
+module.exports.applyWatchSettings = applyWatchSettings;
 module.exports.WATCH_TARGET = WATCH_TARGET;
+module.exports.WATCH_FOLDER = WATCH_FOLDER;
+module.exports.SOURCE_FILES = SOURCE_FILES;
