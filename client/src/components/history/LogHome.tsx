@@ -1,25 +1,6 @@
-import { StyleSheet, View } from 'react-native';
-import { Text, useTheme } from 'react-native-paper';
 import { HistoryContent } from '@/src/components/history/HistoryContent';
-import { space } from '@/src/theme';
 
-/** Home Log tab: finished workouts, titled to match the tab. */
+/** Home Log tab: finished workouts. The tab already names the page. */
 export function LogHome() {
-  const theme = useTheme();
-  return (
-    <View style={styles.wrap}>
-      <Text
-        variant="headlineSmall"
-        accessibilityRole="header"
-        style={[styles.title, { color: theme.colors.onSurface }]}>
-        Log
-      </Text>
-      <HistoryContent signInFrom="log" />
-    </View>
-  );
+  return <HistoryContent signInFrom="log" />;
 }
-
-const styles = StyleSheet.create({
-  wrap: { width: '100%', gap: space.sm },
-  title: { fontWeight: '700', paddingHorizontal: space.sm },
-});
