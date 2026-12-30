@@ -210,10 +210,10 @@ describe('HistoryContent', () => {
 });
 
 describe('LogHome', () => {
-  test('titles the tab Log and reuses the finished-workout list', async () => {
+  test('reuses the finished-workout list without a repeated page heading', async () => {
     signedOut();
     await renderUi(<LogHome />);
-    expect(screen.getByText('Log')).toBeTruthy();
+    expect(screen.queryByText('Log')).toBeNull();
     expect(screen.getByText('Sign in to see the workouts in your account.')).toBeTruthy();
   });
 });
