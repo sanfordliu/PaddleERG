@@ -75,6 +75,77 @@ function applyWatchSettings(project, config) {
   }
 }
 
+function unquote(value) {
+  return String(value || '').replace(/^"(.*)"$/, '$1');
+}
+
+function nativeTargetByName(project, name) {
+  const targets = project.pbxNativeTargetSection();
+  for (const key of Object.keys(targets)) {
+    if (key.endsWith('_comment')) continue;
+    if (unquote(targets[key].name) === name) {
+      return { uuid: key, target: targets[key] };
+    }
+  }
+  return null;
+}
+
+function hostAppTarget(project) {
+  const targets = project.pbxNativeTargetSection();
+  for (const key of Object.keys(targets)) {
+    if (key.endsWith('_comment')) continue;
+    const name = unquote(targets[key].name);
+    const productType = unquote(targets[key].productType);
+    if (name !== WATCH_TARGET && productType === 'com.apple.product-type.application') {
+      return { uuid: key, target: targets[key] };
+    }
+  }
+  const first = project.getFirstTarget();
+  return { uuid: first.uuid, target: first.firstTarget };
+}
+
+function ensureDependencySections(project) {
+  const objects = project.hash.project.objects;
+  // Expo's generated project omits these sections. The xcode library then
+  // skips addTargetDependency, so the iPhone target never builds the Watch app.
+  if (!objects.PBXContainerItemProxy) objects.PBXContainerItemProxy = {};
+  if (!objects.PBXTargetDependency) objects.PBXTargetDependency = {};
+}
+
+function hostDependsOnWatch(project, hostUuid, watchUuid) {
+  const host = project.pbxNativeTargetSection()[hostUuid];
+  const deps = host?.dependencies || [];
+  const section = project.hash.project.objects.PBXTargetDependency || {};
+  return deps.some((entry) => {
+    const uuid = typeof entry === 'string' ? entry : entry.value;
+    return section[uuid] && section[uuid].target === watchUuid;
+  });
+}
+
+function ensureWatchAppDependency(project) {
+  const host = hostAppTarget(project);
+  const watch = nativeTargetByName(project, WATCH_TARGET);
+  if (!host || !watch) return;
+  ensureDependencySections(project);
+  if (!hostDependsOnWatch(project, host.uuid, watch.uuid)) {
+    project.addTargetDependency(host.uuid, [watch.uuid]);
+  }
+}
+
+function ensureEmbedWatchContent(project) {
+  const embedExists = JSON.stringify(project.hash.project.objects).includes('Embed Watch Content');
+  if (embedExists) return;
+  const host = hostAppTarget(project);
+  project.addBuildPhase(
+    [`${WATCH_TARGET}.app`],
+    'PBXCopyFilesBuildPhase',
+    'Embed Watch Content',
+    host.uuid,
+    'watch2_app',
+    '"$(CONTENTS_FOLDER_PATH)/Watch"'
+  );
+}
+
 function withWatchCompanion(config) {
   config = withEntitlementsPlist(config, (mod) => {
     mod.modResults['com.apple.developer.healthkit'] = true;
@@ -93,12 +164,15 @@ function withWatchCompanion(config) {
 
   config = withXcodeProject(config, (mod) => {
     const project = mod.modResults;
-    if (project.pbxTargetByName(WATCH_TARGET)) {
+    if (nativeTargetByName(project, WATCH_TARGET)) {
       applyWatchSettings(project, config);
+      ensureEmbedWatchContent(project);
+      ensureWatchAppDependency(project);
       sanitizeProject(project);
       return mod;
     }
 
+    ensureDependencySections(project);
     const target = project.addTarget(WATCH_TARGET, 'application', WATCH_FOLDER, WATCH_BUNDLE);
     project.addBuildPhase([], 'PBXSourcesBuildPhase', 'Sources', target.uuid);
     project.addBuildPhase([], 'PBXFrameworksBuildPhase', 'Frameworks', target.uuid);
@@ -118,19 +192,9 @@ function withWatchCompanion(config) {
     project.addFramework('SwiftUI.framework', { target: target.uuid });
     project.addFramework('WatchKit.framework', { target: target.uuid });
 
-    const embedExists = JSON.stringify(project.hash.project.objects).includes('Embed Watch Content');
-    if (!embedExists) {
-      project.addBuildPhase(
-        [`${WATCH_TARGET}.app`],
-        'PBXCopyFilesBuildPhase',
-        'Embed Watch Content',
-        project.getFirstTarget().uuid,
-        'watch2_app',
-        '"$(CONTENTS_FOLDER_PATH)/Watch"'
-      );
-    }
-
+    ensureEmbedWatchContent(project);
     applyWatchSettings(project, config);
+    ensureWatchAppDependency(project);
     sanitizeProject(project);
     return mod;
   });
@@ -139,3 +203,5 @@ function withWatchCompanion(config) {
 }
 
 module.exports = withWatchCompanion;
+module.exports.ensureWatchAppDependency = ensureWatchAppDependency;
+module.exports.WATCH_TARGET = WATCH_TARGET;
