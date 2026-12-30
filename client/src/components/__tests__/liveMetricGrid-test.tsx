@@ -84,7 +84,7 @@ describe('LiveMetricGrid step progress', () => {
     await renderGrid(<LiveMetricGrid metrics={{}} />);
     expect(screen.getByText('Paddle · 5:00')).toBeTruthy();
     expect(screen.getByText('0:40')).toBeTruthy();
-    expect(screen.getByText('Step progress')).toBeTruthy();
+    expect(screen.queryByText('Step progress')).toBeNull();
     expect(screen.getByText('4:20 left')).toBeTruthy();
     expect(screen.queryByText(/left of/)).toBeNull();
   });
@@ -92,12 +92,14 @@ describe('LiveMetricGrid step progress', () => {
   test('shows distance progress on the Distance tile', async () => {
     useWorkoutStore.setState({ intervalRun: distanceRun(), phase: 'paused' });
     await renderGrid(<LiveMetricGrid metrics={{}} />);
+    expect(screen.queryByText('Step progress')).toBeNull();
     expect(screen.getByText('320 m of 500 m')).toBeTruthy();
   });
 
   test('shows stroke progress on the Strokes tile', async () => {
     useWorkoutStore.setState({ intervalRun: strokeRun(), phase: 'paused' });
     await renderGrid(<LiveMetricGrid metrics={{}} />);
+    expect(screen.queryByText('Step progress')).toBeNull();
     expect(screen.getByText('12 of 40 strokes')).toBeTruthy();
   });
 
@@ -106,6 +108,7 @@ describe('LiveMetricGrid step progress', () => {
     mockWindow.height = 800;
     useWorkoutStore.setState({ intervalRun: timeRun(), phase: 'paused' });
     await renderGrid(<LiveMetricGrid metrics={{}} />);
+    expect(screen.queryByText('Step progress')).toBeNull();
     expect(screen.getByText('4:20 left')).toBeTruthy();
     expect(screen.queryByText(/left of/)).toBeNull();
   });
