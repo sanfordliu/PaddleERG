@@ -9,5 +9,7 @@ describe('strava client config', () => {
   test('stravaAuthorizeUrl includes optional state', () => {
     expect(stravaAuthorizeUrl()).toBe(`${API_URL}/strava/authorize`);
     expect(stravaAuthorizeUrl('abc')).toContain('state=abc');
+    expect(stravaAuthorizeUrl('abc', { native: true, ticket: 't1' })).toContain('client=native');
+    expect(stravaAuthorizeUrl('abc', { native: true, ticket: 't1' })).toContain('ticket=t1');
   });
 });

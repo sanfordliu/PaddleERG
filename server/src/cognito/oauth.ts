@@ -8,6 +8,7 @@ const STATE_TTL_MS = 10 * 60 * 1000;
 interface PendingOAuth {
   verifier: string;
   provider: string;
+  native: boolean;
   expiresAt: number;
 }
 
@@ -36,7 +37,7 @@ export function isSocialProvider(value: string): value is SocialProvider {
   return value === 'Google' || value === 'SignInWithApple';
 }
 
-export function beginSocialAuthorize(provider: SocialProvider): string {
+export function beginSocialAuthorize(provider: SocialProvider, native = false): string {
   prune();
   const config = getCognitoConfig();
   if (provider === 'Google' && !config.googleEnabled) {
@@ -47,7 +48,7 @@ export function beginSocialAuthorize(provider: SocialProvider): string {
   }
   const { verifier, challenge } = createPkcePair();
   const state = randomBytes(16).toString('hex');
-  pending.set(state, { verifier, provider, expiresAt: Date.now() + STATE_TTL_MS });
+  pending.set(state, { verifier, provider, native, expiresAt: Date.now() + STATE_TTL_MS });
 
   const params = new URLSearchParams({
     client_id: config.clientId,
@@ -62,13 +63,23 @@ export function beginSocialAuthorize(provider: SocialProvider): string {
   return `${cognitoHostedBase(config)}/oauth2/authorize?${params.toString()}`;
 }
 
-export function takePkceVerifier(state: string): string | null {
+export function peekPkceNative(state: string): boolean {
+  prune();
+  const entry = pending.get(state);
+  return Boolean(entry && entry.expiresAt > Date.now() && entry.native);
+}
+
+export function takePkceSession(state: string): { verifier: string; native: boolean } | null {
   prune();
   const entry = pending.get(state);
   if (!entry) return null;
   pending.delete(state);
   if (entry.expiresAt <= Date.now()) return null;
-  return entry.verifier;
+  return { verifier: entry.verifier, native: entry.native };
+}
+
+export function takePkceVerifier(state: string): string | null {
+  return takePkceSession(state)?.verifier ?? null;
 }
 
 export async function exchangeAuthorizationCode(

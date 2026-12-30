@@ -1,0 +1,7 @@
+{
+  "name": "paddleerg-watch",
+  "version": "1.0.0",
+  "description": "iPhone handler for Apple Watch live workout heart rate",
+  "main": "index.ts",
+  "license": "MIT"
+}

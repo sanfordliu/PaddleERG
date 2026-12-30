@@ -1,5 +1,5 @@
 import { Button } from 'react-native-paper';
-import { isWebBluetoothSupported } from '@/src/ble/adapter';
+import { isBleConnectAvailable } from '@/src/ble/adapter';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 
 type ConnectKind = 'erg' | 'hr';
@@ -20,7 +20,7 @@ export function ConnectButton({ kind = 'erg', label, connectedLabel }: Props) {
   const state = isHr ? hrConnection : connection;
   const busy = state === 'connecting';
   const connected = state === 'connected';
-  const disabled = !isWebBluetoothSupported() || busy;
+  const disabled = !isBleConnectAvailable(isHr ? 'hr' : 'erg') || busy;
   const defaultLabel = isHr ? 'Connect HR' : 'Connect ERG';
 
   // Avoid Paper `loading` on web: its ActivityIndicator uses RN Animated with

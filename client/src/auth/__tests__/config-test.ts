@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import {
   authAuthorizeUrl,
   isValidEmail,
@@ -16,8 +17,13 @@ describe('auth client config', () => {
   });
 
   test('social authorize URL stays on the API origin', () => {
+    const { OS } = Platform;
+    Platform.OS = 'web';
     expect(authAuthorizeUrl('Google')).toBe(`${API_URL}/auth/authorize?provider=Google`);
     expect(authAuthorizeUrl('SignInWithApple')).toContain('provider=SignInWithApple');
+    Platform.OS = 'ios';
+    expect(authAuthorizeUrl('Google')).toContain('client=native');
+    Platform.OS = OS;
   });
 
   test('hides sign-in when Cognito is unconfigured', () => {

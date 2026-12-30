@@ -100,6 +100,7 @@ interface StravaState {
   hydrate: () => Promise<void>;
   setSportType: (sport: StravaSportType, options?: { skipAccount?: boolean }) => void;
   beginOAuth: () => string;
+  beginNativeOAuth: () => Promise<string>;
   completeOAuthSession: (sid: string) => Promise<void>;
   completeServerConnect: () => Promise<void>;
   logout: () => Promise<void>;
@@ -166,6 +167,27 @@ export const useStravaStore = create<StravaState>((set, get) => ({
 
   beginOAuth() {
     return stravaAuthorizeUrl(beginStravaOAuthState());
+  },
+
+  async beginNativeOAuth() {
+    const state = beginStravaOAuthState();
+    const user = currentUserId();
+    let ticket: string | undefined;
+    if (user && useAccountStore.getState().live) {
+      const accessToken = await useAuthStore.getState().accessTokenFor(user);
+      if (!accessToken) throw new Error('Sign in before connecting Strava');
+      const res = await fetch(apiUrl('/strava/native-ticket'), {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'x-paddleerg-native': '1',
+        },
+      });
+      if (!res.ok) throw new Error('Sign in before connecting Strava');
+      const body = (await res.json()) as { ticket?: string };
+      ticket = body.ticket;
+    }
+    return stravaAuthorizeUrl(state, { native: true, ticket });
   },
 
   async completeOAuthSession(sid) {

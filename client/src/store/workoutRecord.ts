@@ -17,7 +17,7 @@ export interface WorkoutPause {
 }
 
 /** "unknown" is a workout with heart rate saved before the source was recorded. */
-export type HeartRateSource = 'strap' | 'erg' | 'mixed' | 'unknown';
+export type HeartRateSource = 'strap' | 'watch' | 'erg' | 'mixed' | 'unknown';
 
 export interface SessionRecording {
   /**
@@ -80,6 +80,8 @@ interface TrackedSession {
   samples: WorkoutSample[];
   hrConnection: ConnectionState;
   hrBpm: number | null;
+  watchLive?: boolean;
+  watchBpm?: number | null;
   recording: SessionRecording | null;
 }
 
@@ -107,7 +109,12 @@ export function trackRecording(
 
   const heartRate = samples[samples.length - 1]?.metrics.heartRateBpm ?? 0;
   if (samples !== prev.samples && heartRate > 0) {
-    const source = next.hrConnection === 'connected' && next.hrBpm != null ? 'strap' : 'erg';
+    const source =
+      next.hrConnection === 'connected' && next.hrBpm != null
+        ? 'strap'
+        : next.watchLive && next.watchBpm != null
+          ? 'watch'
+          : 'erg';
     const known = recording.heartRateSource;
     const heartRateSource = known == null || known === source ? source : 'mixed';
     if (heartRateSource !== known) recording = { ...recording, heartRateSource };

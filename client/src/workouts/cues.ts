@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import type { WorkoutPhase } from '@/src/store/workoutSession';
 import { runSteps, type IntervalRun } from './core/engine';
+import { cuePlaybackPath, playNativeCue, primeNativeCues, resumeNativeCues } from './nativeCues';
 
 export type Cue = 'countdown' | 'paddle' | 'rest' | 'finish';
 
@@ -48,17 +49,29 @@ let context: AudioContext | null = null;
  * the button that starts or resumes a workout.
  */
 export function primeCues() {
-  if (Platform.OS !== 'web' || typeof AudioContext === 'undefined') return;
+  if (cuePlaybackPath(Platform.OS) === 'native') {
+    primeNativeCues();
+    return;
+  }
+  if (typeof AudioContext === 'undefined') return;
   context ??= new AudioContext();
   resumeCues();
 }
 
 /** Restarts audio that the browser stopped, for example while the tab was hidden. */
 export function resumeCues() {
+  if (cuePlaybackPath(Platform.OS) === 'native') {
+    resumeNativeCues();
+    return;
+  }
   if (context && context.state !== 'running') void context.resume().catch(() => {});
 }
 
 export function playCue(cue: Cue) {
+  if (cuePlaybackPath(Platform.OS) === 'native') {
+    playNativeCue(cue);
+    return;
+  }
   if (!context) return;
   if (context.state !== 'running') {
     // A late beep would mark the wrong moment, so only get ready for the next one.

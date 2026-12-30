@@ -1,5 +1,6 @@
 import { StyleSheet, View } from 'react-native';
 import { Text, useTheme } from 'react-native-paper';
+import { HealthSyncCard } from '@/src/components/history/HealthSyncCard';
 import { HistoryContent } from '@/src/components/history/HistoryContent';
 import { space } from '@/src/theme';
 
@@ -14,6 +15,7 @@ export function LogHome() {
         style={[styles.title, { color: theme.colors.onSurface }]}>
         Log
       </Text>
+      <HealthSyncCard />
       <HistoryContent signInFrom="log" />
     </View>
   );

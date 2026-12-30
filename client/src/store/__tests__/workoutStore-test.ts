@@ -347,6 +347,27 @@ describe('workoutStore recorded fields', () => {
     s().startWorkout();
     sample(131, true);
     expect(s().recording?.heartRateSource).toBe('strap');
+    s().discardWorkout();
+    useWorkoutStore.setState({ hrConnection: 'disconnected', hrBpm: null });
+    s().startWorkout();
+    useWorkoutStore.setState((state) => ({
+      watchLive: true,
+      watchBpm: 142,
+      samples: [...state.samples, { t: Date.now(), metrics: { heartRateBpm: 142 } }],
+    }));
+    expect(s().recording?.heartRateSource).toBe('watch');
+  });
+
+  test('Watch BPM is used when no strap is live, and strap BPM wins when both are live', () => {
+    const s = () => useWorkoutStore.getState();
+    s().startWorkout();
+    s().applyWatchHeartRate(150);
+    expect(s().watchBpm).toBe(150);
+    expect(s().metrics.heartRateBpm).toBe(150);
+    useWorkoutStore.setState({ hrConnection: 'connected', hrBpm: 141 });
+    s().applyWatchHeartRate(155);
+    expect(s().metrics.heartRateBpm).toBe(141);
+    s().discardWorkout();
   });
 
   test('does not carry pauses into the next workout', () => {

@@ -1,3 +1,4 @@
+import { Platform } from 'react-native';
 import { apiUrl } from '@/src/strava/config';
 import type { AuthConfig } from '@/src/auth/api';
 
@@ -30,6 +31,7 @@ export function visibleAuthMethods(
 
 export function authAuthorizeUrl(provider: SocialProvider): string {
   const params = new URLSearchParams({ provider });
+  if (Platform.OS !== 'web') params.set('client', 'native');
   return `${apiUrl('/auth/authorize')}?${params.toString()}`;
 }
 

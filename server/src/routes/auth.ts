@@ -32,8 +32,14 @@ import {
   beginSocialAuthorize,
   exchangeAuthorizationCode,
   isSocialProvider,
-  takePkceVerifier,
+  peekPkceNative,
+  takePkceSession,
 } from '../cognito/oauth';
+import {
+  nativeClientReturnUrl,
+  wantsNativeClientReturn,
+  webClientReturnUrl,
+} from '../http/nativeReturn';
 import { createAuthSession, takeAuthSession } from '../cognito/sessions';
 import {
   normalizeEmail,
@@ -109,6 +115,12 @@ export function createAuthRouter() {
   function clientReturnBase(): string {
     const url = process.env.CLIENT_RETURN_URL?.trim() || 'http://localhost:8081';
     return `${url.replace(/\/$/, '')}/auth-callback`;
+  }
+
+  function authReturnUrl(native: boolean, params: URLSearchParams): string {
+    return native
+      ? nativeClientReturnUrl('auth-callback', params)
+      : webClientReturnUrl(clientReturnBase(), params);
   }
 
   /** Native clients send the access token; the web uses the httpOnly session cookie. */
@@ -517,36 +529,39 @@ export function createAuthRouter() {
       return;
     }
     try {
-      res.redirect(302, beginSocialAuthorize(provider));
+      res.redirect(302, beginSocialAuthorize(provider, wantsNativeClientReturn(req)));
     } catch (e) {
       sendError(res, e);
     }
   });
 
   authRouter.get('/auth/callback', async (req, res) => {
-    const returnBase = clientReturnBase();
+    const state = typeof req.query.state === 'string' ? req.query.state : '';
+    const native = state ? peekPkceNative(state) : false;
     if (typeof req.query.error === 'string' && req.query.error) {
       const params = new URLSearchParams({ error: req.query.error });
-      res.redirect(302, `${returnBase}?${params.toString()}`);
+      res.redirect(302, authReturnUrl(native, params));
       return;
     }
     const code = typeof req.query.code === 'string' ? req.query.code : '';
-    const state = typeof req.query.state === 'string' ? req.query.state : '';
     if (!code) {
-      res.redirect(302, `${returnBase}?error=missing_code`);
+      res.redirect(302, authReturnUrl(native, new URLSearchParams({ error: 'missing_code' })));
       return;
     }
-    const verifier = state ? takePkceVerifier(state) : null;
-    if (!verifier) {
-      res.redirect(302, `${returnBase}?error=invalid_state`);
+    const session = state ? takePkceSession(state) : null;
+    if (!session) {
+      res.redirect(302, authReturnUrl(native, new URLSearchParams({ error: 'invalid_state' })));
       return;
     }
     try {
-      const tokens = await exchangeAuthorizationCode(code, verifier);
+      const tokens = await exchangeAuthorizationCode(code, session.verifier);
       const sid = createAuthSession(tokens);
-      res.redirect(302, `${returnBase}?sid=${encodeURIComponent(sid)}`);
+      res.redirect(
+        302,
+        authReturnUrl(session.native, new URLSearchParams({ sid }))
+      );
     } catch {
-      res.redirect(302, `${returnBase}?error=sign_in_failed`);
+      res.redirect(302, authReturnUrl(session.native, new URLSearchParams({ error: 'sign_in_failed' })));
     }
   });
 

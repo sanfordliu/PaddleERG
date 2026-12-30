@@ -15,8 +15,8 @@ jest.mock('expo-secure-store', () => ({
 }));
 
 import { Platform } from 'react-native';
-import { createNativeBleAdapter } from '@/src/ble/nativeStub';
-import { createNativeHrBleAdapter } from '@/src/ble/hrNativeStub';
+import { createNativeBleAdapter } from '@/src/ble/nativeBle';
+import { createNativeHrBleAdapter } from '@/src/ble/hrNativeBle';
 import { getBleAdapter, getHrBleAdapter, isWebBluetoothSupported } from '@/src/ble/adapter';
 import { emptyTargetConfig } from '@/src/metrics/bands';
 import { useAthleteStore } from '@/src/store/athleteStore';
@@ -81,13 +81,11 @@ describe('device stores and helpers', () => {
     expect(useLayoutStore.getState().tileIds.length).toBeGreaterThan(0);
   });
 
-  test('native BLE stubs refuse a device request', async () => {
+  test('native BLE adapters report availability and idle state', async () => {
     const erg = createNativeBleAdapter();
     const hr = createNativeHrBleAdapter();
-    expect(erg.isAvailable()).toBe(false);
-    expect(hr.isAvailable()).toBe(false);
-    await expect(erg.requestFtmsDevice()).rejects.toThrow(/Native BLE/);
-    await expect(hr.requestHeartRateDevice()).rejects.toThrow(/heart rate/);
+    expect(erg.isAvailable()).toBe(true);
+    expect(hr.isAvailable()).toBe(true);
     expect(await erg.reconnectRememberedDevice()).toBeNull();
     expect(await hr.reconnectRememberedDevice()).toBeNull();
     erg.startAutoReconnect(() => {});
@@ -95,21 +93,17 @@ describe('device stores and helpers', () => {
     hr.startAutoReconnect(() => {});
     hr.stopAutoReconnect();
     expect(erg.hasLiveDevice()).toBe(false);
-    expect(erg.hasRememberedDevice()).toBe(false);
-    expect(erg.getRememberedDeviceInfo()).toBeNull();
     expect(erg.getConnectedDevice()).toBeNull();
     expect(erg.isLinkConnected()).toBe(false);
     erg.setConnectionLostHandler(null);
-    await expect(erg.discover()).rejects.toThrow(/Native BLE/);
-    await expect(erg.startNotifications(() => undefined)).rejects.toThrow(/Native BLE/);
+    await expect(erg.discover()).rejects.toThrow(/Not connected/);
+    await expect(erg.startNotifications(() => undefined)).rejects.toThrow(/Not connected/);
     await erg.stopNotifications();
     expect(hr.hasLiveDevice()).toBe(false);
-    expect(hr.hasRememberedDevice()).toBe(false);
-    expect(hr.getRememberedDeviceInfo()).toBeNull();
     expect(hr.getConnectedDevice()).toBeNull();
     expect(hr.isLinkConnected()).toBe(false);
     hr.setConnectionLostHandler(null);
-    await expect(hr.startNotifications(() => undefined)).rejects.toThrow(/heart rate/);
+    await expect(hr.startNotifications(() => undefined)).rejects.toThrow(/Not connected/);
     await hr.stopNotifications();
     await hr.disconnect();
     await erg.disconnect();
@@ -162,10 +156,11 @@ describe('device stores and helpers', () => {
     expect(livePace({ ...run, done: true }, {})).toBeNull();
   });
 
-  test('cues stay quiet off the web audio path', () => {
+  test('native cues can be primed and played', () => {
     primeCues();
     resumeCues();
     playCue('paddle');
+    playCue('countdown');
     expect(
       cueFor(
         { phase: 'idle', leadIn: { secondsLeft: 3 }, intervalRun: null, countdown: null },

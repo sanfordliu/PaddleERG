@@ -106,7 +106,7 @@ function DeviceCard({ kind }: { kind: 'erg' | 'hr' }) {
       subtitle={subtitle}
       note={
         isHr
-          ? 'Bluetooth heart-rate straps (Polar, Wahoo, etc.). Apple Watch is not supported on web.'
+          ? 'Bluetooth heart-rate straps (Polar, Wahoo, etc.). On iPhone, Apple Watch can also send live heart rate through the Watch app. Health sync is not live BPM.'
           : 'Any FTMS-compatible rower or paddle erg.'
       }
       action={

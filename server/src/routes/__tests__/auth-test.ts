@@ -101,7 +101,8 @@ describe('auth routes', () => {
 
   test('callback exchanges code and session is one-time', async () => {
     configureCognito();
-    jest.spyOn(oauth, 'takePkceVerifier').mockReturnValue('verifier');
+    jest.spyOn(oauth, 'peekPkceNative').mockReturnValue(false);
+    jest.spyOn(oauth, 'takePkceSession').mockReturnValue({ verifier: 'verifier', native: false });
     jest.spyOn(oauth, 'exchangeAuthorizationCode').mockResolvedValue({
       ...signedTokens('oauth'),
     });
@@ -132,7 +133,8 @@ describe('auth routes', () => {
 
   test('callback hides token exchange errors', async () => {
     configureCognito();
-    jest.spyOn(oauth, 'takePkceVerifier').mockReturnValue('verifier');
+    jest.spyOn(oauth, 'peekPkceNative').mockReturnValue(false);
+    jest.spyOn(oauth, 'takePkceSession').mockReturnValue({ verifier: 'verifier', native: false });
     jest.spyOn(oauth, 'exchangeAuthorizationCode').mockRejectedValue(new Error('cognito secret leaked'));
     const res = await request(createApp()).get('/auth/callback?code=xyz&state=s1');
     expect(res.status).toBe(302);

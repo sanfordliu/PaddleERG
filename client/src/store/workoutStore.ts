@@ -49,6 +49,12 @@ import {
 import type { StructuredWorkout } from '@/src/workouts/core/format';
 import { HR_DROP_NOTICE } from '@/src/workouts/deviceReconnect';
 import { workoutNeedsErg } from '@/src/workouts/startRequirement';
+import { preferredLiveHeartRate } from '@/src/health/heartRatePriority';
+import {
+  beginWatchWorkoutIfAvailable,
+  pauseWatchWorkout,
+  resumeWatchWorkout,
+} from '@/src/health/watchCompanion';
 
 export type { WorkoutPhase, WorkoutSummary } from '@/src/store/workoutSession';
 
@@ -94,8 +100,11 @@ interface WorkoutState {
   device: BleDeviceInfo | null;
   hrConnection: ConnectionState;
   hrDevice: BleDeviceInfo | null;
-  /** Latest BPM from a dedicated HR strap; wins over FTMS-embedded HR. */
+  /** Latest BPM from a dedicated HR strap; wins over Watch and FTMS-embedded HR. */
   hrBpm: number | null;
+  /** Latest mirrored Apple Watch BPM. Used when no strap is live. */
+  watchBpm: number | null;
+  watchLive: boolean;
   error: string | null;
   /** Heart-rate link notice. Kept apart from `error` so an erg notice stays visible. */
   hrError: string | null;
@@ -169,6 +178,7 @@ interface WorkoutState {
   clearError: () => void;
   clearHrError: () => void;
   clearNotificationLog: () => void;
+  applyWatchHeartRate: (bpm: number) => void;
 }
 
 type Set = (
@@ -250,9 +260,41 @@ function startWorkoutTimer(set: Set, get: Get) {
   workoutTimer = setInterval(tick, intervalRun && !intervalRun.done ? INTERVAL_TICK_MS : 1000);
 }
 
+let stopWatchWorkout: (() => void) | null = null;
+
+function stopWatchIfRunning() {
+  stopWatchWorkout?.();
+  stopWatchWorkout = null;
+}
+
+async function startWatchIfAvailable(set: Set, get: Get) {
+  stopWatchIfRunning();
+  const session = await beginWatchWorkoutIfAvailable((bpm) => {
+    get().applyWatchHeartRate(bpm);
+  });
+  if (!session) return;
+  stopWatchWorkout = session.stop;
+  set({ watchLive: true });
+}
+
+function liveHrBpm(state: {
+  hrConnection: ConnectionState;
+  hrBpm: number | null;
+  watchLive: boolean;
+  watchBpm: number | null;
+}): number | null {
+  return preferredLiveHeartRate({
+    strapConnected: state.hrConnection === 'connected',
+    strapBpm: state.hrBpm,
+    watchLive: state.watchLive,
+    watchBpm: state.watchBpm,
+  }).bpm;
+}
+
 function beginSession(set: Set, get: Get, workout: StructuredWorkout | null) {
   clearLeadInTimer();
-  const { hrConnection, hrBpm } = get();
+  const state = get();
+  const bpm = liveHrBpm(state);
   set({
     phase: 'active',
     startedAt: Date.now(),
@@ -265,7 +307,7 @@ function beginSession(set: Set, get: Get, workout: StructuredWorkout | null) {
     countdown: null,
     metrics: {
       elapsedSeconds: 0,
-      ...(hrConnection === 'connected' && hrBpm != null ? { heartRateBpm: hrBpm } : {}),
+      ...(bpm != null ? { heartRateBpm: bpm } : {}),
     },
     lastSavedSummary: null,
     sessionSaved: false,
@@ -275,6 +317,7 @@ function beginSession(set: Set, get: Get, workout: StructuredWorkout | null) {
     error: null,
   });
   startWorkoutTimer(set, get);
+  void startWatchIfAvailable(set, get);
 }
 
 function clearConnectionHandler() {
@@ -285,8 +328,19 @@ function clearHrConnectionHandler() {
   getHrBleAdapter().setConnectionLostHandler(null);
 }
 
-function metricsWithHr(base: LiveMetrics, hrBpm: number | null, hrConnected: boolean): LiveMetrics {
-  if (hrConnected && hrBpm != null) return { ...base, heartRateBpm: hrBpm };
+function metricsWithHr(
+  base: LiveMetrics,
+  state: {
+    hrConnection: ConnectionState;
+    hrBpm: number | null;
+    watchLive: boolean;
+    watchBpm: number | null;
+  }
+): LiveMetrics {
+  const bpm = liveHrBpm(state);
+  if (bpm != null && (state.hrConnection === 'connected' || state.watchLive)) {
+    return { ...base, heartRateBpm: bpm };
+  }
   return base;
 }
 
@@ -419,7 +473,8 @@ function onHrConnectionLost(set: Set, get: Get) {
   const remembered = getHrBleAdapter().getRememberedDeviceInfo() ?? state.hrDevice;
   const next = { ...state.metrics };
   if (state.hrBpm != null && next.heartRateBpm === state.hrBpm) {
-    delete next.heartRateBpm;
+    if (state.watchLive && state.watchBpm != null) next.heartRateBpm = state.watchBpm;
+    else delete next.heartRateBpm;
   }
   set({
     hrConnection: 'reconnecting',
@@ -461,11 +516,7 @@ async function afterConnected(set: Set, get: Get, device: BleDeviceInfo) {
         state.lastDeviceTotals,
         state.phase
       );
-      const withHr = metricsWithHr(
-        applied.metrics,
-        state.hrBpm,
-        state.hrConnection === 'connected'
-      );
+      const withHr = metricsWithHr(applied.metrics, state);
       const metrics = withSessionAveragePace(
         withWorkoutElapsed(
           withHr,
@@ -596,6 +647,8 @@ export const useWorkoutStore = create<WorkoutState>()(
       hrConnection: 'disconnected',
       hrDevice: null,
       hrBpm: null,
+      watchBpm: null,
+      watchLive: false,
       error: null,
       hrError: null,
       metrics: {},
@@ -623,7 +676,7 @@ export const useWorkoutStore = create<WorkoutState>()(
         if (!adapter.isAvailable()) {
           set({
             error:
-              'Bluetooth not available. On Mac use Chrome or Edge. On iOS/Android a native build is required.',
+              'Bluetooth is not available. On Mac use Chrome or Edge. On iPhone or iPad, use the native app.',
           });
           return;
         }
@@ -656,7 +709,7 @@ export const useWorkoutStore = create<WorkoutState>()(
         if (!adapter.isAvailable()) {
           set({
             hrError:
-              'Bluetooth not available. On Mac use Chrome or Edge. On iOS/Android a native build is required.',
+              'Bluetooth is not available. On Mac use Chrome or Edge. On iPhone or iPad, use the native app.',
           });
           return;
         }
@@ -718,7 +771,7 @@ export const useWorkoutStore = create<WorkoutState>()(
         try {
           await getBleAdapter().disconnect();
         } catch {}
-        const { hrConnection, hrBpm } = get();
+        const state = get();
         set({
           connection: 'disconnected',
           device: null,
@@ -726,7 +779,7 @@ export const useWorkoutStore = create<WorkoutState>()(
           notificationLog: [],
           lastDeviceTotals: {},
           leadIn: null,
-          ...idleSessionReset(hrConnection === 'connected' ? hrBpm : null),
+          ...idleSessionReset(liveHrBpm(state)),
         });
       },
 
@@ -739,7 +792,9 @@ export const useWorkoutStore = create<WorkoutState>()(
         const { metrics, hrBpm } = get();
         const next = { ...metrics };
         if (hrBpm != null && next.heartRateBpm === hrBpm) {
-          delete next.heartRateBpm;
+          const { watchLive, watchBpm } = get();
+          if (watchLive && watchBpm != null) next.heartRateBpm = watchBpm;
+          else delete next.heartRateBpm;
         }
         set({
           hrConnection: 'disconnected',
@@ -759,6 +814,7 @@ export const useWorkoutStore = create<WorkoutState>()(
         clearLeadInTimer();
         const endsAt = Date.now() + LEAD_IN_SECONDS * 1000;
         set({ leadIn: { workout, secondsLeft: LEAD_IN_SECONDS }, error: null });
+        void startWatchIfAvailable(set, get);
         leadInTimer = setInterval(() => {
           const { leadIn } = get();
           if (!leadIn) {
@@ -773,7 +829,8 @@ export const useWorkoutStore = create<WorkoutState>()(
 
       cancelLeadIn() {
         clearLeadInTimer();
-        set({ leadIn: null });
+        stopWatchIfRunning();
+        set({ leadIn: null, watchLive: false, watchBpm: null });
       },
 
       endCurrentStep(index) {
@@ -790,6 +847,7 @@ export const useWorkoutStore = create<WorkoutState>()(
         const patch = pauseActiveWorkout(get);
         if (!patch.phase) return;
         set({ ...patch, error: null });
+        void pauseWatchWorkout();
       },
 
       resumeWorkout() {
@@ -801,12 +859,15 @@ export const useWorkoutStore = create<WorkoutState>()(
         if (!resumed) return;
         set({ ...resumed, lastSavedSummary: null, error: null });
         startWorkoutTimer(set, get);
+        void resumeWatchWorkout();
       },
 
       finishWorkout() {
         const finished = finishActiveWorkout(get);
         if (finished.phase !== 'finished') return;
         set({ ...finished, sessionSaved: false, error: null });
+        stopWatchIfRunning();
+        set({ watchLive: false });
       },
 
       saveWorkout(details, to = 'device') {
@@ -837,15 +898,17 @@ export const useWorkoutStore = create<WorkoutState>()(
 
       discardWorkout() {
         clearWorkoutTimer();
-        const { hrConnection, hrBpm } = get();
-        set(idleSessionReset(hrConnection === 'connected' ? hrBpm : null));
+        stopWatchIfRunning();
+        const state = get();
+        set({ ...idleSessionReset(liveHrBpm(state)), watchLive: false, watchBpm: null });
       },
 
       closeSavedSummary() {
         if (!get().sessionSaved) return;
         clearWorkoutTimer();
-        const { hrConnection, hrBpm } = get();
-        set(idleSessionReset(hrConnection === 'connected' ? hrBpm : null));
+        stopWatchIfRunning();
+        const state = get();
+        set({ ...idleSessionReset(liveHrBpm(state)), watchLive: false, watchBpm: null });
       },
 
       clearWorkout() {
@@ -867,6 +930,27 @@ export const useWorkoutStore = create<WorkoutState>()(
 
       clearNotificationLog() {
         set({ notificationLog: [] });
+      },
+
+      applyWatchHeartRate(bpm) {
+        const now = Date.now();
+        set((state) => {
+          const metrics = withWorkoutElapsed(
+            metricsWithHr({ ...state.metrics }, { ...state, watchLive: true, watchBpm: bpm }),
+            state.phase,
+            state.startedAt,
+            now,
+            state.metrics.elapsedSeconds
+          );
+          const samples = withSample(state, metrics, now);
+          return {
+            watchBpm: bpm,
+            watchLive: true,
+            metrics,
+            samples,
+            ...advanceInterval({ ...state, metrics, samples, watchBpm: bpm, watchLive: true }, now),
+          };
+        });
       },
     }),
     {

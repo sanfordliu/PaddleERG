@@ -7,6 +7,7 @@ import { PaperProvider } from 'react-native-paper';
 import 'react-native-reanimated';
 import { startAccount } from '@/src/account/session';
 import { SafetyNotice } from '@/src/components/SafetyNotice';
+import { BleDevicePicker } from '@/src/components/BleDevicePicker';
 import { WorkoutRuntime } from '@/src/components/WorkoutRuntime';
 import { paperTheme } from '@/src/theme';
 
@@ -84,6 +85,7 @@ export default function RootLayout() {
             />
           </Stack>
           <WorkoutRuntime />
+          <BleDevicePicker />
           <SafetyNotice />
         </ThemeProvider>
       </PaperProvider>
