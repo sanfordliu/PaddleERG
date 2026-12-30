@@ -26,8 +26,8 @@ export default function ChooseWorkoutScreen() {
   const connection = useWorkoutStore((s) => s.connection);
   const hrConnection = useWorkoutStore((s) => s.hrConnection);
   const workouts = useWorkoutLibraryStore((s) => s.workouts);
-  const { blocked, start, startFreePaddle } = useStartWorkout();
-  const canStart = blocked == null;
+  const { sessionBlocked, blockFor, noticeFor, start, startFreePaddle } = useStartWorkout();
+  const freeBlock = blockFor(null);
   const userId = useAuthStore(selectAuthUserId);
   const [plan, setPlan] = useState<PlanState | null>(null);
   const next = nextPlanSession(plan);
@@ -46,7 +46,8 @@ export default function ChooseWorkoutScreen() {
       name={workout.name}
       lines={lines}
       wide={false}
-      canStart={canStart}
+      canStart={blockFor(workout) == null}
+      notice={noticeFor(workout)}
       onStart={onStart}
       onOpen={onOpen}
     />
@@ -107,7 +108,7 @@ export default function ChooseWorkoutScreen() {
                 : 'This session is not following the plan.'
             }
           />
-          {blocked === 'session' ? (
+          {sessionBlocked ? (
             <Notice message="Finish the current workout before starting another." />
           ) : null}
           <Text variant="titleSmall" style={{ color: theme.colors.onSurfaceVariant }}>
@@ -117,7 +118,8 @@ export default function ChooseWorkoutScreen() {
             name={FREE_PADDLE_NAME}
             lines={['Just start paddling', 'No steps or targets']}
             wide={false}
-            canStart={canStart}
+            canStart={freeBlock == null}
+            notice={noticeFor(null)}
             onStart={startFreePaddle}
           />
           {BUILT_IN_WORKOUTS.map(({ workout }) =>

@@ -130,8 +130,10 @@ describe('workout device reconnect', () => {
     expect(store().metrics.heartRateBpm).toBeUndefined();
 
     store().resumeWorkout();
-    expect(store().phase).toBe('paused');
+    expect(store().phase).toBe('active');
+    expect(store().hrError).toBe(HR_DROP_NOTICE);
 
+    store().pauseWorkout();
     mockErg.reconnect!(ergDevice);
     await settle();
     expect(store().connection).toBe('connected');

@@ -48,6 +48,7 @@ import {
 } from '@/src/workouts/core/engine';
 import type { StructuredWorkout } from '@/src/workouts/core/format';
 import { HR_DROP_NOTICE } from '@/src/workouts/deviceReconnect';
+import { workoutNeedsErg } from '@/src/workouts/startRequirement';
 
 export type { WorkoutPhase, WorkoutSummary } from '@/src/store/workoutSession';
 
@@ -400,7 +401,9 @@ function onConnectionLost(set: Set, get: Get) {
     lastDeviceTotals: {},
     leadIn: null,
     error: wasInProgress && pausePatch.phase !== 'finished'
-      ? 'ERG disconnected. Reconnect to resume, or Finish for the summary.'
+      ? workoutNeedsErg(state.intervalRun?.workout ?? null)
+        ? 'ERG disconnected. Reconnect to resume, or Finish for the summary.'
+        : 'ERG disconnected. Resume to keep going, or Finish for the summary.'
       : null,
     gattServices: [],
     ...pausePatch,
@@ -546,7 +549,9 @@ function pauseAfterRehydrate() {
       (metrics.elapsedSeconds ?? 0) * 1000,
       intervalRun?.last.elapsedMs ?? 0
     ),
-    error: 'Workout paused because the page reloaded. Connect your ERG to resume.',
+    error: workoutNeedsErg(intervalRun?.workout ?? null)
+      ? 'Workout paused because the page reloaded. Connect your ERG to resume.'
+      : 'Workout paused because the page reloaded.',
   });
 }
 
@@ -789,7 +794,9 @@ export const useWorkoutStore = create<WorkoutState>()(
 
       resumeWorkout() {
         if (get().sessionSaved) return;
-        if (get().connection !== 'connected') return;
+        if (get().connection !== 'connected' && workoutNeedsErg(get().intervalRun?.workout ?? null)) {
+          return;
+        }
         const resumed = resumeSession(get());
         if (!resumed) return;
         set({ ...resumed, lastSavedSummary: null, error: null });

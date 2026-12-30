@@ -22,10 +22,12 @@ describe('PlanWorkoutTile', () => {
         lines={['Warm-up, 4-minute best effort, cool-down', '12:00 total']}
         highlight
         canStart={false}
+        notice="ERG required"
         onStart={onStart}
       />
     );
 
+    expect(screen.getByText('ERG required')).toBeTruthy();
     const start = screen.getByLabelText('Start 4-minute baseline test');
     expect(start).toBeDisabled();
 

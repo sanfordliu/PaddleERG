@@ -1,5 +1,4 @@
 import {
-  ERG_START_NOTICE,
   canResumeWorkout,
   showErgReconnect,
   showHrReconnect,
@@ -8,10 +7,6 @@ import {
 
 describe('device reconnect', () => {
   const strap = { id: 'hr', name: 'Strap' };
-
-  test('the Home notice says a workout cannot start until the erg is connected', () => {
-    expect(ERG_START_NOTICE).toBe('A workout cannot start until the erg is connected.');
-  });
 
   test('a live session includes the lead-in and a paused workout', () => {
     expect(workoutSessionOpen('idle', false)).toBe(false);
@@ -38,10 +33,11 @@ describe('device reconnect', () => {
     expect(showHrReconnect('reconnecting', strap, false)).toBe(false);
   });
 
-  test('resume needs a connected erg', () => {
+  test('resume needs a connected erg only when the workout uses the erg', () => {
     expect(canResumeWorkout('connected')).toBe(true);
     expect(canResumeWorkout('disconnected')).toBe(false);
     expect(canResumeWorkout('reconnecting')).toBe(false);
     expect(canResumeWorkout('connecting')).toBe(false);
+    expect(canResumeWorkout('disconnected', false)).toBe(true);
   });
 });

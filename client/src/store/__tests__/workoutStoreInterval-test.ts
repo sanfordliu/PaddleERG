@@ -133,7 +133,8 @@ describe('free paddling totals', () => {
     mockErg.drop!();
     expect(store().phase).toBe('paused');
     store().resumeWorkout();
-    expect(store().phase).toBe('paused');
+    expect(store().phase).toBe('active');
+    store().pauseWorkout();
     odometer += 400;
     mockErg.reconnect!({ id: 'erg', name: 'Test erg' });
     await settle();
@@ -255,6 +256,20 @@ describe('structured workouts', () => {
     store().finishWorkout();
     expect(store().lastSavedSummary?.metrics.elapsedSeconds).toBe(10);
     expect(store().lastSavedSummary?.structured?.steps).toHaveLength(1);
+  });
+
+  test('a distance workout cannot resume until the erg reconnects', async () => {
+    start(workout([{ repeat: 1, steps: [paddle(meters(60))] }]));
+    paddleFor(2);
+    mockErg.drop!();
+    expect(store().phase).toBe('paused');
+    store().resumeWorkout();
+    expect(store().phase).toBe('paused');
+    mockErg.reconnect!({ id: 'erg', name: 'Test erg' });
+    await settle();
+    expect(store().connection).toBe('connected');
+    store().resumeWorkout();
+    expect(store().phase).toBe('active');
   });
 
   test('a reload brings a running workout back paused', async () => {

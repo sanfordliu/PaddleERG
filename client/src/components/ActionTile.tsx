@@ -75,6 +75,8 @@ interface Props {
   spacer?: boolean;
   activate?: ActionTileActivate;
   start?: ActionTileStart;
+  /** Blocked-start notice, such as “ERG required” or “HR required”. */
+  notice?: string;
   enable?: ActionTileEnable;
   menu?: ReactNode;
   chevron?: boolean;
@@ -113,6 +115,7 @@ export function ActionTile({
   spacer = false,
   activate,
   start,
+  notice,
   enable,
   menu,
   chevron = false,
@@ -165,6 +168,14 @@ export function ActionTile({
           {line}
         </Text>
       ))}
+      {notice ? (
+        <View style={styles.notice} accessibilityRole="text" accessibilityLabel={notice}>
+          <Icon source="alert" size={14} color={NOTICE_COLOR} />
+          <Text variant="labelSmall" style={styles.noticeText}>
+            {notice}
+          </Text>
+        </View>
+      ) : null}
     </View>
   );
 
@@ -312,6 +323,8 @@ export function ActionTile({
   );
 }
 
+const NOTICE_COLOR = '#f0b45a';
+
 const styles = StyleSheet.create({
   tile: {
     borderWidth: 1,
@@ -327,6 +340,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center' },
   press: { flex: 1, minWidth: 0 },
   body: { paddingVertical: space.xs, paddingHorizontal: space.sm, gap: 2 },
+  notice: { flexDirection: 'row', alignItems: 'center', gap: 4, marginTop: 2 },
+  noticeText: { color: NOTICE_COLOR, fontWeight: '600' },
   wideTitleText: { paddingHorizontal: 0 },
   titleRow: { flexDirection: 'row', alignItems: 'flex-start', gap: space.sm },
   title: { flex: 1, fontWeight: '700' },

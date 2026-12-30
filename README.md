@@ -19,7 +19,7 @@ Monorepo:
 
 - Scan / connect to an FTMS machine; auto-reconnect when the device comes back online
 - Live metric tiles (reorder, add, remove) via Settings → Display
-- Home keeps Connect ERG and Connect HR in the header, with Plan and Workouts tabs. Plan shows the goal and planned workouts. Workouts lists Free paddle and the library. A workout cannot start until the erg is connected. History is on Account.
+- Home keeps Connect ERG and Connect HR in the header, with Plan and Workouts tabs. Plan shows the goal and planned workouts. Workouts lists Free paddle and the library. Time workouts and Free paddle can start with no erg. A workout with a distance or stroke step needs the erg, and that tile says ERG required. History is on Account.
 - Structured workouts: build steps and repeats (time, distance, strokes or manual, with an optional target), start a built-in workout, then follow the live tiles. Time or Distance shows step progress, and Pace shows the target band. The live screen has Pause.
 - Directional targets on Settings → Coaching, derived from the saved goal and the next workout in the accepted training plan. Heart-rate zones still color the live tile
 - Start / pause / finish session recording. Finishing saves the workout and returns to the workouts page (TCX built on the client)

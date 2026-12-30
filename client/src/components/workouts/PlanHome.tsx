@@ -4,7 +4,6 @@ import { StyleSheet, View } from 'react-native';
 import { Text, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
 import { BaselineReview } from '@/src/components/coach/BaselinePanel';
-import { ErgStartNotice } from '@/src/components/workouts/ErgStartNotice';
 import { PlanWorkoutTile } from '@/src/components/workouts/WorkoutCard';
 import { useAccountStore } from '@/src/account/accountStore';
 import { accountApi } from '@/src/account/api';
@@ -19,8 +18,7 @@ import { useStartWorkout } from '@/src/workouts/useStartWorkout';
 /** Goal, next workout, and later plan tiles. */
 export function PlanHome() {
   const theme = useTheme();
-  const { blocked, start } = useStartWorkout();
-  const canStart = blocked == null;
+  const { sessionBlocked, blockFor, noticeFor, start } = useStartWorkout();
   const userId = useAuthStore(selectAuthUserId);
   const live = useAccountStore((s) => s.live);
   const focused = useIsFocused();
@@ -61,8 +59,7 @@ export function PlanHome() {
           message={`Pace bands updated. Threshold moved from ${formatPace(visiblePlan.previousThresholdPaceSecondsPer500m ?? undefined)} to ${formatPace(visiblePlan.thresholdPaceSecondsPer500m ?? undefined)} /500m. Plan paces were recalculated from the same effort bands.`}
         />
       ) : null}
-      <ErgStartNotice />
-      {blocked === 'session' ? (
+      {sessionBlocked ? (
         <Notice message="Finish the current workout before starting another." />
       ) : null}
       {visiblePlan && next ? (
@@ -82,7 +79,8 @@ export function PlanHome() {
             name={next.name}
             lines={planSessionLines(next)}
             highlight
-            canStart={canStart}
+            canStart={blockFor(next.workout) == null}
+            notice={noticeFor(next.workout)}
             onStart={() => start(next.workout, next.id)}
           />
           {later.length > 0 ? (
