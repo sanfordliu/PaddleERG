@@ -134,11 +134,13 @@ function LiveTile({
       <View style={styles.footer}>
         {bar ? (
           <>
-            <View style={styles.caption}>
+            <View style={[styles.caption, wide ? styles.captionRow : styles.captionStack]}>
               <Text style={[styles.captionText, { color: theme.colors.onSurfaceVariant }]}>
                 {bar.label}
               </Text>
-              <Text style={[styles.captionText, { color: theme.colors.onSurfaceVariant }]}>
+              <Text
+                style={[styles.remaining, { color: theme.colors.onSurface }]}
+                numberOfLines={1}>
                 {bar.detail}
               </Text>
             </View>
@@ -147,7 +149,7 @@ function LiveTile({
                 style={[
                   styles.fill,
                   {
-                    width: `${Math.round(Math.min(1, bar.fraction) * 100)}%`,
+                    width: `${Math.min(100, Math.max(0, bar.fraction * 100))}%`,
                     backgroundColor: theme.colors.primary,
                   },
                 ]}
@@ -158,7 +160,7 @@ function LiveTile({
         {pace ? (
           <>
             {wide ? (
-              <View style={styles.caption}>
+              <View style={[styles.caption, styles.captionRow]}>
                 <Text style={[styles.captionText, { color: theme.colors.onSurfaceVariant }]}>Slower</Text>
                 <Text style={[styles.captionText, { color: theme.colors.onSurfaceVariant }]}>
                   {pace.targetLabel}
@@ -222,11 +224,14 @@ const styles = StyleSheet.create({
     marginTop: 6,
     fontVariant: ['tabular-nums'],
   },
-  footer: { marginTop: 'auto', paddingTop: 6, gap: 4, flexShrink: 0 },
-  caption: { flexDirection: 'row', justifyContent: 'space-between', gap: 8, flexWrap: 'wrap' },
+  footer: { marginTop: 'auto', paddingTop: 6, gap: 4, flexShrink: 0, width: '100%' },
+  caption: { width: '100%', gap: 2 },
+  captionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 },
+  captionStack: { flexDirection: 'column', alignItems: 'flex-start' },
   captionText: { fontSize: 12 },
+  remaining: { fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
   paceTarget: { textAlign: 'center' },
-  track: { height: 10, borderRadius: 999, overflow: 'hidden' },
+  track: { height: 10, width: '100%', alignSelf: 'stretch', borderRadius: 999, overflow: 'hidden' },
   fill: { height: '100%', borderRadius: 999 },
   paceTrack: { height: 12, borderRadius: 999, justifyContent: 'center' },
   band: { position: 'absolute', top: 0, bottom: 0, borderRadius: 999 },

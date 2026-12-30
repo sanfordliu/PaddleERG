@@ -51,7 +51,7 @@ describe('live step progress', () => {
     expect(liveStep(run)?.line).toBe('Paddle 1 of 2 · 2:00');
     expect(stepBar(stepProgress(run)!)).toMatchObject({
       tile: 'elapsed',
-      detail: '1:16 left of 2:00',
+      detail: '1:16 left',
     });
   });
 
@@ -63,7 +63,11 @@ describe('live step progress', () => {
       1
     );
     expect(liveStep(run)).toMatchObject({ line: 'Rest after paddle 1', rest: true });
-    expect(liveStep(run)?.bar).toMatchObject({ tile: 'elapsed', label: 'Rest progress' });
+    expect(liveStep(run)?.bar).toMatchObject({
+      tile: 'elapsed',
+      label: 'Rest progress',
+      detail: '0:22 left',
+    });
     expect(livePace(run, { instantaneousPaceSecondsPer500m: 220 })).toBeNull();
   });
 

@@ -172,8 +172,21 @@ export default function LiveWorkoutScreen() {
             Pause
           </Button>
         ) : null}
+        {paused ? <View style={styles.pauseSlot} /> : null}
+        {phase === 'finished' ? (
+          <Text style={{ color: theme.colors.onSurfaceVariant, textAlign: 'center' }}>
+            {saving ? 'Saving workout…' : 'Workout finished.'}
+          </Text>
+        ) : null}
         {paused ? (
-          <View style={styles.paused}>
+          <View
+            style={[
+              styles.drawer,
+              {
+                backgroundColor: theme.colors.background,
+                borderTopColor: theme.colors.outlineVariant,
+              },
+            ]}>
             <Button
               mode="contained"
               contentStyle={styles.pause}
@@ -192,11 +205,6 @@ export default function LiveWorkoutScreen() {
             </Button>
           </View>
         ) : null}
-        {phase === 'finished' ? (
-          <Text style={{ color: theme.colors.onSurfaceVariant, textAlign: 'center' }}>
-            {saving ? 'Saving workout…' : 'Workout finished.'}
-          </Text>
-        ) : null}
       </View>
     </SafeAreaView>
   );
@@ -206,12 +214,25 @@ const styles = StyleSheet.create({
   safe: { flex: 1 },
   shell: {
     flex: 1,
+    position: 'relative',
     paddingHorizontal: space.lg,
     paddingTop: space.md,
     paddingBottom: space.md,
     gap: space.md,
   },
   pause: { minHeight: 52 },
-  paused: { gap: space.sm },
+  pauseSlot: { minHeight: 52 },
+  drawer: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 2,
+    paddingHorizontal: space.lg,
+    paddingTop: space.md,
+    paddingBottom: space.md,
+    gap: space.sm,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
   reconnect: { flexDirection: 'row', flexWrap: 'wrap', gap: space.sm },
 });

@@ -51,7 +51,7 @@ export function stepBar(progress: StepProgress): StepBar | null {
     return {
       tile: 'elapsed',
       label: rest ? 'Rest progress' : 'Step progress',
-      detail: `${formatClock(remaining)} left of ${formatClock(goal)}`,
+      detail: `${formatClock(remaining)} left`,
       fraction,
     };
   }
