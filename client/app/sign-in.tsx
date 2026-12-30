@@ -25,6 +25,8 @@ export default function SignInScreen() {
       if (from === 'history') router.dismissTo('/history');
       // Home Log tab asked, so land back on that tab.
       else if (from === 'log') router.dismissTo({ pathname: '/', params: { tab: 'log' } });
+      // Home Plan tab asked, so land back on that tab.
+      else if (from === 'plan') router.dismissTo({ pathname: '/', params: { tab: 'plan' } });
       // An open workout is waiting to be saved.
       else if (useWorkoutStore.getState().phase !== 'idle') router.dismissTo('/workout');
       else router.replace('/account');

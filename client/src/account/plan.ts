@@ -59,6 +59,18 @@ export function laterPlanSessions(plan: PlanState | null, count = 2): PlanSessio
   return plan.sessions.slice(plan.nextIndex + 1, plan.nextIndex + 1 + count);
 }
 
+/** Prefer the newer of the live reply and the device cache. */
+export function currentActivePlan(
+  plan: PlanState | null,
+  cachedPlan: PlanState | null
+): PlanState | null {
+  return cachedPlan &&
+    (cachedPlan.sport || plan?.sport) &&
+    (!plan || cachedPlan.version >= plan.version)
+    ? cachedPlan
+    : plan;
+}
+
 /** First paddle pace on a converted plan workout, in seconds per 500 m. */
 export function planSessionPace(workout: StructuredWorkout): number | null {
   for (const block of workout.blocks) {
