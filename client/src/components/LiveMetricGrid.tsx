@@ -130,20 +130,17 @@ function LiveTile({
         numberOfLines={1}>
         {value}
       </Text>
-      <Text style={{ color: theme.colors.onSurfaceVariant }}>{def.unit || ' '}</Text>
+      {def.unit ? (
+        <Text style={{ color: theme.colors.onSurfaceVariant }}>{def.unit}</Text>
+      ) : null}
       <View style={styles.footer}>
         {bar ? (
           <>
-            <View style={[styles.caption, wide ? styles.captionRow : styles.captionStack]}>
-              <Text style={[styles.captionText, { color: theme.colors.onSurfaceVariant }]}>
-                {bar.label}
-              </Text>
-              <Text
-                style={[styles.remaining, { color: theme.colors.onSurface }]}
-                numberOfLines={1}>
-                {bar.detail}
-              </Text>
-            </View>
+            <Text
+              style={[styles.remaining, { color: theme.colors.onSurface }]}
+              numberOfLines={1}>
+              {bar.detail}
+            </Text>
             <View style={[styles.track, { backgroundColor: theme.colors.secondaryContainer }]}>
               <View
                 style={[
@@ -220,14 +217,16 @@ const styles = StyleSheet.create({
   },
   value: {
     fontSize: 34,
+    lineHeight: 40,
+    height: 40,
     fontWeight: '700',
     marginTop: 6,
     fontVariant: ['tabular-nums'],
+    flexShrink: 0,
   },
   footer: { marginTop: 'auto', paddingTop: 6, gap: 4, flexShrink: 0, width: '100%' },
   caption: { width: '100%', gap: 2 },
   captionRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline', gap: 8 },
-  captionStack: { flexDirection: 'column', alignItems: 'flex-start' },
   captionText: { fontSize: 12 },
   remaining: { fontSize: 14, fontWeight: '700', fontVariant: ['tabular-nums'] },
   paceTarget: { textAlign: 'center' },
