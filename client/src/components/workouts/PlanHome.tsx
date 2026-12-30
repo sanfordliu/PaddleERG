@@ -1,55 +1,46 @@
-import { useIsFocused } from 'expo-router';
+import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { StyleSheet, View } from 'react-native';
-import { Text, useTheme } from 'react-native-paper';
+import { Button, Text, useTheme } from 'react-native-paper';
 import { Notice } from '@/src/components/Notice';
 import { BaselineReview } from '@/src/components/coach/BaselinePanel';
+import { useCoachingAiGate } from '@/src/components/coach/useCoachingAiGate';
+import { CoachingDisclaimerModal } from '@/src/components/settings/CoachingDisclaimerModal';
 import { PlanWorkoutTile } from '@/src/components/workouts/WorkoutCard';
-import { useAccountStore } from '@/src/account/accountStore';
 import { accountApi } from '@/src/account/api';
-import { useCoachingCache } from '@/src/account/coachingCache';
-import { laterPlanSessions, nextPlanSession, oneLineGoal, type PlanState } from '@/src/account/plan';
+import { laterPlanSessions, nextPlanSession, oneLineGoal } from '@/src/account/plan';
+import { useActivePlan } from '@/src/account/useActivePlan';
 import { formatPace } from '@/src/metrics/catalog';
-import { selectAuthUserId, useAuthStore } from '@/src/store/authStore';
 import { space } from '@/src/theme';
 import { planSessionLines } from '@/src/workouts/planSessionLines';
 import { useStartWorkout } from '@/src/workouts/useStartWorkout';
 
-/** Goal, next workout, and later plan tiles. */
+/** Goal, next workout, and later plan tiles. Empty states offer sign-in or a new AI plan. */
 export function PlanHome() {
   const theme = useTheme();
   const { sessionBlocked, blockFor, noticeFor, start } = useStartWorkout();
-  const userId = useAuthStore(selectAuthUserId);
-  const live = useAccountStore((s) => s.live);
-  const focused = useIsFocused();
-  const [plan, setPlan] = useState<PlanState | null>(null);
+  const { known, plan: visiblePlan, userId, live, checked, tokensLoaded } = useActivePlan();
+  const gate = useCoachingAiGate();
+  const [ai, setAi] = useState<{ userId: string; available: boolean } | null>(null);
+  const next = nextPlanSession(visiblePlan);
+  const later = laterPlanSessions(visiblePlan);
+  const needsAi = Boolean(live && userId && known && !visiblePlan);
+
   useEffect(() => {
     let active = true;
-    if (!focused || !live || !userId) {
-      return;
-    }
+    if (!needsAi || !userId) return;
     void accountApi
-      .getPlan(userId)
-      .then((reply) => {
-        if (active) setPlan(reply.plan);
+      .getGoals(userId)
+      .then((state) => {
+        if (active) setAi({ userId, available: state.ai.available });
       })
       .catch(() => {
-        if (active) setPlan(null);
+        if (active) setAi({ userId, available: false });
       });
     return () => {
       active = false;
     };
-  }, [focused, live, userId]);
-  const cachedPlan = useCoachingCache((s) => (s.userId === userId ? s.plan : null));
-  const currentPlan =
-    cachedPlan &&
-    (cachedPlan.sport || plan?.sport) &&
-    (!plan || cachedPlan.version >= plan.version)
-      ? cachedPlan
-      : plan;
-  const visiblePlan = live && userId ? currentPlan : null;
-  const next = nextPlanSession(visiblePlan);
-  const later = laterPlanSessions(visiblePlan);
+  }, [needsAi, userId]);
 
   return (
     <View style={styles.column}>
@@ -100,9 +91,92 @@ export function PlanHome() {
         </>
       ) : visiblePlan && !next ? (
         <Notice message="You finished every workout in this plan." />
-      ) : live && userId ? (
-        <Notice message="Start or choose a plan in Settings → Plans." />
-      ) : null}
+      ) : (
+        <PlanEmpty
+          tokensLoaded={tokensLoaded}
+          checked={checked}
+          live={live}
+          userId={userId}
+          known={known}
+          available={ai?.userId === userId && ai.available}
+          aiKnown={!needsAi || ai?.userId === userId}
+          notice={gate.notice}
+          busy={gate.busy}
+          onCreate={() => gate.request('plan', { planMode: 'new' })}
+        />
+      )}
+      <CoachingDisclaimerModal
+        visible={gate.visible}
+        busy={gate.busy}
+        onCancel={gate.cancel}
+        onAccept={() => void gate.accept()}
+      />
+    </View>
+  );
+}
+
+function PlanEmpty({
+  tokensLoaded,
+  checked,
+  live,
+  userId,
+  known,
+  available,
+  aiKnown,
+  notice,
+  busy,
+  onCreate,
+}: {
+  tokensLoaded: boolean;
+  checked: boolean;
+  live: boolean;
+  userId: string | null;
+  known: boolean;
+  available: boolean;
+  aiKnown: boolean;
+  notice: string | null;
+  busy: boolean;
+  onCreate: () => void;
+}) {
+  const theme = useTheme();
+  if (!tokensLoaded) return null;
+  if (checked && !live) {
+    return <Notice message="Account storage is not set up, so plans cannot be saved yet." />;
+  }
+  if (!userId) {
+    return (
+      <View style={styles.message}>
+        <Text variant="bodyLarge" style={styles.center}>
+          Sign in to keep a training plan with your account.
+        </Text>
+        <Button
+          mode="contained"
+          onPress={() => router.push({ pathname: '/sign-in', params: { from: 'plan' } })}>
+          Sign in
+        </Button>
+      </View>
+    );
+  }
+  if (!known || !aiKnown) return null;
+  return (
+    <View style={styles.empty}>
+      {notice ? <Notice message={notice} /> : null}
+      {available ? (
+        <>
+          <Text variant="bodyLarge" style={{ color: theme.colors.onSurface }}>
+            No plan yet. Create a plan with AI to set a goal and workouts.
+          </Text>
+          <Button
+            mode="contained-tonal"
+            icon="flag-outline"
+            onPress={onCreate}
+            disabled={busy}>
+            Create Plan with AI
+          </Button>
+        </>
+      ) : (
+        <Notice message="AI is switched off. You can still choose a saved plan in Settings → Plans." />
+      )}
     </View>
   );
 }
@@ -116,4 +190,7 @@ const styles = StyleSheet.create({
   },
   goal: { gap: space.xs, paddingTop: space.xs },
   goalText: { fontWeight: '700' },
+  message: { alignItems: 'center', gap: space.lg, paddingVertical: space.xl },
+  center: { textAlign: 'center' },
+  empty: { gap: space.md, paddingTop: space.xs },
 });

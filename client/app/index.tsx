@@ -9,11 +9,11 @@ import { PrimaryTabs, type PrimaryTab } from '@/src/components/PrimaryTabs';
 import { LogHome } from '@/src/components/history/LogHome';
 import { PlanHome } from '@/src/components/workouts/PlanHome';
 import { WorkoutsLibrary } from '@/src/components/workouts/WorkoutsLibrary';
+import { useActivePlan } from '@/src/account/useActivePlan';
 import { useWorkoutStore } from '@/src/store/workoutStore';
 import { space } from '@/src/theme';
 import { useFinishNotice } from '@/src/workouts/finishNotice';
-
-type HomeTab = 'plan' | 'workouts' | 'log';
+import { defaultHomeTab, requestedHomeTab, type HomeTab } from '@/src/workouts/homeTab';
 
 const HOME_TABS: readonly PrimaryTab<HomeTab>[] = [
   { key: 'plan', label: 'Plan' },
@@ -21,17 +21,14 @@ const HOME_TABS: readonly PrimaryTab<HomeTab>[] = [
   { key: 'log', label: 'Log' },
 ];
 
-function homeTab(value: unknown): HomeTab {
-  const tab = Array.isArray(value) ? value[0] : value;
-  return tab === 'workouts' || tab === 'log' ? tab : 'plan';
-}
-
 export default function HomeScreen() {
   const theme = useTheme();
   const { width } = useWindowDimensions();
   const compactHeader = width < 700;
   const params = useLocalSearchParams<{ tab?: string }>();
-  const tab = homeTab(params.tab);
+  const requested = requestedHomeTab(params.tab);
+  const { known, hasPlan } = useActivePlan();
+  const tab = requested ?? (known ? defaultHomeTab(hasPlan) : 'plan');
   const connection = useWorkoutStore((s) => s.connection);
   const hrConnection = useWorkoutStore((s) => s.hrConnection);
   const error = useWorkoutStore((s) => s.error);
@@ -113,7 +110,13 @@ export default function HomeScreen() {
         />
 
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
-          {tab === 'plan' ? <PlanHome /> : tab === 'workouts' ? <WorkoutsLibrary /> : <LogHome />}
+          {!requested && !known ? null : tab === 'plan' ? (
+            <PlanHome />
+          ) : tab === 'workouts' ? (
+            <WorkoutsLibrary />
+          ) : (
+            <LogHome />
+          )}
         </ScrollView>
       </View>
     </SafeAreaView>
