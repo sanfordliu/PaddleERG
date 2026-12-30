@@ -1,6 +1,7 @@
 /** @type {import('jest').Config} */
 module.exports = {
   preset: 'jest-expo',
+  setupFiles: ['<rootDir>/jest.setup.js'],
   moduleNameMapper: {
     '^@paddleerg/shared$': '<rootDir>/../shared/src/index.ts',
   },
@@ -14,6 +15,7 @@ module.exports = {
     'src/store/**/*.ts',
     'src/strava/**/*.ts',
     'src/workouts/**/*.ts',
+    'src/health/**/*.ts',
     'src/components/settings/numberInput.ts',
     'src/components/coach/replyText.ts',
     'src/components/coach/waiting.ts',

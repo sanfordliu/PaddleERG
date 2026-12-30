@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { StyleSheet, View } from 'react-native';
+import { StyleSheet, View, useWindowDimensions } from 'react-native';
 import { router } from 'expo-router';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Text, useTheme } from 'react-native-paper';
@@ -33,6 +33,8 @@ import { workoutNeedsErg } from '@/src/workouts/startRequirement';
 
 export default function LiveWorkoutScreen() {
   const theme = useTheme();
+  const { width, height } = useWindowDimensions();
+  const portraitPad = width >= 700 && width < height;
   const leadIn = useWorkoutStore((s) => s.leadIn);
   const phase = useWorkoutStore((s) => s.phase);
   const metrics = useWorkoutStore((s) => s.metrics);
@@ -131,7 +133,7 @@ export default function LiveWorkoutScreen() {
     <SafeAreaView
       style={[styles.safe, { backgroundColor: theme.colors.background }]}
       edges={['top', 'left', 'right', 'bottom']}>
-      <View style={styles.shell}>
+      <View style={[styles.shell, portraitPad && styles.shellPad]}>
         {error ? <Notice tone="error" message={error} onDismiss={clearError} /> : null}
         {hrError ? <Notice tone="warning" message={hrError} onDismiss={clearHrError} /> : null}
         {ergReconnect || hrReconnect ? (
@@ -220,6 +222,7 @@ const styles = StyleSheet.create({
     paddingBottom: space.md,
     gap: space.md,
   },
+  shellPad: { paddingHorizontal: space.xl, paddingTop: space.lg },
   pause: { minHeight: 52 },
   pauseSlot: { minHeight: 52 },
   drawer: {

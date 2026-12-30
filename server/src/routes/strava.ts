@@ -7,7 +7,18 @@ import { isStorageConfigured } from '../account/config';
 import { getAccountStore } from '../account/store';
 import { guardBrowserMutations } from '../http/browserMutations';
 import { getStravaConfig } from '../strava/config';
-import { beginStravaOAuth, takeStravaOAuthUser } from '../strava/oauthState';
+import {
+  beginStravaOAuth,
+  rememberNativeStravaState,
+  takeNativeStravaState,
+  takeStravaOAuthUser,
+} from '../strava/oauthState';
+import { createStravaNativeTicket, takeStravaNativeTicket } from '../strava/nativeTickets';
+import {
+  nativeClientReturnUrl,
+  wantsNativeClientReturn,
+  webClientReturnUrl,
+} from '../http/nativeReturn';
 import {
   buildAuthorizeUrl,
   exchangeAuthorizationCode,
@@ -38,20 +49,51 @@ export function createStravaRouter() {
     })
   );
 
+  function stravaReturnUrl(native: boolean, params: URLSearchParams): string {
+    const { clientReturnUrl } = getStravaConfig();
+    const returnBase = `${clientReturnUrl.replace(/\/$/, '')}/strava-callback`;
+    return native
+      ? nativeClientReturnUrl('strava-callback', params)
+      : webClientReturnUrl(returnBase, params);
+  }
+
+  stravaRouter.post('/strava/native-ticket', async (req, res) => {
+    if (!isStorageConfigured()) {
+      res.status(503).json({ error: 'Account storage is not configured', code: 'storage_unconfigured' });
+      return;
+    }
+    try {
+      const userId = await resolveUserId(req);
+      res.json({ ticket: createStravaNativeTicket(userId) });
+    } catch {
+      res.status(401).json({ error: 'Sign in before connecting Strava', code: 'unauthorized' });
+    }
+  });
+
   stravaRouter.get('/strava/authorize', async (req, res) => {
     try {
+      const native = wantsNativeClientReturn(req);
       let state =
         typeof req.query.state === 'string' && req.query.state
           ? req.query.state
           : randomBytes(16).toString('hex');
       if (isStorageConfigured()) {
         try {
-          const userId = await resolveUserId(req);
-          state = beginStravaOAuth(userId);
+          const ticket = typeof req.query.ticket === 'string' ? req.query.ticket : '';
+          const userId = ticket
+            ? takeStravaNativeTicket(ticket)
+            : await resolveUserId(req);
+          if (!userId) {
+            res.status(401).json({ error: 'Sign in before connecting Strava', code: 'unauthorized' });
+            return;
+          }
+          state = beginStravaOAuth(userId, native);
         } catch {
           res.status(401).json({ error: 'Sign in before connecting Strava', code: 'unauthorized' });
           return;
         }
+      } else if (native) {
+        rememberNativeStravaState(state);
       }
       const url = buildAuthorizeUrl(state);
       res.redirect(302, url);
@@ -61,39 +103,38 @@ export function createStravaRouter() {
   });
 
   stravaRouter.get('/strava/callback', async (req, res) => {
-    const { clientReturnUrl } = getStravaConfig();
-    const returnBase = `${clientReturnUrl.replace(/\/$/, '')}/strava-callback`;
+    const oauthState = typeof req.query.state === 'string' ? req.query.state : '';
+    const native = oauthState ? takeNativeStravaState(oauthState) : false;
 
     if (typeof req.query.error === 'string' && req.query.error) {
       const params = new URLSearchParams({ error: req.query.error });
-      res.redirect(302, `${returnBase}?${params.toString()}`);
+      res.redirect(302, stravaReturnUrl(native, params));
       return;
     }
 
     const code = typeof req.query.code === 'string' ? req.query.code : '';
     if (!code) {
       const params = new URLSearchParams({ error: 'missing_code' });
-      res.redirect(302, `${returnBase}?${params.toString()}`);
+      res.redirect(302, stravaReturnUrl(native, params));
       return;
     }
 
     try {
       const tokens = await exchangeAuthorizationCode(code);
-      const oauthState = typeof req.query.state === 'string' ? req.query.state : '';
       const userId = oauthState ? takeStravaOAuthUser(oauthState) : null;
       if (userId && isStorageConfigured()) {
         await getAccountStore().saveStravaTokens(userId, tokens);
         const params = new URLSearchParams({ connected: '1' });
-        res.redirect(302, `${returnBase}?${params.toString()}`);
+        res.redirect(302, stravaReturnUrl(native, params));
         return;
       }
       const sid = createSession(tokens);
       const params = new URLSearchParams({ sid });
       if (oauthState) params.set('state', oauthState);
-      res.redirect(302, `${returnBase}?${params.toString()}`);
+      res.redirect(302, stravaReturnUrl(native, params));
     } catch (e) {
       const params = new URLSearchParams({ error: publicOAuthError(e) });
-      res.redirect(302, `${returnBase}?${params.toString()}`);
+      res.redirect(302, stravaReturnUrl(native, params));
     }
   });
 

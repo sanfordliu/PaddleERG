@@ -74,7 +74,7 @@ const summary = z.strictObject({
   bestPowerWatts: reading,
   averageStrokeRateSpm: reading,
   bestStrokeRateSpm: reading,
-  heartRateSource: z.enum(['strap', 'erg', 'mixed', 'unknown']).nullable(),
+  heartRateSource: z.enum(['strap', 'watch', 'erg', 'mixed', 'unknown']).nullable(),
   averageHeartRateBpm: reading,
   maxHeartRateBpm: reading,
   /** Share of heart rate readings that were usable, from 0 to 1. */

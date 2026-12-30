@@ -14,8 +14,8 @@ const SIDE_COLOR = {
   behind: zoneSwatches.targetOverNear,
 } as const;
 
-function columnCount(width: number, height: number): number {
-  if (width < height) return 2;
+export function columnCount(width: number, height: number): number {
+  if (width < height) return width >= 700 ? 3 : 2;
   if (width < 900) return 2;
   return 3;
 }

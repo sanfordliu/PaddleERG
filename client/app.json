@@ -12,8 +12,13 @@
       "supportsTablet": true,
       "bundleIdentifier": "com.paddleerg.app",
       "infoPlist": {
-        "NSBluetoothAlwaysUsageDescription": "paddleerg connects to your Whipr paddle machine over Bluetooth to show workout metrics.",
-        "NSBluetoothPeripheralUsageDescription": "paddleerg connects to your Whipr paddle machine over Bluetooth to show workout metrics."
+        "NSBluetoothAlwaysUsageDescription": "paddleerg connects to your Whipr paddle machine and a heart-rate strap over Bluetooth to show workout metrics.",
+        "NSBluetoothPeripheralUsageDescription": "paddleerg connects to your Whipr paddle machine and a heart-rate strap over Bluetooth to show workout metrics.",
+        "NSHealthShareUsageDescription": "paddleerg reads Apple Watch heart rate and workouts that have already synced to Health so you can review them in Log.",
+        "NSHealthUpdateUsageDescription": "paddleerg starts an Apple Watch workout so live heart rate can reach the iPhone during a session."
+      },
+      "entitlements": {
+        "com.apple.developer.healthkit": true
       }
     },
     "android": {
@@ -41,6 +46,7 @@
     },
     "plugins": [
       "expo-router",
+      "expo-dev-client",
       "expo-secure-store",
       [
         "expo-splash-screen",
@@ -55,12 +61,47 @@
         {
           "isBackgroundEnabled": false,
           "modes": ["central"],
-          "bluetoothAlwaysPermission": "Allow paddleerg to connect to your Whipr over Bluetooth"
+          "bluetoothAlwaysPermission": "Allow paddleerg to connect to your Whipr and a heart-rate strap over Bluetooth"
         }
-      ]
+      ],
+      [
+        "expo-audio",
+        {
+          "microphonePermission": false,
+          "recordAudioAndroid": false
+        }
+      ],
+      [
+        "@kingstinct/react-native-healthkit",
+        {
+          "NSHealthShareUsageDescription": "paddleerg reads Apple Watch heart rate and workouts that have already synced to Health so you can review them in Log.",
+          "NSHealthUpdateUsageDescription": "paddleerg starts an Apple Watch workout so live heart rate can reach the iPhone during a session.",
+          "background": false
+        }
+      ],
+      "./plugins/withWatchCompanion"
     ],
     "experiments": {
       "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "build": {
+          "experimental": {
+            "ios": {
+              "appExtensions": [
+                {
+                  "targetName": "PaddleERGWatch",
+                  "bundleIdentifier": "com.paddleerg.app.watchkitapp",
+                  "entitlements": {
+                    "com.apple.developer.healthkit": true
+                  }
+                }
+              ]
+            }
+          }
+        }
+      }
     }
   }
 }

@@ -20,18 +20,24 @@ function isUploadStatus(status: string): boolean {
 /** Shared Strava OAuth connect control + inline config/status notices. */
 export function StravaConnectButton({ showNotice = true }: { showNotice?: boolean }) {
   const beginOAuth = useStravaStore((s) => s.beginOAuth);
+  const beginNativeOAuth = useStravaStore((s) => s.beginNativeOAuth);
   const status = useStravaStore((s) => s.status);
   const clearStatus = useStravaStore((s) => s.clearStatus);
   const setStatus = useStravaStore((s) => s.setStatus);
 
   const onPress = () => {
-    try {
-      const url = beginOAuth();
-      if (Platform.OS === 'web') window.location.href = url;
-      else void Linking.openURL(url);
-    } catch (e) {
-      setStatus(e instanceof Error ? e.message : String(e));
-    }
+    void (async () => {
+      try {
+        if (Platform.OS === 'web') {
+          window.location.href = beginOAuth();
+          return;
+        }
+        const url = await beginNativeOAuth();
+        await Linking.openURL(url);
+      } catch (e) {
+        setStatus(e instanceof Error ? e.message : String(e));
+      }
+    })();
   };
 
   return (
